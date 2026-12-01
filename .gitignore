@@ -25,3 +25,11 @@ logs/
 /tools/bg-removal/models/
 __pycache__/
 tests/results/
+
+# Founder photographs (PROTO-AUTONOMOUS-009): originals and runtime derivatives stay local until redistribution rights and Git publication are authorised
+/docs/references/marketplace/incoming-assets/
+/public/demo-assets/marketplace/**/*.jpg
+/public/demo-assets/marketplace/**/*.jpeg
+/public/demo-assets/marketplace/**/*.png
+/public/demo-assets/marketplace/**/*.webp
+/public/demo-assets/marketplace/**/*.avif
