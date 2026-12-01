@@ -1,11 +1,11 @@
 // WEB-002 / WEB-003: the public web's own screens for the Seller Storefront (inline-style idiom, inside the Storefront's phone): the Install prompt, public link
-// sharing, the "not available" state, the Sellers directory and Search across the public marketplace. They read the same public records the Buyer reads
+// sharing, the "not available" state and Search across the public marketplace (the Storefront's Sellers directory was removed, WEB-FIX-02). They read the same public records the Buyer reads
 // (buyerVisible*, the Buyer's search index and ranking) and hold NO account state: nothing here follows, saves, likes, chats, adds to a Cart or signs in.
 import { useEffect, useState, type CSSProperties, type ReactNode } from 'react'
 import { AdulisLogo } from '../App'
 import { NO_FILTERS, facets, searchProducts, searchScenes, searchSellers, type ProductFilters } from '../buyer-search'
 import { searchIndex } from './MobileBuyer'
-import { buyerVisibleSellers, currentPrice, formatEtb, initials, type Moment, type ProductId, type SellerId, type ShoppablePostId } from '../demo-data'
+import { currentPrice, formatEtb, type Moment, type ProductId, type SellerId, type ShoppablePostId } from '../demo-data'
 import { LIVE_POSTS as SHOPPABLE_POSTS, LIVE_PRODUCTS as PRODUCTS, LIVE_SELLERS as SELLERS } from '../demo-data/live'
 
 const SOFT: CSSProperties = { background: 'var(--color-surface-raised)', border: '1px solid var(--color-border)', borderRadius: 12, cursor: 'pointer', color: 'var(--color-text-primary)' }
@@ -72,13 +72,13 @@ export function PublicShareSheet({ title, url, onClose }: { title: string; url: 
 }
 
 /** A link that names nothing public: no hint of what it pointed at. */
-export function UnavailableView({ onHome, onSellers }: { onHome: () => void; onSellers: () => void }) {
+export function UnavailableView({ onHome, onSearch }: { onHome: () => void; onSearch: () => void }) {
   return (
     <div data-unavailable style={{ flex: 1, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', padding: '0 28px', textAlign: 'center' }}>
       <AdulisLogo size={44} />
       <h1 style={{ fontFamily: 'var(--font-display)', fontSize: 20, fontWeight: 700, margin: '16px 0 6px', color: 'var(--color-text-primary)' }}>This page is not available</h1>
       <p style={{ fontSize: 13, color: 'var(--color-text-muted)', margin: '0 0 20px', lineHeight: 1.5 }}>The link does not open anything public on Adulis.</p>
-      <button onClick={onSellers} style={{ ...BRAND, width: '100%', padding: 13, fontSize: 14, marginBottom: 8 }}>Browse Sellers</button>
+      <button onClick={onSearch} style={{ ...BRAND, width: '100%', padding: 13, fontSize: 14, marginBottom: 8 }}>Search Adulis</button>
       <button onClick={onHome} style={{ ...SOFT, width: '100%', padding: 13, fontSize: 14, fontWeight: 600 }}>Adulis Home</button>
     </div>
   )
@@ -95,37 +95,18 @@ function TopBar({ onBack, label, children }: { onBack: () => void; label: string
   )
 }
 
-/** Every public Seller (Active only: a Draft or Suspended Seller is never listed), to open its Storefront. */
-export function SellersView({ current, onBack, onOpen }: { current: SellerId; onBack: () => void; onOpen: (id: SellerId) => void }) {
-  const ids = buyerVisibleSellers()
-  return (
-    <div data-sellers-directory style={{ flex: 1, display: 'flex', flexDirection: 'column', overflow: 'hidden' }}>
-      <TopBar onBack={onBack} label="Back to the Storefront"><h1 style={{ fontFamily: 'var(--font-display)', fontSize: 16, fontWeight: 700, margin: 0 }}>Sellers on Adulis</h1></TopBar>
-      <div role="list" aria-label="Sellers" style={{ flex: 1, overflowY: 'auto', padding: 14, display: 'flex', flexDirection: 'column', gap: 8 }}>
-        {ids.map(id => (
-          <div key={id} role="listitem">
-            <button onClick={() => onOpen(id)} data-seller-row={id} aria-current={id === current ? 'true' : undefined} style={{ ...SOFT, width: '100%', display: 'flex', alignItems: 'center', gap: 12, padding: '10px 12px', textAlign: 'left' }}>
-              <span style={{ width: 40, height: 40, borderRadius: 12, background: 'var(--color-brand-muted)', color: 'var(--color-brand-text)', display: 'flex', alignItems: 'center', justifyContent: 'center', fontWeight: 700, fontSize: 14, flexShrink: 0 }}>{initials(SELLERS[id].name)}</span>
-              <span style={{ flex: 1, minWidth: 0 }}>
-                <span style={{ display: 'block', fontSize: 13, fontWeight: 700 }}>{SELLERS[id].name}</span>
-                <span style={{ display: 'block', fontSize: 11, color: 'var(--color-text-muted)' }}>{SELLERS[id].handle} · {SELLERS[id].category}</span>
-              </span>
-            </button>
-          </div>
-        ))}
-      </div>
-    </div>
-  )
-}
-
 type Tab = 'products' | 'scenes' | 'sellers'
 
 /** Search across the whole public marketplace: the Buyer's index and ranking, its query and category facets, with no Buyer state (no recent searches). */
-export function PublicSearch({ at, onBack, onProduct, onScene, onSeller }: {
-  at: Moment; onBack: () => void
+export function PublicSearch({ at, onBack, onProduct, onScene, onSeller, query: given, onQuery }: {
+  at: Moment; onBack?: () => void
+  /** The Web App owns the query (in its address) and its own search box: give both and the screen shows no bar of its own. */
+  query?: string; onQuery?: (q: string) => void
   onProduct: (seller: SellerId, id: ProductId) => void; onScene: (seller: SellerId, id: ShoppablePostId) => void; onSeller: (id: SellerId) => void
 }) {
-  const [query, setQuery] = useState('')
+  const [own, setOwn] = useState('')
+  const query = given ?? own
+  const setQuery = (q: string) => (onQuery ? onQuery(q) : setOwn(q))
   const [tab, setTab] = useState<Tab>('products')
   const [filters, setFilters] = useState<ProductFilters>(NO_FILTERS)
   const index = searchIndex(at)
@@ -140,9 +121,9 @@ export function PublicSearch({ at, onBack, onProduct, onScene, onSeller }: {
   const empty = (what: string) => <div role="status" style={{ padding: '24px 16px', textAlign: 'center', fontSize: 13, color: 'var(--color-text-muted)' }}>No {what} match “{query}”.</div>
   return (
     <div data-public-search style={{ flex: 1, display: 'flex', flexDirection: 'column', overflow: 'hidden' }}>
-      <TopBar onBack={onBack} label="Back to the Storefront">
+      {!onQuery && onBack && <TopBar onBack={onBack} label="Back to the Storefront">
         <input autoFocus aria-label="Search Adulis" type="search" value={query} onChange={e => { setQuery(e.target.value); setFilters(NO_FILTERS) }} placeholder="Search Products, Scenes, Sellers" style={{ flex: 1, minWidth: 0, border: 'none', borderRadius: 10, background: 'var(--color-surface-raised)', padding: '9px 12px', fontSize: 13, color: 'var(--color-text-primary)' }} />
-      </TopBar>
+      </TopBar>}
       {!active ? (
         <div style={{ padding: '24px 18px' }}>
           <h1 style={{ fontFamily: 'var(--font-display)', fontSize: 20, fontWeight: 700, margin: 0 }}>What are you looking for?</h1>

@@ -12,7 +12,7 @@ const publicNames = new Set(cat.products.filter(p => active.has(p.seller_id) && 
 // Names that exist ONLY on non-public records (DS-23's Products and the draft Products): they must never be found by a Buyer.
 const hiddenOnly = cat.products.filter(p => (!active.has(p.seller_id) || p.publication === 'DRAFT') && !publicNames.has(p.name)).map(p => p.name)
 const main = page => page.locator('main.app-main').innerText()
-const SECTIONS = ['00 Prototype Guide', '01 Foundations', '02 Components', '03 Company Website', '04 Seller Storefront', '05 Mobile — Buyer', '06 Mobile — Seller Companion', '07 Mobile — Courier', '08 Seller Console', '09 Operator Console', '10 ADULIS MASTER DEMO', '11 System States']
+const SECTIONS = ['00 Prototype Guide', '01 Foundations', '02 Components', '03 Company Website', '04 Seller Storefront', '05 Mobile — Buyer', '06 Mobile — Seller Companion', '07 Mobile — Courier', '08 Seller Console', '09 Operator Console', '10 ADULIS MASTER DEMO', '11 System States', '12 Adulis Web App']
 
 for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 }]) {
   await suite('marketplace-boot', viewport, async (page, t) => {
@@ -21,7 +21,7 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 
     await t.open()
     t.ck('the default boot is the marketplace dataset (no ?dataset=legacy in the address)', !page.url().includes('dataset=legacy'))
     const sections = await page.locator('nav[aria-label="Prototype sections"] button').evaluateAll(b => b.map(x => x.getAttribute('aria-label')))
-    t.eq('the shell offers all 12 sections', sections.length, 12)
+    t.eq('the shell offers all 13 sections (the 12 earlier ones plus 12 Adulis Web App, WEB-FIX-01)', sections.length, 13)
     t.ck('the default section is the Master Demo and it offers no historical flow, only a labelled pointer to ?dataset=legacy', await (async () => {
       const text = await main(page)
       return /dataset=legacy/.test(text) && /not offered on this dataset/i.test(text) && (await page.getByRole('button', { name: 'Start master demo' }).count()) === 0 && !LEGACY.test(text)

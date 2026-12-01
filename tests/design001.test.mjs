@@ -1,5 +1,5 @@
 // DESIGN-001 (FR-013): the CTO Theme Lab palette on every surface. REAL app, marketplace dataset (tests/suites.json marks it), 1440x900 and 390x844.
-// 1. Baseline pass: record a colour fingerprint of every surface. 2. Select CTO in Theme Lab (the real control), visit the 12 sidebar sections plus the
+// 1. Baseline pass: record a colour fingerprint of every surface. 2. Select CTO in Theme Lab (the real control), visit the 13 sidebar sections plus the
 // Buyer Home, and for each: no page/console error, AA contrast of the sampled text, lime only a small share of the viewport, a screenshot.
 // 3. Switch back to Baseline: every surface's fingerprint is identical to step 1 (the other palettes are not regressed).
 //
@@ -15,7 +15,7 @@ import { mkdirSync } from 'node:fs'
 
 const OUT = process.env.TEST_EVIDENCE || 'tests/results/evidence/design001'
 mkdirSync(OUT, { recursive: true })
-const SECTIONS = ['00 Prototype Guide', '01 Foundations', '02 Components', '03 Company Website', '04 Seller Storefront', '05 Mobile — Buyer', '06 Mobile — Seller Companion', '07 Mobile — Courier', '08 Seller Console', '09 Operator Console', '10 ADULIS MASTER DEMO', '11 System States']
+const SECTIONS = ['00 Prototype Guide', '01 Foundations', '02 Components', '03 Company Website', '04 Seller Storefront', '05 Mobile — Buyer', '06 Mobile — Seller Companion', '07 Mobile — Courier', '08 Seller Console', '09 Operator Console', '10 ADULIS MASTER DEMO', '11 System States', '12 Adulis Web App']
 const slug = s => s.replace(/[^A-Za-z0-9]+/g, '-').replace(/^-|-$/g, '').toLowerCase()
 
 // Runs in the page. Returns { fingerprint, samples, lime }.

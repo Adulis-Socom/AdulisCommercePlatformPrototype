@@ -1,24 +1,47 @@
-// WEB-002: the public web's pure rules. No React, no store: Node unit-tests it (explicit imports only).
+// WEB-002 / WEB-FIX-01: the public web's pure rules. No React, no store: Node unit-tests it (explicit imports only).
 //
 // A public link is `?surface=storefront&seller=DS-01&scene=DS-01-S01&product=DS-01-P01`. It names records only; the app decides what is public when it
 // resolves them, so a crafted link can never reach a Draft or Suspended Seller, an unpublished Product or a hidden Scene. `?dataset=` is carried along.
+//
+// WEB-FIX-01: `?surface=web` is the Adulis Web App's route set (a normal browser layout, no phone frame). `view` picks the page:
+//   ?surface=web                                     Home (the default view)
+//   ?surface=web&view=search&q=dress                 Search (q optional)
+//   ?surface=web&view=scene&seller=DS-02&scene=DS-02-S03[&product=DS-02-P02]   Scene exploration
+//   ?surface=web&view=product&seller=DS-02&product=DS-02-P01                   Product detail (seller optional: the Product's own Seller)
+//   ?surface=web&view=seller&seller=DS-02                                      Seller public profile
+// `view` may be left out: it is then read from the records named (scene, product, seller, q), Home when none.
 
-export interface PublicLink { surface: 'storefront' | 'home'; seller?: string; scene?: string; product?: string; /** An id that is not shaped like one: never resolved. */ bad?: boolean }
+export type WebView = 'home' | 'search' | 'scene' | 'product' | 'seller'
+export interface PublicLink {
+  surface: 'storefront' | 'home' | 'web'; seller?: string; scene?: string; product?: string
+  /** Web App only: the page, and the Search text. */
+  view?: WebView; q?: string
+  /** An id that is not shaped like one: never resolved. */
+  bad?: boolean
+}
 
 const ID = /^[A-Za-z0-9][A-Za-z0-9_-]{0,39}$/
 const KEYS = ['seller', 'scene', 'product'] as const
+const VIEWS: readonly string[] = ['home', 'search', 'scene', 'product', 'seller']
+const MAX_QUERY = 80
 
 /** The link a query string carries, or undefined when it names no public surface. */
 export function parsePublicLink(search: string): PublicLink | undefined {
   const q = new URLSearchParams(search)
   const surface = q.get('surface')
-  if (surface !== 'storefront' && surface !== 'home') return undefined
+  if (surface !== 'storefront' && surface !== 'home' && surface !== 'web') return undefined
   const link: PublicLink = { surface }
   for (const key of KEYS) {
     const value = q.get(key)
     if (value === null) continue
     if (ID.test(value)) link[key] = value
     else link.bad = true
+  }
+  if (surface === 'web') {
+    const view = q.get('view')
+    if (view !== null) { if (VIEWS.includes(view)) link.view = view as WebView; else link.bad = true }
+    const text = q.get('q')?.trim().slice(0, MAX_QUERY)
+    if (text) link.q = text
   }
   return link
 }
@@ -29,17 +52,42 @@ export function publicUrl(link: Omit<PublicLink, 'bad'>, where: { origin: string
   const dataset = new URLSearchParams(where.search).get('dataset')
   if (dataset) q.set('dataset', dataset)
   q.set('surface', link.surface)
+  if (link.view) q.set('view', link.view)
   for (const key of KEYS) if (link[key]) q.set(key, link[key]!)
+  if (link.q) q.set('q', link.q)
   return `${where.origin}${where.pathname}?${q.toString()}`
 }
 
+/** Where a Web App link opens, before any record is looked up: the page and the records it names. Visibility is the app's call, never this function's. */
+export type WebRoute =
+  | { kind: 'home' }
+  | { kind: 'search'; q: string }
+  | { kind: 'scene'; scene: string; seller?: string; product?: string }
+  | { kind: 'product'; product: string; seller?: string }
+  | { kind: 'seller'; seller: string }
+  | { kind: 'unavailable' }
+
+export function resolveWebRoute(link: PublicLink | undefined): WebRoute {
+  if (!link) return { kind: 'home' }
+  if (link.bad) return { kind: 'unavailable' }
+  const view = link.view ?? (link.scene ? 'scene' : link.product ? 'product' : link.seller ? 'seller' : link.q ? 'search' : 'home')
+  switch (view) {
+    case 'home': return { kind: 'home' }
+    case 'search': return { kind: 'search', q: link.q ?? '' }
+    case 'scene': return link.scene ? { kind: 'scene', scene: link.scene, seller: link.seller, product: link.product } : { kind: 'unavailable' }
+    case 'product': return link.product ? { kind: 'product', product: link.product, seller: link.seller } : { kind: 'unavailable' }
+    case 'seller': return link.seller ? { kind: 'seller', seller: link.seller } : { kind: 'unavailable' }
+  }
+}
+
 /** What a public page cannot do without an account, and the sentence the Install prompt opens with. Nothing is created by any of them. */
-export type InstallAction = 'like' | 'save' | 'follow' | 'chat' | 'cart'
+export type InstallAction = 'like' | 'save' | 'follow' | 'chat' | 'cart' | 'open'
 const PHRASE: Record<InstallAction, (what: string) => string> = {
   like: what => `like ${what}`,
   save: what => `save ${what}`,
   follow: what => `follow ${what}`,
   chat: what => `chat with ${what}`,
   cart: what => `add ${what} to your Cart`,
+  open: what => `open ${what}`,
 }
 export const installMessage = (action: InstallAction, what: string): string => `Install Adulis to ${PHRASE[action](what)}`

@@ -10,7 +10,7 @@ import { useSim } from '../simulation/store'
 import { REPUTATION } from '../demo-data/reputation'
 import { priceLabel, taxonomyOf } from './buyer-authored'
 import { SceneExplorer } from './MobileBuyer'
-import { InstallPrompt, PublicSearch, PublicShareSheet, SellersView, UnavailableView } from './storefront-public'
+import { InstallPrompt, PublicSearch, PublicShareSheet, UnavailableView } from './storefront-public'
 import { installMessage, publicUrl, type PublicLink } from '../public-web'
 import {
   BUYERS, MARKET, ORDERS, REVIEWS, SURFACE_DEFAULTS,
@@ -167,7 +167,6 @@ type Screen =
   /** `product`: the Product selected in the Scene (Explore the Scene). */
   | { type: 'post-detail'; postId: ShoppablePostId; product?: ProductId | null }
   | { type: 'search' }
-  | { type: 'sellers' }
   | { type: 'unavailable' }
 /** Where a Seller's Storefront opens: a shared link's Scene and Product, or a link that names nothing public. */
 type Landing = { scene?: string; product?: string; bad?: boolean }
@@ -177,7 +176,7 @@ type Landing = { scene?: string; product?: string; bad?: boolean }
 ───────────────────────────────────── */
 /** The Seller a record belongs to, when it exists at all (its being public is decided separately). */
 const own = (record: object, id: string) => Object.prototype.hasOwnProperty.call(record, id)
-const ownerOf = (link: PublicLink): string | undefined => (link.scene && own(SHOPPABLE_POSTS, link.scene) ? SHOPPABLE_POSTS[link.scene as ShoppablePostId].seller : link.product && own(PRODUCTS, link.product) ? PRODUCTS[link.product as ProductId].seller : undefined)
+export const ownerOf = (link: PublicLink): string | undefined => (link.scene && own(SHOPPABLE_POSTS, link.scene) ? SHOPPABLE_POSTS[link.scene as ShoppablePostId].seller : link.product && own(PRODUCTS, link.product) ? PRODUCTS[link.product as ProductId].seller : undefined)
 
 export default function SellerStorefront({ demoTarget, link, onHome }: { demoTarget?: string; link?: PublicLink; onHome?: () => void }) {
   // The prototype toolbar chooses the social entry and the public Storefront shown: the step's Seller first (the
@@ -287,7 +286,7 @@ function StorefrontStage({ entryMode, landing, onOpenSeller, onHome }: { entryMo
   const toStorefront = (tab: TabKey = 'scenes') => setScreen({ type: 'storefront', tab })
   const goBack = () => {
     if (screen.type === 'product-detail') setScreen(screen.from ? { type: 'post-detail', postId: screen.from, product: screen.productId } : { type: 'storefront', tab: 'products' })
-    else if (screen.type !== 'storefront') toStorefront(screen.type === 'post-detail' ? 'scenes' : screen.type === 'search' || screen.type === 'sellers' ? 'scenes' : 'products')
+    else if (screen.type !== 'storefront') toStorefront(screen.type === 'post-detail' ? 'scenes' : screen.type === 'search' ? 'scenes' : 'products')
   }
   // The same Storefront's own record opens in place; another Seller's opens that Storefront on it.
   const product = screen.type === 'product-detail' ? products.find(p => p.id === screen.productId) : undefined
@@ -314,7 +313,6 @@ function StorefrontStage({ entryMode, landing, onOpenSeller, onHome }: { entryMo
                   navigate={navigate}
                   onOpenAdulisApp={openInAdulis}
                   onHome={onHome}
-                  onSellers={() => setScreen({ type: 'sellers' })}
                   onShare={() => setSharing(true)}
                 />
               )}
@@ -328,25 +326,16 @@ function StorefrontStage({ entryMode, landing, onOpenSeller, onHome }: { entryMo
                 />
               )}
               {screen.type === 'post-detail' && post && (
-                <div style={{ flex: 1, display: 'flex', flexDirection: 'column', overflow: 'hidden' }}>
-                  {/* WEB-003: Explore the Scene is the Buyer's own explorer, read-only here (no Reviews, no More): same numbers, availability and selection. */}
-                  <SceneExplorer
-                    postId={post.id}
-                    at={story.moment}
-                    selected={screen.product ?? null}
-                    linkSeller
-                    onSelect={id => setScreen({ type: 'post-detail', postId: post.id, product: id })}
-                    onBack={goBack}
-                    onSeller={() => toStorefront()}
-                    onShare={() => setSharing(true)}
-                    onView={id => setScreen({ type: 'product-detail', productId: id, from: post.id })}
-                  />
-                  <div data-scene-actions style={{ display: 'flex', gap: 8, padding: '8px 12px 10px', borderTop: '1px solid var(--color-border)', background: 'var(--color-surface)', flexShrink: 0 }}>
-                    {([['like', 'Like', 'this Scene'], ['save', 'Save', 'this Scene'], ['chat', 'Chat', seller.name]] as const).map(([action, label, what]) => (
-                      <button key={action} onClick={() => openInAdulis(installMessage(action, what))} aria-label={action === 'chat' ? `Chat with ${seller.name}` : `${label} this Scene`} style={{ flex: 1, padding: '9px 0', borderRadius: 999, border: '1px solid var(--color-border)', background: 'var(--color-surface-raised)', color: 'var(--color-text-primary)', fontSize: 12, fontWeight: 700, cursor: 'pointer' }}>{label}</button>
-                    ))}
-                  </div>
-                </div>
+                <SceneView
+                  post={post}
+                  selected={screen.product ?? null}
+                  onSelect={id => setScreen({ type: 'post-detail', postId: post.id, product: id })}
+                  onBack={goBack}
+                  onSeller={() => toStorefront()}
+                  onShare={() => setSharing(true)}
+                  onView={id => setScreen({ type: 'product-detail', productId: id, from: post.id })}
+                  onInstall={openInAdulis}
+                />
               )}
               {screen.type === 'search' && (
                 <PublicSearch
@@ -357,9 +346,8 @@ function StorefrontStage({ entryMode, landing, onOpenSeller, onHome }: { entryMo
                   onSeller={id => (id === sellerId ? toStorefront() : onOpenSeller(id))}
                 />
               )}
-              {screen.type === 'sellers' && <SellersView current={sellerId} onBack={goBack} onOpen={id => (id === sellerId ? toStorefront() : onOpenSeller(id))} />}
               {(screen.type === 'unavailable' || (screen.type === 'product-detail' && !product) || (screen.type === 'post-detail' && !post)) && (
-                <UnavailableView onHome={() => (onHome ? onHome() : toStorefront())} onSellers={() => setScreen({ type: 'sellers' })} />
+                <UnavailableView onHome={() => (onHome ? onHome() : toStorefront())} onSearch={() => setScreen({ type: 'search' })} />
               )}
             </div>
 
@@ -370,6 +358,80 @@ function StorefrontStage({ entryMode, landing, onOpenSeller, onHome }: { entryMo
         </div>
       </div>
     </>
+  )
+}
+
+/**
+ * Explore the Scene, public: the Buyer's own explorer, read-only (no Reviews, no More), with the Scene's account actions underneath. Each action opens the
+ * Install prompt and changes nothing. Scene Like lives here; the Product page has no Like (WEB-FIX-03).
+ */
+function SceneView({ post, selected, onSelect, onBack, onSeller, onShare, onView, onInstall }: {
+  post: ShoppablePost; selected: ProductId | null; onSelect: (id: ProductId) => void; onBack: () => void; onSeller: () => void
+  onShare: () => void; onView: (id: ProductId) => void; onInstall: (note: string) => void
+}) {
+  const { story, seller } = useStorefront()
+  return (
+    <div style={{ flex: 1, display: 'flex', flexDirection: 'column', overflow: 'hidden' }}>
+      {/* WEB-003: Explore the Scene is the Buyer's own explorer, read-only here (no Reviews, no More): same numbers, availability and selection. */}
+      <SceneExplorer postId={post.id} at={story.moment} selected={selected} linkSeller onSelect={onSelect} onBack={onBack} onSeller={onSeller} onShare={onShare} onView={onView} />
+      <div data-scene-actions style={{ display: 'flex', gap: 8, padding: '8px 12px 10px', borderTop: '1px solid var(--color-border)', background: 'var(--color-surface)', flexShrink: 0 }}>
+        {([['like', 'Like', 'this Scene'], ['save', 'Save', 'this Scene'], ['chat', 'Chat', seller.name]] as const).map(([action, label, what]) => (
+          <button key={action} onClick={() => onInstall(installMessage(action, what))} aria-label={action === 'chat' ? `Chat with ${seller.name}` : `${label} this Scene`} style={{ flex: 1, padding: '9px 0', borderRadius: 999, border: '1px solid var(--color-border)', background: 'var(--color-surface-raised)', color: 'var(--color-text-primary)', fontSize: 12, fontWeight: 700, cursor: 'pointer' }}>{label}</button>
+        ))}
+      </div>
+    </div>
+  )
+}
+
+/* ─────────────────────────────────────
+   WEB APP — a Seller's public pages (WEB-FIX-01)
+   The Adulis Web App (sections/WebApp.tsx) shows a Seller's public profile, Scene exploration and Product detail with the Storefront's own screens, in a
+   normal browser column instead of the Storefront's simulated phone. Records are checked against this Seller's public lists, so a crafted link reaches
+   nothing hidden.
+───────────────────────────────────── */
+export type WebSellerRoute = { kind: 'seller' } | { kind: 'product'; product: string } | { kind: 'scene'; scene: string; product?: string }
+export interface WebSellerNav {
+  toProduct: (seller: SellerId, product: ProductId) => void
+  toScene: (seller: SellerId, scene: ShoppablePostId, product?: ProductId | null) => void
+  toSeller: (seller: SellerId) => void
+  toSearch: () => void
+  toHome: () => void
+  /** The Seller's own Storefront (the phone-framed public surface). */
+  toStorefront: (seller: SellerId) => void
+  install: (message?: string) => void
+  share: () => void
+}
+
+function WebSellerRouter({ route, nav }: { route: WebSellerRoute; nav: WebSellerNav }) {
+  const { sellerId, products, posts } = useStorefront()
+  const [tab, setTab] = useState<TabKey>('scenes')
+  const gone = <UnavailableView onHome={nav.toHome} onSearch={nav.toSearch} />
+  if (route.kind === 'product') {
+    const product = products.find(p => p.id === route.product)
+    return product ? <ProductDetailView product={product} onBack={() => nav.toSeller(sellerId)} onOpenAdulisApp={nav.install} onSeller={() => nav.toSeller(sellerId)} onShare={nav.share} /> : gone
+  }
+  if (route.kind === 'scene') {
+    const post = posts.find(p => p.id === route.scene)
+    const named = route.product ? products.find(p => p.id === route.product) : undefined
+    if (!post || (route.product && (!named || !post.taggedProducts.includes(named.id)))) return gone
+    return <SceneView post={post} selected={named?.id ?? null} onSelect={id => nav.toScene(sellerId, post.id, id)} onBack={() => nav.toSeller(sellerId)} onSeller={() => nav.toSeller(sellerId)} onShare={nav.share} onView={id => nav.toProduct(sellerId, id)} onInstall={nav.install} />
+  }
+  return (
+    <>
+      <StorefrontView tab={tab} setTab={setTab} embedded onOpenAdulisApp={nav.install} onShare={nav.share}
+        navigate={s => (s.type === 'product-detail' ? nav.toProduct(sellerId, s.productId) : s.type === 'post-detail' ? nav.toScene(sellerId, s.postId) : s.type === 'search' ? nav.toSearch() : undefined)} />
+      <button onClick={() => nav.toStorefront(sellerId)} data-open-storefront style={{ flexShrink: 0, padding: '10px 16px', background: 'var(--color-surface)', border: 'none', borderTop: '1px solid var(--color-border)', cursor: 'pointer', color: 'var(--color-brand-text)', fontSize: 12, fontWeight: 700 }}>Open this Seller's Storefront</button>
+    </>
+  )
+}
+
+/** A public Seller's page in the Web App: its profile, one of its Scenes or one of its Products. */
+export function PublicSellerPage({ seller, route, nav }: { seller: SellerId; route: WebSellerRoute; nav: WebSellerNav }) {
+  const story = useStory()
+  return (
+    <StoryProvider stage={{ ...story, seller }}>
+      <WebSellerRouter route={route} nav={nav} />
+    </StoryProvider>
   )
 }
 
@@ -392,19 +454,20 @@ function StatusBar({ clock }: { clock: string }) {
 /* ─────────────────────────────────────
    STOREFRONT VIEW
 ───────────────────────────────────── */
-function StorefrontView({ tab, setTab, navigate, onOpenAdulisApp, onHome, onSellers, onShare }: {
+function StorefrontView({ tab, setTab, navigate, onOpenAdulisApp, onHome, onShare, embedded }: {
   tab: TabKey
   setTab: (t: TabKey) => void
   navigate: (s: Screen) => void
   onOpenAdulisApp: (note?: string) => void
   onHome?: () => void
-  onSellers: () => void
   onShare: () => void
+  /** In the Web App the page's own top bar carries the Adulis logo. */
+  embedded?: boolean
 }) {
   const { seller } = useStorefront()
   return (
     <>
-      <StorefrontHeader onSearch={() => navigate({ type: 'search' })} onOpenAdulisApp={onOpenAdulisApp} onHome={onHome} onSellers={onSellers} onShare={onShare} />
+      <StorefrontHeader onSearch={() => navigate({ type: 'search' })} onOpenAdulisApp={onOpenAdulisApp} onHome={onHome} onShare={onShare} embedded={embedded} />
       <div role="tablist" aria-label={`${seller.name} Storefront`} style={{ display: 'flex', borderBottom: '1px solid var(--color-border)', background: 'var(--color-surface)', flexShrink: 0 }}>
         {TABS.map(t => (
           <button
@@ -433,18 +496,17 @@ function StorefrontView({ tab, setTab, navigate, onOpenAdulisApp, onHome, onSell
   )
 }
 
-function StorefrontHeader({ onSearch, onOpenAdulisApp, onHome, onSellers, onShare }: { onSearch: () => void; onOpenAdulisApp: (note?: string) => void; onHome?: () => void; onSellers: () => void; onShare: () => void }) {
+function StorefrontHeader({ onSearch, onOpenAdulisApp, onHome, onShare, embedded }: { onSearch: () => void; onOpenAdulisApp: (note?: string) => void; onHome?: () => void; onShare: () => void; embedded?: boolean }) {
   const { seller, trust, products, posts, service } = useStorefront()
   return (
     <div style={{ background: 'var(--color-surface)', borderBottom: '1px solid var(--color-border)', padding: '14px 18px 12px', flexShrink: 0 }}>
-      {/* WEB-002: the Adulis logo opens the public Adulis Home (a link on the real web; here the shell's section switch). Nothing private goes with it. */}
-      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 10 }}>
+      {/* WEB-002 / WEB-FIX-01: the Adulis logo opens the Adulis Web App's Home (a link on the real web; here the shell's section switch). Nothing private goes with it. */}
+      {!embedded && <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 10 }}>
         <button onClick={onHome} disabled={!onHome} aria-label="Adulis Home" data-adulis-home style={{ display: 'flex', alignItems: 'center', gap: 6, background: 'transparent', border: 'none', padding: 0, cursor: onHome ? 'pointer' : 'default', color: 'var(--color-text-primary)' }}>
           <AdulisLogo size={22} />
           <span style={{ fontFamily: 'var(--font-display)', fontWeight: 700, fontSize: 14 }}>Adulis</span>
         </button>
-        <button onClick={onSellers} data-open-sellers style={{ background: 'transparent', border: 'none', cursor: 'pointer', color: 'var(--color-brand-text)', fontSize: 12, fontWeight: 700 }}>Sellers</button>
-      </div>
+      </div>}
       {/* top row: identity + actions */}
       <div className="storefront-identity-row" style={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: 10 }}>
         <div className="storefront-identity" style={{ display: 'flex', gap: 12, alignItems: 'center' }}>
@@ -791,9 +853,9 @@ function ProductDetailView({ product, onBack, onOpenAdulisApp, onSeller, onShare
             </div>
             <TrustBadge level={trust} small />
           </button>
-          {/* Like, Save and Chat need an account: on this public page each opens the Install prompt and changes nothing. */}
+          {/* Save and Chat need an account: on this public page each opens the Install prompt and changes nothing. WEB-FIX-03: no Product Like (Scene Likes remain). */}
           <div data-product-actions style={{ display: 'flex', gap: 8, marginTop: 10 }}>
-            {([['like', 'Like', 'this Product'], ['save', 'Save', 'this Product'], ['chat', 'Chat', seller.name]] as const).map(([action, label, what]) => (
+            {([['save', 'Save', 'this Product'], ['chat', 'Chat', seller.name]] as const).map(([action, label, what]) => (
               <button key={action} onClick={() => onOpenAdulisApp(installMessage(action, what))} aria-label={action === 'chat' ? `Chat with ${seller.name}` : `${label} this Product`} style={{ flex: 1, padding: '9px 0', borderRadius: 999, border: '1px solid var(--color-border)', background: 'var(--color-surface)', color: 'var(--color-text-primary)', fontSize: 12, fontWeight: 700, cursor: 'pointer' }}>{label}</button>
             ))}
           </div>

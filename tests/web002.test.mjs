@@ -1,4 +1,5 @@
-// WEB-002 (FR-012): public Storefront browsing. The Adulis logo opens Adulis Home; Scenes, Products, Sellers and Search work for any public Seller with public content only;
+// WEB-002 (FR-012): public Storefront browsing. INTENTIONALLY UPDATED by Batch 25K: the logo now opens the Adulis Web App Home (WEB-FIX-01, FR-017, was the Company Website), the Sellers
+// directory is gone (WEB-FIX-02, FR-018) and the Product page has no Like (WEB-FIX-03, FR-019). Originally: the Adulis logo opens Adulis Home; Scenes, Products, Sellers and Search work for any public Seller with public content only;
 // Like, Save, Follow, Chat and Cart show the Install prompt and change nothing (browser storage byte-identical); no fake install, no store link; ordinary link sharing that
 // reopens the same content; crafted links never reach Draft / Suspended / hidden content; no checkout.
 // REAL app, marketplace dataset (tests/suites.json marks it), 1440x900 and 390x844. Expected values come from the generated dataset.
@@ -6,6 +7,7 @@ import { suite } from './harness.mjs'
 import { web, cat, P, S, SC, publicSellers, publicScenes, publishedProducts, hiddenScenes, draftProducts, money } from './web-helpers.mjs'
 
 const HOME_TEXT = /Discover products through the way people actually like to see them used/
+const WEB_HOME = /Discover on Adulis/
 const FAKE = /app store|google play|play store|apple|download|installing|progress|get adulis|redirecting|opening adulis/i
 const BUYER = 'BY-02'
 
@@ -32,7 +34,7 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 
     // ---- 1. The logo opens Adulis Home ----
     t.ck('the Storefront header has the Adulis logo as a button named "Adulis Home"', await sf().getByRole('button', { name: 'Adulis Home' }).count() === 1)
     await click(sf().getByRole('button', { name: 'Adulis Home' }), 500)
-    t.ck('clicking it opens the public Adulis Home (the Company Website landing)', (await page.locator('main.app-main').getAttribute('data-section')) === '03-website' && HOME_TEXT.test(await page.locator('main.app-main').innerText()))
+    t.ck('clicking it opens the public Adulis Web App Home, not the Company Website (WEB-FIX-01)', (await page.locator('main.app-main').getAttribute('data-section')) === '12-web-app' && WEB_HOME.test(await page.locator('main.app-main').innerText()) && !HOME_TEXT.test(await page.locator('main.app-main').innerText()))
     t.ck('no Storefront or private surface is left open behind it', await page.locator('.storefront-phone').count() === 0)
     await w.openStorefront()
 
@@ -88,7 +90,7 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 
       await click(dlg.getByRole('button', { name: 'Not now' }), 250)
       t.ck(`${label}: dismissing closes it and the persisted state is byte-identical`, await dlg.count() === 0 && (await w.storage()) === pre)
     }
-    await expectPrompt('Product Like', sf().getByRole('button', { name: 'Like this Product' }), 'Install Adulis to like this Product')
+    t.ck('WEB-FIX-03: the Product page has no Like control (Save and Chat remain)', await sf().getByRole('button', { name: /like/i }).count() === 0 && await sf().getByRole('button', { name: 'Save this Product' }).count() === 1)
     await expectPrompt('Product Save', sf().getByRole('button', { name: 'Save this Product' }), 'Install Adulis to save this Product')
     await expectPrompt('Product Chat', sf().getByRole('button', { name: `Chat with ${S['DS-01'].name}` }), `Install Adulis to chat with ${S['DS-01'].name}`)
     await expectPrompt('Product Cart', sf().getByRole('button', { name: 'Add to Cart' }), 'Install Adulis to add this Product to your Cart')
@@ -110,15 +112,11 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 
     t.ck('no Cart, like, save, follow or chat was created: no request left the app', t.requests.every(h => ['127.0.0.1', 'localhost', 'fonts.googleapis.com', 'fonts.gstatic.com'].includes(h.split(':')[0])))
     await w.overflow('Scene with prompts closed')
 
-    // ---- 5. Sellers directory and Search ----
+    // ---- 5. Search (the Storefront has no Sellers directory any more: WEB-FIX-02) ----
+    await w.pick('DS-12')
+    t.ck('WEB-FIX-02: the Storefront header has no Sellers directory control', await sf().getByRole('button', { name: 'Sellers', exact: true }).count() === 0 && await sf().locator('[data-open-sellers], [data-sellers-directory], [data-seller-row]').count() === 0)
+    await w.overflow('Seller profile')
     await w.pick('DS-01')
-    await click(sf().getByRole('button', { name: 'Sellers', exact: true }), 400)
-    const rows = await sf().locator('[data-seller-row]').evaluateAll(els => els.map(e => e.getAttribute('data-seller-row')))
-    t.ck('the Sellers directory lists the 21 public Sellers only (no DS-11, no DS-23)', rows.length === 21 && rows.every(id => publicSellers.includes(id)) && !rows.includes('DS-11') && !rows.includes('DS-23'), rows)
-    await click(sf().locator('[data-seller-row="DS-12"]'), 450)
-    t.ck('opening a Seller from the directory opens that Storefront', (await sf().locator('h1').first().innerText()) === S['DS-12'].name)
-    await w.overflow('Sellers directory flow')
-
     await click(sf().getByRole('button', { name: 'Search', exact: true }), 350)
     const input = sf().getByLabel('Search Adulis')
     await input.fill('dress'); await w.settle(400)
@@ -215,11 +213,12 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 
     await t.open('?surface=storefront&seller=DS-12'); await w.settle(400)
     t.ck('a valid public Seller link opens that Seller', (await sf().locator('h1').first().innerText()) === S['DS-12'].name)
     await t.open('?surface=storefront&seller=DS-23'); await w.settle(400)
-    await click(sf().getByRole('button', { name: 'Browse Sellers' }), 350)
-    t.ck('from "not available", Browse Sellers lists public Sellers only', await sf().locator('[data-seller-row]').count() === 21 && await sf().locator('[data-seller-row="DS-23"]').count() === 0)
+    t.ck('WEB-FIX-02: "not available" offers no Sellers directory link, only Search and Adulis Home', await sf().getByRole('button', { name: /sellers/i }).count() === 0 && await sf().getByRole('button', { name: 'Search Adulis' }).count() === 1)
+    await click(sf().getByRole('button', { name: 'Search Adulis' }), 350)
+    t.ck('from "not available", Search Adulis opens public Search', await sf().locator('[data-public-search]').count() === 1)
     await t.open('?surface=storefront&seller=DS-23'); await w.settle(400)
     await click(sf().getByRole('button', { name: 'Adulis Home' }), 400)
-    t.ck('from "not available", Adulis Home opens the website', HOME_TEXT.test(await page.locator('main.app-main').innerText()))
+    t.ck('from "not available", Adulis Home opens the Adulis Web App Home', WEB_HOME.test(await page.locator('main.app-main').innerText()))
     await t.open('?surface=home'); await w.settle(400)
     t.ck('?surface=home opens Adulis Home', (await page.locator('main.app-main').getAttribute('data-section')) === '03-website' && HOME_TEXT.test(await page.locator('main.app-main').innerText()))
     await page.evaluate(() => sessionStorage.removeItem('adulis.selected-seller.v1:marketplace'))

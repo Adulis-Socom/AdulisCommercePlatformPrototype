@@ -22,7 +22,7 @@ const sweep = async (page, h, tag, expectClean) => {
     try { await goto(page, h, label); } catch { console.log(`  (no link for ${label})`); continue; }
     const t = await body(page); const bad = hits(t); all = all.concat(bad.map(s => `${label}: ${s.slice(0, 110)}`));
   }
-  await page.getByRole('button', { name: /Adulis/ }).first().click().catch(() => {}); await h.settle(400);
+  await page.getByRole('button', { name: /Adulis/ }).filter({ hasNotText: /Web App/ }).first().click().catch(() => {}); await h.settle(400);
   const bh = hits(await body(page)); all = all.concat(bh.map(s => `Home: ${s.slice(0, 110)}`));
   if (expectClean) h.ck(`${tag}: no obsolete claim on any page`, all.length === 0, all);
   else h.ck(`${tag}: historical claims are kept (copy preserved)`, all.length >= 5, all.length);

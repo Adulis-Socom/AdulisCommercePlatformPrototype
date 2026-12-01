@@ -1440,3 +1440,31 @@ textarea {
 }
 
 .ins-grid > .ins-sim { align-self: start; }
+
+/* Adulis Web App (WEB-FIX-01): a normal browser layout. Theme Lab floats at the top right from tablet widths up, so the header keeps clear of it; on a phone Theme
+   Lab sits in the section bar, the wordmark gives way to the logo and the header's controls are 44 px. */
+@media (min-width: 641px) {
+  .web-header {
+    padding-right: 64px !important;
+  }
+}
+
+@media (max-width: 640px) {
+  .web-header {
+    gap: 8px !important;
+    padding: 8px 12px !important;
+  }
+
+  .web-header .web-wordmark {
+    display: none;
+  }
+
+  .web-header button {
+    min-width: 44px;
+    min-height: 44px;
+  }
+
+  .web-header input {
+    min-height: 44px;
+  }
+}

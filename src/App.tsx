@@ -9,6 +9,7 @@ import MobileSellerCompanion from './sections/MobileSellerCompanion'
 import MobileCourier from './sections/MobileCourier'
 import SellerConsole from './sections/SellerConsole'
 import OperatorConsole from './sections/OperatorConsole'
+import WebApp from './sections/WebApp'
 import DemoFlows, { FLOW_DEFINITIONS, type FlowId } from './sections/DemoFlows'
 import SystemStates from './sections/SystemStates'
 import { stageFor } from './demo-data'
@@ -17,7 +18,7 @@ import { ThemeLab } from './theme/ThemeLab'
 import { PrototypeModeProvider, SimulationBadge } from './prototype-mode'
 import { SellerWorkspaceProvider } from './seller-workspace'
 import { SimulationProvider } from './simulation/store'
-import { parsePublicLink, type PublicLink } from './public-web'
+import { parsePublicLink, publicUrl, type PublicLink } from './public-web'
 
 export type SectionKey =
   | '00-guide'
@@ -32,6 +33,7 @@ export type SectionKey =
   | '09-operator-console'
   | '10-demo-flows'
   | '11-system-states'
+  | '12-web-app'
 
 const SECTIONS: { key: SectionKey; label: string; short: string }[] = [
   { key: '00-guide',           label: '00 — Prototype Guide',           short: '00' },
@@ -46,9 +48,11 @@ const SECTIONS: { key: SectionKey; label: string; short: string }[] = [
   { key: '09-operator-console',label: '09 — Operator Console',          short: '09' },
   { key: '10-demo-flows',      label: '10 — ADULIS MASTER DEMO',        short: '10' },
   { key: '11-system-states',   label: '11 — System States',              short: '11' },
+  // WEB-FIX-01: appended, so no earlier section's number, label or guided-flow key changes.
+  { key: '12-web-app',         label: '12 — Adulis Web App',            short: '12' },
 ]
 
-function SectionContent({ active, onNavigate, demoTarget, onStartFlow, link, onHome }: { active: SectionKey; onNavigate: (s: string) => void; demoTarget?: string; onStartFlow: (id: FlowId) => void; link?: PublicLink; onHome: () => void }) {
+function SectionContent({ active, onNavigate, demoTarget, onStartFlow, link, onHome, onWebNavigate, onOpenStorefront }: { active: SectionKey; onNavigate: (s: string) => void; demoTarget?: string; onStartFlow: (id: FlowId) => void; link?: PublicLink; onHome: () => void; onWebNavigate: (link: PublicLink, replace?: boolean) => void; onOpenStorefront: (seller: string) => void }) {
   switch (active) {
     case '00-guide':            return <PrototypeGuide onNavigate={onNavigate} />
     case '01-foundations':      return <Foundations />
@@ -62,6 +66,7 @@ function SectionContent({ active, onNavigate, demoTarget, onStartFlow, link, onH
     case '09-operator-console': return <OperatorConsole demoTarget={demoTarget} />
     case '10-demo-flows':       return <DemoFlows onStart={onStartFlow} />
     case '11-system-states':    return <SystemStates />
+    case '12-web-app':          return <WebApp link={link} onNavigate={onWebNavigate} onOpenStorefront={onOpenStorefront} />
   }
 }
 
@@ -127,7 +132,7 @@ function useThemeLabClearOfWebsiteHeader(slot: RefObject<HTMLDivElement | null>,
 export default function App() {
   // WEB-002: a shared public link (`?surface=storefront&seller=…`) opens that public surface, once; choosing any section from the sidebar drops it.
   const [publicLink, setPublicLink] = useState(() => parsePublicLink(location.search))
-  const [active, setActive] = useState<SectionKey>(publicLink ? (publicLink.surface === 'home' ? '03-website' : '04-storefront') : '10-demo-flows')
+  const [active, setActive] = useState<SectionKey>(publicLink ? (publicLink.surface === 'home' ? '03-website' : publicLink.surface === 'web' ? '12-web-app' : '04-storefront') : '10-demo-flows')
   const [sidebarOpen, setSidebarOpen] = useState(true)
   const [journey, setJourney] = useState<{ id: FlowId; stage: number } | null>(null)
   // FE-001: the ordinary prototype is the current MVP; the historical paid-commerce design is an explicit, labelled simulation.
@@ -137,6 +142,39 @@ export default function App() {
   const themeLabSlot = useRef<HTMLDivElement>(null)
   const mainArea = useRef<HTMLElement>(null)
   useThemeLabClearOfWebsiteHeader(themeLabSlot, mainArea, active)
+
+  // WEB-FIX-01: the Adulis Web App is the only surface with URL state (History API). Its address is its route (src/public-web.ts), so a refresh reopens the
+  // same page and Back/Forward walk the pages. `webOrigin` is where the prototype was when the Web App was entered, so Back out of it returns there.
+  const activeNow = useRef(active)
+  activeNow.current = active
+  const webOrigin = useRef<SectionKey>('10-demo-flows')
+  const [popped, setPopped] = useState(0)
+  const webNavigate = (link: PublicLink, replace = false) => {
+    history[replace ? 'replaceState' : 'pushState'](null, '', publicUrl(link, location))
+    setPublicLink(link)
+  }
+  const enterWeb = (link: PublicLink = { surface: 'web', view: 'home' }) => {
+    if (activeNow.current !== '12-web-app') webOrigin.current = activeNow.current
+    setJourney(null)
+    webNavigate(link, activeNow.current === '12-web-app')
+    setActive('12-web-app')
+  }
+  useEffect(() => {
+    const onPop = () => {
+      const link = parsePublicLink(location.search)
+      if (link?.surface === 'web') { setJourney(null); setPublicLink(link); setActive('12-web-app'); setPopped(count => count + 1) }
+      // Back out of the Web App: to the page it was entered from (a shared Storefront or Website link is read again; otherwise the section it came from).
+      else if (activeNow.current === '12-web-app') { setPublicLink(link); setActive(link ? (link.surface === 'home' ? '03-website' : '04-storefront') : webOrigin.current) }
+    }
+    window.addEventListener('popstate', onPop)
+    return () => window.removeEventListener('popstate', onPop)
+  }, [])
+  // Leaving the Web App drops its address, so the rest of the prototype keeps its no-URL-state behaviour (a refresh returns to the Master Demo).
+  useEffect(() => {
+    if (active === '12-web-app' || new URLSearchParams(location.search).get('surface') !== 'web') return
+    const dataset = new URLSearchParams(location.search).get('dataset')
+    history.replaceState(null, '', `${location.pathname}${dataset ? `?dataset=${encodeURIComponent(dataset)}` : ''}`)
+  }, [active])
 
   const startFlow = (id: FlowId) => {
     const definition = FLOW_DEFINITIONS.find(item => item.id === id)!
@@ -196,7 +234,7 @@ export default function App() {
             return (
               <button
                 key={s.key}
-                onClick={() => { setJourney(null); setPublicLink(undefined); setActive(s.key) }}
+                onClick={() => { if (s.key === '12-web-app') { enterWeb(); return } setJourney(null); setPublicLink(undefined); setActive(s.key) }}
                 aria-current={isActive ? 'page' : undefined}
                 aria-label={`${s.short} ${s.label.replace(/^\d+ — /, '')}`}
                 className="w-full flex items-center gap-3 px-3 py-2 text-left transition-colors rounded-lg mx-1 mb-0.5"
@@ -259,7 +297,7 @@ export default function App() {
       {/* Main content. `data-section` lets index.css's responsive rules address a section without changing it. */}
       <main ref={mainArea} data-section={active} data-simulation={simulation ? 'on' : undefined} className={`app-main relative flex-1 overflow-y-auto ${active === '09-operator-console' ? 'operator-viewport' : ''}`}>
         <StoryProvider stage={stageFor(journey?.id, journey?.stage ?? 0)}>
-          <SectionContent key={`${active}-${journey?.stage ?? 'standard'}`} active={active} onNavigate={(s) => { setJourney(null); setActive(s as SectionKey) }} demoTarget={flowStage?.target} onStartFlow={startFlow} link={publicLink} onHome={() => { setJourney(null); setPublicLink(undefined); setActive('03-website') }} />
+          <SectionContent key={`${active}-${journey?.stage ?? 'standard'}${active === '12-web-app' ? `-${popped}` : ''}`} active={active} onNavigate={(s) => { setJourney(null); setActive(s as SectionKey) }} demoTarget={flowStage?.target} onStartFlow={startFlow} link={publicLink} onHome={() => enterWeb()} onWebNavigate={webNavigate} onOpenStorefront={seller => { setJourney(null); setPublicLink({ surface: 'storefront', seller }); setActive('04-storefront') }} />
         </StoryProvider>
         <SimulationBadge />
       </main>

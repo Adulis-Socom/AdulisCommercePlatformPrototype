@@ -2,7 +2,7 @@
 // approves, rejects, invites, suspends, reinstates and removes a Courier as session actions kept consistent with the Courier app's Pools tab, under the permission model and the Seller
 // lifecycle. (2) Home and Claims read the store for the selected Seller. (3) Spot verification: every Seller's Product list shows the source price, stock and publication, a Product per Seller
 // shows its source category path, and the 11 Stories show for their Sellers with the dataset's expected_state. (4) Identity sweep: no historical Seller, Buyer, Product, Order, Courier,
-// Scene Post or Claim identity appears on any of the 12 sections, the Seller Console's panels, the Companion and the Courier tabs in either mode.
+// Scene Post or Claim identity appears on any of the 13 sections, the Seller Console's panels, the Companion and the Courier tabs in either mode.
 // REAL app, marketplace dataset, 1440x900 and 390x844. Expected values are computed from the generated dataset.
 import { suite, DATASET } from './harness.mjs'
 import { drivers, cat, ops, sellerName } from './sim-helpers.mjs'
