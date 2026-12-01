@@ -28,32 +28,41 @@ function score(query: string[], fields: [string, number][]): number {
   return total
 }
 
+const productScore = (d: ProductDoc, q: string[]) => score(q, [[d.name, 5], [d.sellerName, 3], [d.category, 2], [d.attributes.map(a => `${a.label} ${a.value}`).join(' '), 2], [d.details.join(' '), 2], [d.description, 1]])
+/** A Product's relevance to a typed query (0 = no match): what a personalisation tie-break may never override. */
+export const productRelevance = (d: ProductDoc, query: string): number => productScore(d, tokens(query))
+
 /** `attributes` holds at most one chosen value per attribute label; a Product must match every one. */
 export interface ProductFilters { availableOnly: boolean; category: string; attributes: { label: string; value: string }[]; locallyMade: boolean }
 export const NO_FILTERS: ProductFilters = { availableOnly: false, category: '', attributes: [], locallyMade: false }
 const sameValue = (a: string, b: string) => tokens(a).join(' ') === tokens(b).join(' ')
 
-export function searchProducts(docs: readonly ProductDoc[], query: string, f: ProductFilters = NO_FILTERS): ProductDoc[] {
+/**
+ * DISCOVERY-002: `tie` is the signed-in Buyer's discovery points (higher first). It is consulted ONLY between results of equal relevance (and, for Products, equal
+ * availability): a typed query's relevance order is never overridden by personalisation. Absent (Guest, public visitor) = the order below unchanged.
+ */
+export type TieBreak = (id: string) => number
+export function searchProducts(docs: readonly ProductDoc[], query: string, f: ProductFilters = NO_FILTERS, tie?: TieBreak): ProductDoc[] {
   const q = tokens(query)
   if (!q.length) return []
   return docs
-    .map(d => ({ d, s: score(q, [[d.name, 5], [d.sellerName, 3], [d.category, 2], [d.attributes.map(a => `${a.label} ${a.value}`).join(' '), 2], [d.details.join(' '), 2], [d.description, 1]]) }))
+    .map(d => ({ d, s: productScore(d, q) }))
     .filter(r => r.s > 0)
     .filter(r => (!f.availableOnly || r.d.available) && (!f.category || r.d.category.startsWith(f.category)) && (!f.locallyMade || r.d.locallyMade)
       && f.attributes.every(want => r.d.attributes.some(a => a.label === want.label && sameValue(a.value, want.value))))
     // currently available first, then by relevance, then by name (stable and explainable)
-    .sort((a, b) => Number(b.d.available) - Number(a.d.available) || b.s - a.s || a.d.name.localeCompare(b.d.name))
+    .sort((a, b) => Number(b.d.available) - Number(a.d.available) || b.s - a.s || (tie ? tie(b.d.id) - tie(a.d.id) : 0) || a.d.name.localeCompare(b.d.name))
     .map(r => r.d)
 }
-export function searchScenes(docs: readonly SceneDoc[], query: string): SceneDoc[] {
+export function searchScenes(docs: readonly SceneDoc[], query: string, tie?: TieBreak): SceneDoc[] {
   const q = tokens(query)
   if (!q.length) return []
-  return docs.map(d => ({ d, s: score(q, [[d.title, 5], [d.productNames.join(' '), 3], [d.sellerName, 3], [d.caption, 1]]) })).filter(r => r.s > 0).sort((a, b) => b.s - a.s || a.d.title.localeCompare(b.d.title)).map(r => r.d)
+  return docs.map(d => ({ d, s: score(q, [[d.title, 5], [d.productNames.join(' '), 3], [d.sellerName, 3], [d.caption, 1]]) })).filter(r => r.s > 0).sort((a, b) => b.s - a.s || (tie ? tie(b.d.id) - tie(a.d.id) : 0) || a.d.title.localeCompare(b.d.title)).map(r => r.d)
 }
-export function searchSellers(docs: readonly SellerDoc[], query: string): SellerDoc[] {
+export function searchSellers(docs: readonly SellerDoc[], query: string, tie?: TieBreak): SellerDoc[] {
   const q = tokens(query)
   if (!q.length) return []
-  return docs.map(d => ({ d, s: score(q, [[d.name, 5], [d.handle, 4], [d.category, 2], [d.area, 2], [d.bio, 1]]) })).filter(r => r.s > 0).sort((a, b) => b.s - a.s || a.d.name.localeCompare(b.d.name)).map(r => r.d)
+  return docs.map(d => ({ d, s: score(q, [[d.name, 5], [d.handle, 4], [d.category, 2], [d.area, 2], [d.bio, 1]]) })).filter(r => r.s > 0).sort((a, b) => b.s - a.s || (tie ? tie(b.d.id) - tie(a.d.id) : 0) || a.d.name.localeCompare(b.d.name)).map(r => r.d)
 }
 
 /** Category and attribute choices that actually apply to the matching Products (never a filter that would return nothing). */

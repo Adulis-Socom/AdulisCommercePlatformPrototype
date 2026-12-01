@@ -18,6 +18,7 @@ import { LIVE_POSTS, LIVE_PRODUCTS, LIVE_SELLERS } from '../demo-data/live'
 import { publicHomeFeed } from '../public-web-feed'
 import { installMessage, publicUrl, resolveWebRoute, type PublicLink } from '../public-web'
 import { InstallPrompt, PublicSearch, PublicShareSheet, UnavailableView } from './storefront-public'
+import { EditorialContents, resolveView } from './editorial-discovery'
 import { PublicSellerPage, ownerOf, type WebSellerNav, type WebSellerRoute } from './SellerStorefront'
 
 const SCENE_BACKGROUNDS = [
@@ -64,6 +65,7 @@ export default function WebApp({ link, onNavigate, onOpenStorefront }: {
     install: (message = 'Open this in the Adulis app') => setPrompt(message),
     share: () => setSharing(true),
   }
+  const toCollection = (id: string) => go(W({ view: 'collection', collection: id }))
   const search = (q: string) => go(W({ view: 'search', ...(q.trim() ? { q } : {}) }), route.kind === 'search')
   const searching = route.kind === 'search' ? route.q : ''
 
@@ -98,8 +100,12 @@ export default function WebApp({ link, onNavigate, onOpenStorefront }: {
         {route.kind === 'home' && <Home at={at} nav={nav} />}
         {route.kind === 'search' && column(
           <PublicSearch at={at} query={route.q} onQuery={q => search(q)}
-            onProduct={(owner, id) => nav.toProduct(owner, id)} onScene={(owner, id) => nav.toScene(owner, id)} onSeller={id => nav.toSeller(id)} />,
+            onCollection={toCollection} onProduct={(owner, id) => nav.toProduct(owner, id)} onScene={(owner, id) => nav.toScene(owner, id)} onSeller={id => nav.toSeller(id)} />,
         )}
+        {route.kind === 'collection' && (resolveView(route.collection, at) ? column(
+          <EditorialContents at={at} viewId={route.collection} backLabel="Back to Search" onBack={nav.toSearch}
+            onProduct={id => nav.toProduct(LIVE_PRODUCTS[id].seller, id)} onScene={id => nav.toScene(LIVE_POSTS[id].seller, id)} />,
+        ) : column(<UnavailableView onHome={nav.toHome} onSearch={nav.toSearch} />))}
         {sellerRoute && seller && column(<PublicSellerPage key={pageKey} seller={seller} route={sellerRoute} nav={nav} />)}
         {(route.kind === 'unavailable' || (sellerRoute && !seller)) && column(<UnavailableView onHome={nav.toHome} onSearch={nav.toSearch} />)}
       </div>

@@ -9,20 +9,23 @@
 //   ?surface=web&view=scene&seller=DS-02&scene=DS-02-S03[&product=DS-02-P02]   Scene exploration
 //   ?surface=web&view=product&seller=DS-02&product=DS-02-P01                   Product detail (seller optional: the Product's own Seller)
 //   ?surface=web&view=seller&seller=DS-02                                      Seller public profile
+//   ?surface=web&view=collection&collection=ADCOL-07                           An editorial collection or category page (ADCOL-nn, CAT-fashion) opened from Search
 // `view` may be left out: it is then read from the records named (scene, product, seller, q), Home when none.
 
-export type WebView = 'home' | 'search' | 'scene' | 'product' | 'seller'
+export type WebView = 'home' | 'search' | 'scene' | 'product' | 'seller' | 'collection'
 export interface PublicLink {
   surface: 'storefront' | 'home' | 'web'; seller?: string; scene?: string; product?: string
   /** Web App only: the page, and the Search text. */
   view?: WebView; q?: string
+  /** Web App only: the editorial collection or category page id (DISCOVERY-001). */
+  collection?: string
   /** An id that is not shaped like one: never resolved. */
   bad?: boolean
 }
 
 const ID = /^[A-Za-z0-9][A-Za-z0-9_-]{0,39}$/
 const KEYS = ['seller', 'scene', 'product'] as const
-const VIEWS: readonly string[] = ['home', 'search', 'scene', 'product', 'seller']
+const VIEWS: readonly string[] = ['home', 'search', 'scene', 'product', 'seller', 'collection']
 const MAX_QUERY = 80
 
 /** The link a query string carries, or undefined when it names no public surface. */
@@ -42,6 +45,8 @@ export function parsePublicLink(search: string): PublicLink | undefined {
     if (view !== null) { if (VIEWS.includes(view)) link.view = view as WebView; else link.bad = true }
     const text = q.get('q')?.trim().slice(0, MAX_QUERY)
     if (text) link.q = text
+    const collection = q.get('collection')
+    if (collection !== null) { if (ID.test(collection)) link.collection = collection; else link.bad = true }
   }
   return link
 }
@@ -55,6 +60,7 @@ export function publicUrl(link: Omit<PublicLink, 'bad'>, where: { origin: string
   if (link.view) q.set('view', link.view)
   for (const key of KEYS) if (link[key]) q.set(key, link[key]!)
   if (link.q) q.set('q', link.q)
+  if (link.collection) q.set('collection', link.collection)
   return `${where.origin}${where.pathname}?${q.toString()}`
 }
 
@@ -65,18 +71,20 @@ export type WebRoute =
   | { kind: 'scene'; scene: string; seller?: string; product?: string }
   | { kind: 'product'; product: string; seller?: string }
   | { kind: 'seller'; seller: string }
+  | { kind: 'collection'; collection: string }
   | { kind: 'unavailable' }
 
 export function resolveWebRoute(link: PublicLink | undefined): WebRoute {
   if (!link) return { kind: 'home' }
   if (link.bad) return { kind: 'unavailable' }
-  const view = link.view ?? (link.scene ? 'scene' : link.product ? 'product' : link.seller ? 'seller' : link.q ? 'search' : 'home')
+  const view = link.view ?? (link.scene ? 'scene' : link.product ? 'product' : link.seller ? 'seller' : link.collection ? 'collection' : link.q ? 'search' : 'home')
   switch (view) {
     case 'home': return { kind: 'home' }
     case 'search': return { kind: 'search', q: link.q ?? '' }
     case 'scene': return link.scene ? { kind: 'scene', scene: link.scene, seller: link.seller, product: link.product } : { kind: 'unavailable' }
     case 'product': return link.product ? { kind: 'product', product: link.product, seller: link.seller } : { kind: 'unavailable' }
     case 'seller': return link.seller ? { kind: 'seller', seller: link.seller } : { kind: 'unavailable' }
+    case 'collection': return link.collection ? { kind: 'collection', collection: link.collection } : { kind: 'unavailable' }
   }
 }
 

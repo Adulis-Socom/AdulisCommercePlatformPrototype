@@ -2,8 +2,8 @@
 // visitor never has one, so what is returned here is non-personalised and identical for every visitor: eligible published Scenes and Products of public
 // (Active) Sellers only (the same visibility rules the Buyer reads), taken one per Seller in turn so no single Seller fills the page. Nothing here reads
 // an account, a follow, a like, a save, a search or a clock beyond the story moment.
-import { buyerVisiblePostsAt, buyerVisibleProductsAt, type Moment, type ProductId, type ShoppablePostId } from './demo-data'
-import { LIVE_POSTS, LIVE_PRODUCTS } from './demo-data/live'
+import { buyerVisiblePostsAt, buyerVisibleProductsAt, type Moment, type ProductId, type ShoppablePostId } from './demo-data/index.ts'
+import { LIVE_POSTS, LIVE_PRODUCTS } from './demo-data/live.ts'
 
 export const HOME_FEED_SIZE = 12
 

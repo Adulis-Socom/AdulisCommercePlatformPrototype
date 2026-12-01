@@ -61,7 +61,7 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 
 
     // Marketplace facts through the Buyer: discount, exact Variants, Variant stock, taxonomy, Seller fulfilment.
     await search.fill(''); await t.settle(200)
-    await page.getByRole('button', { name: 'Home' }).first().click(); await t.settle(400)
+    await page.getByRole('button', { name: 'Home', exact: true }).first().click(); await t.settle(400)
     await page.getByRole('button', { name: 'Explore the Scene: Monday capsule, by Aster & Thread' }).click(); await t.settle(500)
     t.ck('the Scene explorer is an explicit photo-pending placeholder with its tagged Products listed (no invented hotspot)', await (async () => {
       const text = await main(page)

@@ -56,5 +56,6 @@
   "tax002.test.mjs": 1,
   "tax003.test.mjs": 1,
   "web001.test.mjs": 1,
-  "web001m.test.mjs": 1
+  "web001m.test.mjs": 1,
+  "discovery001.test.mjs": { "runs": 2, "dataset": "marketplace" }
 }

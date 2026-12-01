@@ -72,7 +72,10 @@ export interface BuyerSession {
   follows?: Record<string, boolean>
   /** The Nearby area the Buyer chose. */
   area?: string
+  /** Recent searches, newest first (capped by the Buyer app at 8). */
   recent?: string[]
+  /** DISCOVERY-002: discovery interactions this session, newest first ('product:ID' | 'scene:ID' | 'seller:ID'), capped; they only shape this Buyer's own ranking. */
+  opened?: string[]
   notifications?: Record<string, boolean>
   profile?: { name?: string; area?: string }
   liked?: string[]; hidden?: string[]; hiddenScenes?: string[]; seenStories?: string[]

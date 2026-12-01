@@ -21,6 +21,8 @@ import { useStory, useStoryMoment } from '../StoryClock'
 import { useAuthoredBuyer, type AuthoredView } from './buyer-authored'
 import { NO_FILTERS, facets, searchProducts, searchScenes, searchSellers, type ProductDoc, type ProductFilters, type SceneDoc, type SellerDoc } from '../buyer-search'
 import { findTaxonomy } from '../demo-data/taxonomy'
+import { EditorialContents, EditorialLanding } from './editorial-discovery'
+import { MAX_OPENED, MAX_SEARCHES, orderedDiscounts, orderedFollowing, orderedLocallyMade, rankedForYou, searchTieBreak, type DiscoverySignals } from '../discovery/rank'
 import {
   BUYERS, BUYER_IDS, CHATBOTS, CHECKOUT_TESTS, CLAIMS, COLLECTIONS, COLLECTION_IDS, CONTEXT_GROUPS, CONVERSATIONS, CONVERSATION_IDS, COURIERS, DELETION_CONSEQUENCES, DELETION_REASONS, DEMO_CARTS, GENERAL_CONTEXT, GUEST_STATE,
   MARKET, MODERATION_CASES, ORDERS, ORDER_TIMELINES, REVIEWS, REVIEW_IDS, SURFACE_DEFAULTS,
@@ -424,6 +426,8 @@ function BuyerApp({ demoTarget, buyerId, resume, onSwitchAccount }: { demoTarget
   const feedScroll = useRef<Partial<Record<Channel, number>>>({})
   const [searchTab, setSearchTab] = useState<SearchTab>('top')
   const [query, setQuery] = useState('')
+  // DISCOVERY-001: the editorial collection or category page open under Search (kept while a Product or Scene opened from it is open, so Back returns to it).
+  const [editorialView, setEditorialView] = useState<string | null>(null)
   const [addedToCart, setAddedToCart] = useState<{ product: ProductId; options: readonly string[]; quantity: number } | null>(null)
   const [reportOpen, setReportOpen] = useState(false)
   // What Report reports: the selected Scene, or the selected Product (Product More, PR-005).
@@ -557,9 +561,11 @@ function BuyerApp({ demoTarget, buyerId, resume, onSwitchAccount }: { demoTarget
     jump(to.screen)
   }
   // Opening a Scene opens Explore the Scene (PR-004), with no Product selected: the Buyer chooses one there.
-  const openPost = (id: ShoppablePostId) => { setDiscoverySheet(null); pushSame('post', id !== postId); setPostId(id); setSellerId(SHOPPABLE_POSTS[id].seller); setSceneProduct(null); if (screen !== 'post') setPostFrom(screen); setScreen('post') }
-  const openProduct = (id: ProductId) => { setDiscoverySheet(null); setBuyingAgain(null); pushSame('product', id !== productId); setProductId(id); setSellerId(PRODUCTS[id].seller); if (screen !== 'product') setProductFrom(screen); setScreen('product') }
-  const openSeller = (id: SellerId) => { if (screen !== 'seller' && screen !== 'seller-shop') setSellerFrom(screen === 'following-list' || screen === 'you' ? screen : 'feed'); pushSame(screen === 'seller-shop' ? 'seller-shop' : 'seller', id !== sellerId); setSellerId(id); setSellerTab('scenes'); setScreen('seller') }
+  // DISCOVERY-002: opening a Product, Scene or Seller is a discovery interaction of the signed-in Buyer (newest first, deduplicated, capped; reset with the Buyer's state).
+  const trackOpen = (key: string) => { if (signedIn && !isLegacy) patchStored(current => ({ opened: [key, ...(current.opened ?? []).filter(k => k !== key)].slice(0, MAX_OPENED) })) }
+  const openPost = (id: ShoppablePostId) => { trackOpen(`scene:${id}`); setDiscoverySheet(null); pushSame('post', id !== postId); setPostId(id); setSellerId(SHOPPABLE_POSTS[id].seller); setSceneProduct(null); if (screen !== 'post') setPostFrom(screen); setScreen('post') }
+  const openProduct = (id: ProductId) => { trackOpen(`product:${id}`); setDiscoverySheet(null); setBuyingAgain(null); pushSame('product', id !== productId); setProductId(id); setSellerId(PRODUCTS[id].seller); if (screen !== 'product') setProductFrom(screen); setScreen('product') }
+  const openSeller = (id: SellerId) => { trackOpen(`seller:${id}`); if (screen !== 'seller' && screen !== 'seller-shop') setSellerFrom(screen === 'following-list' || screen === 'you' ? screen : 'feed'); pushSame(screen === 'seller-shop' ? 'seller-shop' : 'seller', id !== sellerId); setSellerId(id); setSellerTab('scenes'); setScreen('seller') }
   const openOrder = (id: OrderId) => { setOrderId(id); setOrderStage(orderStateAt(id, at) ?? 'Paid'); setScreen('order-detail') }
   const openConversation = (entry: ChatEntry) => { setChat(entry); setScreen('conversation') }
   const openClaim = () => { setClaimId(upcomingClaim(orderId, at)); setScreen('claim-start') }
@@ -805,6 +811,21 @@ function BuyerApp({ demoTarget, buyerId, resume, onSwitchAccount }: { demoTarget
   const displayName = profileEdits.name ?? BUYERS[BUYER].name
   const savedArea = profileEdits.area ?? BUYERS[BUYER].discoveryArea ?? null
   const area = chosenArea ?? (signedIn ? savedArea : null)
+  // DISCOVERY-002: what the ranking may know about THIS signed-in Buyer (never a guest; never the legacy dataset, which keeps its fixed order).
+  const savedKeys = collections.flatMap(c => c.items)
+  const recentSearches: readonly string[] = signedIn ? stored.recent ?? BUYERS[BUYER].recentSearches ?? [] : []
+  const discoverySignals: DiscoverySignals | null = signedIn && !isLegacy ? {
+    buyer: BUYER, follows,
+    savedProducts: [...new Set(savedKeys.filter(k => k.startsWith('product:')).map(k => k.slice('product:'.length)))],
+    savedScenes: [...new Set(savedKeys.filter(k => k.startsWith('post:')).map(k => k.slice('post:'.length)))],
+    likedScenes: liked, searches: recentSearches, opened: stored.opened ?? [],
+    geo: { city: BUYERS[BUYER].city ?? buyerGeo(BUYER).city, area: savedArea },
+  } : null
+  // The Home feed ranks on a SNAPSHOT of those signals, taken when the Buyer arrives at Home from another tab (and on sign-in): a Like, Save or Follow made while
+  // scrolling the feed reorders it the next time Home is opened, never under the Buyer's thumb. Search's landing and collections read the live signals.
+  const [feedEpoch, setFeedEpoch] = useState(0)
+  const feedSnapshot = useRef<{ key: string; signals: DiscoverySignals | null } | null>(null)
+  if (!feedSnapshot.current || feedSnapshot.current.key !== `${feedEpoch}|${signedIn}`) feedSnapshot.current = { key: `${feedEpoch}|${signedIn}`, signals: discoverySignals }
   // Maya's Purchased Products (PR-006), derived from her completed Orders; a guest has none.
   const purchased = signedIn ? purchasedProductsAt(BUYER, at) : []
   // Buy Again opens the Product as it is now, at today's price and availability, on the variant bought last time where
@@ -848,8 +869,10 @@ function BuyerApp({ demoTarget, buyerId, resume, onSwitchAccount }: { demoTarget
   }
   const rememberSearch = () => {
     const q = query.trim()
-    if (signedIn && q) patchStored(current => ({ recent: [q, ...(current.recent ?? BUYERS[BUYER].recentSearches ?? []).filter(x => x !== q)].slice(0, 5) }))
+    if (signedIn && q) patchStored(current => ({ recent: [q, ...(current.recent ?? BUYERS[BUYER].recentSearches ?? []).filter(x => x !== q)].slice(0, MAX_SEARCHES) }))
   }
+  const removeRecent = (q: string) => patchStored(current => ({ recent: (current.recent ?? BUYERS[BUYER].recentSearches ?? []).filter(x => x !== q) }))
+  const clearRecent = () => patchStored(() => ({ recent: [] }))
   // Orders and Purchased Products open from the You tab or from Help as well as from the tab bar; Back returns to where they were opened.
   const openGated = (to: Screen, from: Screen) => { setGateFrom(from); setActiveTab(to === 'orders' ? 'orders' : 'you'); setScreen(to) }
   const leaveGate = () => { if (gateFrom === 'feed') return goTab('home'); setActiveTab('you'); setScreen(gateFrom) }
@@ -864,6 +887,7 @@ function BuyerApp({ demoTarget, buyerId, resume, onSwitchAccount }: { demoTarget
 
   const goTab = (key: TabKey) => {
     setGateFrom('feed')
+    if (key === 'home' && activeTab !== 'home') setFeedEpoch(e => e + 1)
     setActiveTab(key)
     if (key === 'home') setScreen('feed')
     if (key === 'shop') setScreen('search')
@@ -928,6 +952,7 @@ function BuyerApp({ demoTarget, buyerId, resume, onSwitchAccount }: { demoTarget
             onArea={setChosenArea}
             hidden={signedIn ? hidden : []}
             hiddenScenes={signedIn ? hiddenScenes : []}
+            signals={feedSnapshot.current.signals}
             follows={follows}
             canonicalFollows={canonicalFollows}
             isSaved={isSaved}
@@ -1017,7 +1042,13 @@ function BuyerApp({ demoTarget, buyerId, resume, onSwitchAccount }: { demoTarget
         {shown === 'search' && (
           <Search
             at={at}
-            recent={signedIn ? stored.recent ?? BUYERS[BUYER].recentSearches ?? [] : []}
+            recent={recentSearches}
+            viewer={discoverySignals}
+            view={editorialView}
+            onView={setEditorialView}
+            onRemoveRecent={removeRecent}
+            onClearRecent={clearRecent}
+            onRemember={rememberSearch}
             query={query}
             setQuery={setQuery}
             tab={searchTab}
@@ -1989,8 +2020,10 @@ function GuestStrip({ onSignIn }: { onSignIn: () => void }) {
   )
 }
 
-function Home({ at, guest, channel, onChannel, area, areaChosen, onArea, hidden, hiddenScenes, follows, canonicalFollows, isSaved, isLiked, scroll, onScrolled, onSignIn, onSignInFollowing, onNotifications, onSearch, onPost, onProduct, onSeller, onFollow, onLike, onSave, onShare, onChat, onReviews, onMore, stories, seenStories, onStory, authoredScenes, onAuthoredScene }: {
+function Home({ at, guest, signals, channel, onChannel, area, areaChosen, onArea, hidden, hiddenScenes, follows, canonicalFollows, isSaved, isLiked, scroll, onScrolled, onSignIn, onSignInFollowing, onNotifications, onSearch, onPost, onProduct, onSeller, onFollow, onLike, onSave, onShare, onChat, onReviews, onMore, stories, seenStories, onStory, authoredScenes, onAuthoredScene }: {
   at: Moment; guest: boolean; channel: Channel; onChannel: (channel: Channel) => void
+  /** DISCOVERY-002: the signed-in Buyer's discovery signals; null (Guest, legacy dataset) = the fixed order. */
+  signals: DiscoverySignals | null
   area: string | null; areaChosen: boolean; onArea: (area: string) => void
   hidden: readonly ShoppablePostId[]; hiddenScenes: readonly ShoppablePostId[]
   follows: readonly SellerId[]; canonicalFollows: readonly SellerId[]
@@ -2009,15 +2042,15 @@ function Home({ at, guest, channel, onChannel, area, areaChosen, onArea, hidden,
   // the Guest/default discovery ranking: the same records, in the same order, never described as Maya's personal feed.
   // Following is the canonical list for the Sellers Maya still follows, then the public Scenes of any Seller she
   // followed in this session (PR-004). A Scene hidden with More › Hide leaves every channel.
-  const following = () => [
+  const following = () => orderedFollowing([
     ...followingAt(BUYER, at).filter(id => follows.includes(SHOPPABLE_POSTS[id].seller)),
     ...follows.filter(id => !canonicalFollows.includes(id)).flatMap(id => liveSellerPostsAt(id, at).filter(post => isBuyerVisiblePostAt(post, at))),
-  ]
-  const posts = (channel === 'foryou' ? forYouAt(at).filter(id => !hidden.includes(id))
+  ], at, signals)
+  const posts = (channel === 'foryou' ? rankedForYou(at, signals).filter(id => !hidden.includes(id))
     : channel === 'following' ? (guest ? null : following())
     : channel === 'nearby' ? (area ? nearbyAt(area, at) : null)
     : null)?.filter(id => !hiddenScenes.includes(id)) ?? null
-  const products = channel === 'discounts' ? discountsAt(at) : channel === 'locally-made' ? locallyMadeAt(at) : null
+  const products = channel === 'discounts' ? orderedDiscounts(discountsAt(at), at, signals) : channel === 'locally-made' ? orderedLocallyMade(locallyMadeAt(at), at, signals) : null
   // Coming back to Home, or to a channel, picks up where the Buyer left it.
   const panel = useRef<HTMLDivElement>(null)
   useLayoutEffect(() => {
@@ -3176,18 +3209,24 @@ export function searchIndex(at: Moment) {
   return { products, scenes, sellers }
 }
 
-function Search({ at, recent, query, setQuery, tab, setTab, onProduct, onPost, onSeller }: {
+function Search({ at, recent, viewer, view, onView, onRemoveRecent, onClearRecent, onRemember, query, setQuery, tab, setTab, onProduct, onPost, onSeller }: {
   at: Moment; recent: readonly string[]; query: string; setQuery: (q: string) => void; tab: SearchTab; setTab: (t: SearchTab) => void
+  /** DISCOVERY-001/002: the signed-in Buyer's signals (null for a Guest), the open editorial page, and the recent-search controls. */
+  viewer: DiscoverySignals | null; view: string | null; onView: (id: string | null) => void
+  onRemoveRecent: (q: string) => void; onClearRecent: () => void; onRemember: () => void
   onProduct: (id: ProductId) => void; onPost: (id: ShoppablePostId) => void; onSeller: (id: SellerId) => void
 }) {
   // Real search over the effective Products, Scenes and Sellers (published and not restricted only, seeded and authored alike).
   const [filters, setFilters] = useState<ProductFilters>(NO_FILTERS)
   const active = query.trim().length > 0
   const index = searchIndex(at)
-  const matched = searchProducts(index.products, query)
-  const products = searchProducts(index.products, query, filters)
-  const scenes = searchScenes(index.scenes, query)
-  const sellers = searchSellers(index.sellers, query)
+  // The Buyer's points only break ties between equally relevant results; a typed query's relevance order is never overridden.
+  const zeroQuery = BUYERS[useBuyer()].zeroResultQuery
+  const tie = searchTieBreak(at, viewer)
+  const matched = searchProducts(index.products, query, NO_FILTERS, tie?.product)
+  const products = searchProducts(index.products, query, filters, tie?.product)
+  const scenes = searchScenes(index.scenes, query, tie?.scene)
+  const sellers = searchSellers(index.sellers, query, tie?.seller)
   const none = !matched.length && !scenes.length && !sellers.length
   const facet = facets(matched)
   const filtering = filters.availableOnly || filters.locallyMade || !!filters.category || filters.attributes.length > 0
@@ -3197,10 +3236,16 @@ function Search({ at, recent, query, setQuery, tab, setTab, onProduct, onPost, o
   const counts: Record<SearchTab, number> = { top: matched.length + scenes.length + sellers.length, products: matched.length, posts: scenes.length, sellers: sellers.length }
   return (
     <>
-      <div className="border-b border-border bg-surface p-3">
-        <SearchInput value={query} onChange={e => { setQuery(e.target.value); setFilters(NO_FILTERS) }} onClear={() => { setQuery(''); setFilters(NO_FILTERS) }} placeholder="Search Products, Scenes, Sellers" />
+      <div className="border-b border-border bg-surface p-3" onKeyDown={e => { if (e.key === 'Enter') onRemember() }}>
+        <SearchInput value={query} onChange={e => { setQuery(e.target.value); setFilters(NO_FILTERS); onView(null) }} onClear={() => { setQuery(''); setFilters(NO_FILTERS); onView(null) }} placeholder="Search Products, Scenes, Sellers" />
       </div>
-      {!active ? <SearchLanding recent={recent} onQuery={setQuery} /> : none ? <ZeroSearch query={query} onClear={() => setQuery('')} /> : (
+      {!active ? (isLegacy ? <SearchLanding recent={recent} onQuery={setQuery} /> : view ? (
+        <EditorialContents at={at} viewId={view} onBack={() => onView(null)} onProduct={onProduct} onScene={onPost} />
+      ) : (
+        <EditorialLanding at={at} viewer={viewer} recent={recent} onPickRecent={q => { setQuery(q); setFilters(NO_FILTERS) }} onRemoveRecent={onRemoveRecent} onClearRecent={onClearRecent}
+          onView={onView} onProduct={onProduct} onScene={onPost}
+          extra={zeroQuery ? <button onClick={() => setQuery(zeroQuery)} className="mt-8 text-xs font-semibold text-text-muted underline">Preview zero-results example</button> : null} />
+      )) : none ? <ZeroSearch query={query} onClear={() => setQuery('')} /> : (
         <>
           <div role="tablist" aria-label="Result types" className="flex border-b border-border bg-surface">
             {(['top', 'products', 'posts', 'sellers'] as SearchTab[]).map(t => (
