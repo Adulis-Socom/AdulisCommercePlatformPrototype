@@ -75,11 +75,11 @@ Scope `internal-evaluation` ONLY: not commercial deployment, not redistribution;
 Install an admitted model: `python adapter.py quarantine-verify`, then `python adapter.py promote <model-id> <asset-file>` per asset.
 
 **Measured on this machine (see `MODEL_BENCHMARK_REGISTER.md`)**: the registry's `ramMbEstimate` (534, 896, 2432 MB) is far below what inference really takes (the resident set reaches about 5 to 8 GB, mostly the first inference's activations), and the adapter checks free RAM
-BEFORE it evicts the model that is already loaded, so selecting two models in one Lab run can be refused for memory the swap would free. Use "Unload models" between models (the Lab does this for you in `tests/bgr-real.test.mjs`). The estimate and the preflight were NOT changed; both are recorded as founder decisions.
+BEFORE it evicts the model that is already loaded, so selecting two models in one Lab run can be refused for memory the swap would free. Use "Unload models" between models (the Lab does this for you in `tests/bgr-real.live.mjs`). The estimate and the preflight were NOT changed; both are recorded as founder decisions.
 
 Tools: `make_synthetic.py` (deterministic authorised test photographs and their ground-truth masks, `fixtures/synthetic/`, plus `--small30` for the 30-photo run);
 `smoke.py <model> <evidence folder> [--retry-507 N] [--job-limit-mb N]` (real inference through the adapter, records cold/warm/memory and an RGBA check; no quality score);
-`failure_checks.py <evidence folder>` (refusal checks against the real adapter); `bench.py` (isolated child); `../../tests/bgr-real.test.mjs` (the Lab against the real adapter; NOT in `pnpm test`, skips when no adapter).
+`failure_checks.py <evidence folder>` (refusal checks against the real adapter); `bench.py` (isolated child); `../../tests/bgr-real.live.mjs` (the Lab against the real adapter; NOT in `pnpm test`, skips when no adapter).
 
 ## Isolated benchmark (IR-045)
 

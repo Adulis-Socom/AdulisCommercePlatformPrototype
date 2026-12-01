@@ -36,7 +36,7 @@ await suite('media-editor', { width: 1440, height: 900 }, async (page, t) => {
   await page.getByLabel('Product name').fill('Media Test Shirt')
   t.ck('authoring still works without the adapter', (await page.getByLabel('Product name').inputValue()) === 'Media Test Shirt')
 
-  // MOCKED: the registry (shipped catalogue module) and the adapter both clear silueta. Only these test responses say so; only the registry module and the adapter are mocked here (the real admitted model is exercised by tests/bgr-real.test.mjs, outside pnpm test).
+  // MOCKED: the registry (shipped catalogue module) and the adapter both clear silueta. Only these test responses say so; only the registry module and the adapter are mocked here (the real admitted model is exercised by tests/bgr-real.live.mjs, outside pnpm test).
   const modified = JSON.parse(readFileSync('src/lab/model-catalogue.json', 'utf8'))
   modified.models.find(m => m.id === 'silueta').admitted = true
   await page.route('**/model-catalogue.json*', route => route.fulfill({ status: 200, contentType: 'text/javascript', body: `export default ${JSON.stringify(modified)}` }))

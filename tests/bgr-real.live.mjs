@@ -8,7 +8,7 @@
 // How to run (three terminals, repo root; see tools/bg-removal/README.md):
 //   1.  cd tools/bg-removal && set ADAPTER_TOKEN=<any token you choose>  &&  .venv\Scripts\python adapter.py      (or let it print its own token)
 //   2.  set FIGMA_DEV_SERVER_HOST=127.0.0.1 && set PORT=8443 && pnpm dev       (the adapter only accepts the ports 8443, 5173 and 4173)
-//   3.  set BGR_ADAPTER_TOKEN=<that token> && set APP_URL=http://127.0.0.1:8443/ && node tests/bgr-real.test.mjs
+//   3.  set BGR_ADAPTER_TOKEN=<that token> && set APP_URL=http://127.0.0.1:8443/ && node tests/bgr-real.live.mjs
 // Optional: BGR_EVIDENCE_DIR (where screenshots, downloads and exports are kept, default a temp folder), BGR_ADAPTER_URL, BGR_SKIP_30=1.
 import { suite, BASE } from './harness.mjs'
 import { readFileSync, mkdirSync, copyFileSync, writeFileSync, mkdtempSync, existsSync, readdirSync } from 'node:fs'

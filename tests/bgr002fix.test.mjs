@@ -17,6 +17,9 @@ const png = path.join(OUT, 'fixture.png');
     await page.getByRole('button', { name: 'Create Product' }).click(); await h.settle();
     await page.locator('input[type=file]').setInputFiles(png); await h.settle();
     await page.getByRole('button', { name: /^Edit photo/ }).first().click(); await h.settle(500);
+    // Three models are now admitted and the editor opens on one of them; this suite is about a model the registry blocks, so choose one explicitly.
+    const before = h.requests.length // the editor's own probe of the admitted default model is not what this suite checks
+    await page.locator('select').first().selectOption({ label: 'U²-Net (unavailable)' }); await h.settle(300);
     const text = await page.locator('[role=group][aria-label^="Edit photo"]').innerText();
     h.ck(`${w}: unavailable message shown`, /This model is unavailable/.test(text), text.slice(0, 200));
     h.ck(`${w}: option labelled unavailable`, /\(unavailable\)/.test(await page.locator('select').first().innerText()));
@@ -24,7 +27,7 @@ const png = path.join(OUT, 'fixture.png');
     h.ck(`${w}: Remove background disabled`, await btn.isDisabled());
     h.ck(`${w}: original preview present`, await page.getByRole('img', { name: /^Original:/ }).isVisible());
     h.ck(`${w}: token input disabled`, await page.getByLabel('Adapter token').isDisabled());
-    h.ck(`${w}: no request to adapter port`, !h.requests.some(x => x.endsWith(':8765')) , h.requests);
+    h.ck(`${w}: no request to adapter port`, !h.requests.slice(before).some(x => x.endsWith(':8765')), h.requests.slice(before));
     await h.shot(path.join(OUT, `after-unavailable-${w}.png`), { fullPage: true });
   });
 })();
