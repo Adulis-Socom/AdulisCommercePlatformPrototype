@@ -5,8 +5,9 @@ import { BuyerChat } from './buyer-chat'
 import { useBuyerFeed, type BuyerFeed } from './buyer-notifications'
 import { TYPE_DETAIL, TYPE_LABEL, settingsFor, type BuyerNotification, type NotificationType } from '../notifications/buyer'
 import { buyerKey, sessionOf, useWorkspace, type BuyerSession } from '../seller-workspace'
+import { formatPhone, maskPhone, normalizePhone, phoneOwner, phonesOf } from '../buyer-phone'
 import { BuyerCtx, useBuyer } from '../buyer-context'
-import { isLegacy } from '../marketplace/registry'
+import { DATASET, isLegacy } from '../marketplace/registry'
 import { INDEX } from '../marketplace/import'
 import { useSim } from '../simulation/store'
 import { isOpen, ordersOfBuyer, sortNewest } from '../simulation/orders'
@@ -55,10 +56,12 @@ type Screen =
   | 'orders' | 'order-detail' | 'delegated-recipient' | 'qr-scanner' | 'qr-camera'
   | 'qr-verifying' | 'qr-failed' | 'delivery-confirmed' | 'otp' | 'completed' | 'review'
   | 'claim-start' | 'claim-form' | 'claim-status' | 'chats' | 'conversation'
-  | 'chatbot' | 'notifications' | 'you' | 'sign-in-phone' | 'sign-in-code' | 'cart-check' | 'authored'
+  | 'chatbot' | 'notifications' | 'you' | 'sign-in-phone' | 'sign-in-code' | 'cart-check' | 'authored' | 'settings'
   | AccountScreen
 /** The You tab's account screens (refinement PR-006), each reached from its account menu. */
 type AccountScreen = 'following-list' | 'purchased-products' | 'edit-profile' | 'appearance' | 'notification-settings' | 'privacy-security' | 'help-support' | 'delete-account'
+/** FR-022: the settings hierarchy is You -> General Settings ('settings') -> a setting -> its nested screens. */
+type SettingsScreen = Exclude<AccountScreen, 'following-list'>
 /** A guest browses public content; signing in shows Maya's signed-in state (rules 3.1–3.12, specification §12). */
 type Auth = 'guest' | 'signed-in'
 /** A Save target: a Product Post or a whole Scene Post (rule 2.5), never one standing in for the other. */
@@ -186,7 +189,7 @@ const SIMULATION_SCREENS: readonly Screen[] = [...ORDER_SCREENS, 'payment-transi
 const SIMULATION_TITLE = (screen: Screen) => screen === 'orders' ? 'Orders' : screen === 'purchased-products' ? 'Purchased Products' : screen.startsWith('payment') ? 'Payment' : screen.startsWith('claim') ? 'Claims' : screen === 'review' ? 'Order reviews' : 'Order handoff'
 
 // The You tab and its account screens hold the signed-in Buyer's profile, purchases and Account settings (rule 3.7).
-const ACCOUNT_SCREENS: readonly Screen[] = ['you', 'following-list', 'purchased-products', 'edit-profile', 'appearance', 'notification-settings', 'privacy-security', 'help-support', 'delete-account']
+const ACCOUNT_SCREENS: readonly Screen[] = ['you', 'settings', 'following-list', 'purchased-products', 'edit-profile', 'appearance', 'notification-settings', 'privacy-security', 'help-support', 'delete-account']
 
 /** The sign-in requirement a guest sees on an account-bound screen, with the approved Orders and You messages (rules 3.3–3.4). */
 function signInGate(screen: Screen): { title: string; message: string; then?: 'checkout' } | null {
@@ -451,11 +454,10 @@ function BuyerApp({ demoTarget, buyerId, resume, onSwitchAccount }: { demoTarget
   // The You tab's account controls (PR-006), all this session's own state: whether the account menu is open; Maya's
   // profile edits (DEMO_DATA's Buyer record never changes); her notification choices; the purchase a Buy Again started
   // from; and where Delete Account and Chats go back to.
-  const [accountMenu, setAccountMenu] = useState(false)
   const profileEdits: ProfileEdits = stored.profile ?? {}
   const notificationChoices: Partial<Record<NotificationSetting, boolean>> = stored.notifications ?? {}
   const [buyingAgain, setBuyingAgain] = useState<ProductPurchase | null>(null)
-  const [deleteFrom, setDeleteFrom] = useState<Screen>('you')
+  const [deleteFrom, setDeleteFrom] = useState<Screen>('settings')
   const [chatsFrom, setChatsFrom] = useState<Screen>('orders')
   // Where Back goes from a Seller opened out of the Following list or the Profile, from a Collection opened out of the Profile, and from the Orders and
   // Purchased Products screens (their MVP gate) when they were opened from the Profile or Help. Elsewhere they keep their earlier routes.
@@ -862,7 +864,7 @@ function BuyerApp({ demoTarget, buyerId, resume, onSwitchAccount }: { demoTarget
   const productReviewsOf = (product: ProductId, compose?: ReviewEntitlement) => { setProductId(product); setDiscoverySheet({ kind: 'product-reviews', compose }) }
   // Sign Out (PR-006) returns to the guest state, as the prototype switch's Guest does, so account screens ask for
   // sign-in again.
-  const toGuest = () => { setAuth('guest'); setSignInPrompt(null); setReportOpen(false); setDiscoverySheet(null); setGuest(g => ({ ...g, area: null })); setAccountMenu(false) }
+  const toGuest = () => { setAuth('guest'); setSignInPrompt(null); setReportOpen(false); setDiscoverySheet(null); setGuest(g => ({ ...g, area: null })) }
   const signOut = () => { toGuest(); setActiveTab('home'); setScreen('feed'); setToast('Signed out') }
   useEffect(() => {
     if (!toast) return
@@ -901,7 +903,8 @@ function BuyerApp({ demoTarget, buyerId, resume, onSwitchAccount }: { demoTarget
   const clearRecent = () => patchStored(() => ({ recent: [] }))
   // Orders and Purchased Products open from the You tab or from Help as well as from the tab bar; Back returns to where they were opened.
   const openGated = (to: Screen, from: Screen) => { setGateFrom(from); setActiveTab(to === 'orders' ? 'orders' : 'you'); setScreen(to) }
-  const leaveGate = () => { if (gateFrom === 'feed') return goTab('home'); setActiveTab('you'); setScreen(gateFrom) }
+  // FR-022: Back pops to where the screen was opened (a settings parent keeps its place in the history), never a fresh forward move.
+  const leaveGate = () => { if (gateFrom === 'feed') return goTab('home'); setActiveTab('you'); goBack(gateFrom) }
   const addToCart = (line: CartLine) => {
     const exact = liveVariantRow(line.product, line.options)
     const cap = Math.max(1, exact ? exact.stock : PRODUCTS[line.product].stock)
@@ -934,7 +937,6 @@ function BuyerApp({ demoTarget, buyerId, resume, onSwitchAccount }: { demoTarget
     if (addedToCart) return setAddedToCart(null)
     if (reportOpen) return setReportOpen(false)
     if (discoverySheet) return setDiscoverySheet(null)
-    if (accountMenu) return setAccountMenu(false)
     const back = frame.current?.querySelector<HTMLButtonElement>('button[aria-label="Back"]')
     if (back) return back.click()
     if (screen !== 'feed' && screen !== 'start') goTab('home')
@@ -998,7 +1000,6 @@ function BuyerApp({ demoTarget, buyerId, resume, onSwitchAccount }: { demoTarget
             onLike={post => like(post, { screen: 'feed', tab: 'home', channel })}
             onSave={post => toggleSave(`post:${post}`, { screen: 'feed', tab: 'home', channel })}
             onShare={post => { setPostId(post); setDiscoverySheet({ kind: 'share' }) }}
-            onChat={post => { setChat({ seller: SHOPPABLE_POSTS[post].seller, context: { post }, from: 'feed' }); requireSignIn('Sign in to chat with sellers', { screen: 'conversation' }, () => setScreen('conversation')) }}
             onReviews={post => { setPostId(post); setDiscoverySheet({ kind: 'reviews' }) }}
             onMore={post => { setPostId(post); setDiscoverySheet({ kind: 'more', channel }) }}
             stories={authoredContent.mergeStoryGroups(storyGroupsAt(at))}
@@ -1018,6 +1019,8 @@ function BuyerApp({ demoTarget, buyerId, resume, onSwitchAccount }: { demoTarget
             onSeller={() => openSeller(SHOPPABLE_POSTS[postId].seller)}
             onMore={() => setDiscoverySheet({ kind: 'more' })}
             onReviews={() => setDiscoverySheet({ kind: 'reviews', product: sceneProduct ?? undefined })}
+            // FR-027: Chat sits in Explore the Scene's action row; it keeps the Scene as its context and opens the Buyer's one conversation with the Scene's Seller.
+            onChat={() => { setChat({ seller: SHOPPABLE_POSTS[postId].seller, context: { post: postId }, from: 'post' }); requireSignIn('Sign in to chat with sellers', { screen: 'conversation' }, () => setScreen('conversation')) }}
             onView={openProduct}
           />
         )}
@@ -1115,7 +1118,8 @@ function BuyerApp({ demoTarget, buyerId, resume, onSwitchAccount }: { demoTarget
         {shown === 'payment-success' && payingOrder && <PaymentSuccess order={payingOrder} progress={progress} next={nextUp && SELLERS[nextUp.seller].name} onNext={() => nextUp && startCheckout(nextUp.seller)} onDone={() => { setActiveTab('orders'); setScreen('orders') }} />}
         {shown === 'payment-failed' && payingOrder && <PaymentFailed order={payingOrder} progress={progress} onRetry={() => retryPayment(payingOrder)} onCart={() => { setCartSeller(payingOrder.seller); setScreen('seller-cart') }} />}
         {shown === 'payment-checking' && <PaymentChecking onRefresh={() => setScreen('payment-processing')} onDone={resolvePayment} />}
-        {shown === 'simulation-only' && <><Header title={SIMULATION_TITLE(screen)} onBack={leaveGate} /><SimulationGate title={SIMULATION_TITLE(screen)} compact>{screen === 'orders' || screen === 'purchased-products' ? 'Release 1 has no paid Orders: checkout is a preview, so nothing is purchased and there is nothing to track. Messages and notifications still work.' : undefined}</SimulationGate></>}
+        {/* FR-021: header, a growing scroll region and the non-shrinking bottom nav; the gate is centred in the region. */}
+        {shown === 'simulation-only' && <><Header title={SIMULATION_TITLE(screen)} onBack={leaveGate} /><div data-gate-region className="flex min-h-0 flex-1 flex-col overflow-y-auto"><div className="my-auto"><SimulationGate title={SIMULATION_TITLE(screen)} compact>{screen === 'orders' || screen === 'purchased-products' ? 'Release 1 has no paid Orders: checkout is a preview, so nothing is purchased and there is nothing to track. Messages and notifications still work.' : undefined}</SimulationGate></div></div></>}
         {shown === 'orders' && <OrdersList at={at} onBack={gateFrom === 'feed' ? undefined : leaveGate} onOrder={openOrder} onChats={() => { setChatsFrom('orders'); setScreen('chats') }} onNotifications={() => { setNotificationsFrom('orders'); setScreen('notifications') }} initialOpen={notifiedOrder} />}
         {shown === 'order-detail' && <OrderDetail orderId={orderId} at={at} stage={orderStage} setStage={selectStage} onBack={() => setScreen('orders')} onDelegate={() => setScreen('delegated-recipient')} onScan={() => setScreen('qr-scanner')} onOtp={() => openCode('order-detail')} onCompleted={() => setScreen('completed')} onClaim={openClaim} onChat={() => openConversation({ seller: ORDERS[orderId].seller, context: { order: orderId }, from: 'order-detail' })} />}
         {shown === 'delegated-recipient' && <DelegatedRecipient handoff={finalHandoffAt(orderId, at)} onBack={() => setScreen('order-detail')} onSave={() => setScreen('order-detail')} />}
@@ -1149,7 +1153,7 @@ function BuyerApp({ demoTarget, buyerId, resume, onSwitchAccount }: { demoTarget
         {shown === 'you' && (
           <YouProfile
             at={at} name={displayName} area={savedArea} follows={follows} collections={collections} purchased={purchased.length}
-            onSeller={openSeller} onMenu={() => setAccountMenu(true)} onAccount={chooseAccount}
+            onSeller={openSeller} onMenu={() => setScreen('settings')} onAccount={chooseAccount}
             onPurchased={() => openGated('purchased-products', 'you')} onOrders={() => openGated('orders', 'you')}
             onFollowing={() => setScreen('following-list')}
             onCollection={id => { setCollectionId(id); setCollectionFrom('you'); setScreen('collection') }}
@@ -1157,6 +1161,7 @@ function BuyerApp({ demoTarget, buyerId, resume, onSwitchAccount }: { demoTarget
             onNotifications={() => { setNotificationsFrom('you'); setScreen('notifications') }}
           />
         )}
+        {shown === 'settings' && <GeneralSettings onBack={() => goBack('you')} onOpen={next => { setDeleteFrom('settings'); setGateFrom('settings'); setScreen(next) }} onSignOut={signOut} />}
         {shown === 'following-list' && <FollowingList at={at} follows={follows} onBack={() => setScreen('you')} onSeller={openSeller} onUnfollow={seller => follow(seller, { screen: 'following-list' })} />}
         {shown === 'purchased-products' && (
           <PurchasedProducts
@@ -1166,38 +1171,29 @@ function BuyerApp({ demoTarget, buyerId, resume, onSwitchAccount }: { demoTarget
             availabilityOf={availabilityOf}
             entitlements={entitlements}
             mine={myReviews}
-            onBack={() => setScreen('you')}
+            onBack={() => goBack(gateFrom === 'feed' ? 'you' : gateFrom)}
             onProduct={openProduct}
             onBuyAgain={buyAgain}
             onReviews={productReviewsOf}
           />
         )}
-        {shown === 'edit-profile' && <EditProfile name={displayName} area={savedArea} onBack={() => setScreen('you')} onSave={edits => { patchStored(() => ({ profile: edits })); setToast('Profile updated'); setScreen('you') }} />}
-        {shown === 'appearance' && <AppearanceSettings onBack={() => setScreen('you')} />}
+        {shown === 'edit-profile' && <EditProfile name={displayName} area={savedArea} onPhone={e164 => { patchStored(() => ({ phone: e164 })); setToast('Phone number updated') }} onBack={() => goBack('settings')} onSave={edits => { patchStored(() => ({ profile: edits })); setToast('Profile updated'); goBack('settings') }} />}
+        {shown === 'appearance' && <AppearanceSettings onBack={() => goBack('settings')} />}
         {shown === 'notification-settings' && (
           <NotificationSettings
             choices={notificationChoices}
             simulation={simulation}
             onChange={(setting, on) => patchStored(current => ({ notifications: { ...(current.notifications ?? {}), [setting]: on } }))}
             onInbox={() => { setNotificationsFrom('notification-settings'); setScreen('notifications') }}
-            onBack={() => goBack('you')}
+            onBack={() => goBack('settings')}
           />
         )}
-        {shown === 'privacy-security' && <PrivacySecurity onBack={() => setScreen('you')} onDelete={() => { setDeleteFrom('privacy-security'); setScreen('delete-account') }} />}
-        {shown === 'help-support' && <HelpSupport onBack={() => setScreen('you')} onOrders={() => openGated('orders', 'help-support')} onChats={() => { setChatsFrom('help-support'); setScreen('chats') }} />}
-        {shown === 'delete-account' && <DeleteAccount at={at} onBack={() => setScreen(deleteFrom)} onDone={() => setScreen('you')} />}
+        {shown === 'privacy-security' && <PrivacySecurity onBack={() => goBack('settings')} onDelete={() => { setDeleteFrom('privacy-security'); setScreen('delete-account') }} />}
+        {shown === 'help-support' && <HelpSupport onBack={() => goBack('settings')} onOrders={() => openGated('orders', 'help-support')} onChats={() => { setChatsFrom('help-support'); setScreen('chats') }} />}
+        {shown === 'delete-account' && <DeleteAccount at={at} onBack={() => goBack(deleteFrom)} onDone={() => setScreen('you')} />}
 
         {showNav && (
           <BottomNav items={TABS} active={TAB_OF[screen] ?? activeTab} onSelect={k => goTab(k as TabKey)} />
-        )}
-
-        {/* The You tab's account menu (PR-006): Purchases, Profile, Preferences and Account, each a labelled screen. */}
-        {accountMenu && shown === 'you' && (
-          <AccountMenu
-            onClose={() => setAccountMenu(false)}
-            onOpen={next => { setAccountMenu(false); setDeleteFrom('you'); setGateFrom('you'); setScreen(next) }}
-            onSignOut={signOut}
-          />
         )}
 
         {/* Reviews (PR-005): a Product's are its Product Review and Seller Review; a Scene's are one Product Review tab per
@@ -1359,10 +1355,13 @@ function SignInRequired({ title, message, onSignIn }: { title: string; message: 
   return (
     <>
       <Header title={title} />
-      <div className="flex flex-1 flex-col items-center justify-center px-8 text-center">
-        <span className="flex h-14 w-14 items-center justify-center rounded-2xl bg-surface-raised text-text-muted"><IconUser size={24} /></span>
-        <div className="mt-4 font-display text-xl font-semibold">{message}</div>
-        <Button onClick={onSignIn} style={{ marginTop: 20 }}>Sign in / Create account</Button>
+      {/* FR-021: a growing scroll region between the header and the bottom nav; the content is centred in it and never clipped. */}
+      <div data-gate-region className="flex min-h-0 flex-1 flex-col items-center overflow-y-auto px-8 text-center">
+        <div className="my-auto flex flex-col items-center py-4">
+          <span className="flex h-14 w-14 items-center justify-center rounded-2xl bg-surface-raised text-text-muted"><IconUser size={24} /></span>
+          <div className="mt-4 font-display text-xl font-semibold">{message}</div>
+          <Button onClick={onSignIn} style={{ marginTop: 20 }}>Sign in / Create account</Button>
+        </div>
       </div>
     </>
   )
@@ -1630,33 +1629,32 @@ function MenuRow({ label, detail, danger, autoFocus, onClick }: { label: string;
 
 // The account menu (PR-006), grouped as the You tab's settings are: Purchases, Profile, Preferences and Account. Every
 // item is a screen of its own; Sign Out follows the Account group.
-const ACCOUNT_MENU: { group: string; items: { screen: AccountScreen; label: string; detail?: string }[] }[] = [
+const ACCOUNT_MENU: { group: string; items: { screen: SettingsScreen; label: string; detail?: string }[] }[] = [
   { group: 'Purchases', items: [{ screen: 'purchased-products', label: 'Purchased Products', detail: 'Buy again' }] },
   { group: 'Profile', items: [{ screen: 'edit-profile', label: 'Edit Profile' }] },
   { group: 'Preferences', items: [{ screen: 'appearance', label: 'Appearance', detail: 'Light' }, { screen: 'notification-settings', label: 'Notifications' }] },
   { group: 'Account', items: [{ screen: 'privacy-security', label: 'Privacy & Security' }, { screen: 'help-support', label: 'Help & Support' }, { screen: 'delete-account', label: 'Delete Account' }] },
 ]
 
-/** The You tab's ••• menu (PR-006): Buyer account and settings actions, each with a text label. */
-function AccountMenu({ onClose, onOpen, onSignOut }: { onClose: () => void; onOpen: (screen: AccountScreen) => void; onSignOut: () => void }) {
+/** General Settings (FR-022, was PR-006's ••• sheet): a screen of its own under You, so each setting's Back returns here, and Back from here returns to You. */
+function GeneralSettings({ onBack, onOpen, onSignOut }: { onBack: () => void; onOpen: (screen: SettingsScreen) => void; onSignOut: () => void }) {
   return (
-    <BottomSheet title="Account and settings" onClose={onClose}>
-      {() => (
-        <div className="flex flex-col gap-4 pb-1">
-          {ACCOUNT_MENU.map(({ group, items }, g) => (
-            <div key={group} role="group" aria-label={group}>
-              <div className="mb-1.5 text-xs font-semibold uppercase tracking-wider text-text-muted">{group}</div>
-              <div className="flex flex-col gap-1.5">
-                {items.map((item, i) => <MenuRow key={item.screen} label={item.label} detail={item.detail} danger={item.screen === 'delete-account'} autoFocus={g === 0 && i === 0} onClick={() => onOpen(item.screen)} />)}
-                {group === 'Account' && (
-                  <button onClick={onSignOut} className={`w-full rounded-xl bg-surface-raised px-4 py-3 text-left ${ROW_TARGET}`}><span className="block text-sm font-semibold text-text-primary">Sign Out</span></button>
-                )}
-              </div>
+    <>
+      <Header title="General Settings" onBack={onBack} />
+      <div data-general-settings className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto p-5">
+        {ACCOUNT_MENU.map(({ group, items }) => (
+          <div key={group} role="group" aria-label={group}>
+            <div className="mb-1.5 text-xs font-semibold uppercase tracking-wider text-text-muted">{group}</div>
+            <div className="flex flex-col gap-1.5">
+              {items.map(item => <MenuRow key={item.screen} label={item.label} detail={item.detail} danger={item.screen === 'delete-account'} onClick={() => onOpen(item.screen)} />)}
+              {group === 'Account' && (
+                <button onClick={onSignOut} className={`w-full rounded-xl bg-surface-raised px-4 py-3 text-left ${ROW_TARGET}`}><span className="block text-sm font-semibold text-text-primary">Sign Out</span></button>
+              )}
             </div>
-          ))}
-        </div>
-      )}
-    </BottomSheet>
+          </div>
+        ))}
+      </div>
+    </>
   )
 }
 
@@ -1743,23 +1741,84 @@ function PurchasedProducts({ at, entries, purchasable, availabilityOf, entitleme
 /** What Edit Profile changes: Maya's display name and saved discovery area, for this session. */
 type ProfileEdits = { name?: string; area?: string }
 
+/** The signed-in Buyer's phone number, masked: the one they set (FR-023), else the dataset's own (the marketplace Buyers have none). */
+function useBuyerPhone() {
+  const BUYER = useBuyer()
+  const { state } = useWorkspace()
+  const own = sessionOf(state, buyerKey('mvp', BUYER)).phone
+  return { own, masked: own ? maskPhone(own) : BUYERS[BUYER].phoneMasked }
+}
+
 /**
  * Edit Profile (PR-006): the display name, the initials that stand in for a photo, and the saved discovery area, for
- * this session. The phone number is how Maya signs in, so it isn't edited here, and Orders, Reviews and chats keep the
- * name DEMO_DATA records.
+ * this session. FR-023: the phone number is configurable here (validated, normalised, checked against the other demo
+ * accounts and verified with a SIMULATED code: nothing is sent), and the Market is read-only. Orders, Reviews and chats keep the
+ * name DEMO_DATA records. The phone change is a nested step of this screen: Back from it returns to the form.
  */
-function EditProfile({ name, area, onBack, onSave }: { name: string; area: string | null; onBack: () => void; onSave: (edits: ProfileEdits) => void }) {
+function EditProfile({ name, area, onBack, onSave, onPhone }: { name: string; area: string | null; onBack: () => void; onSave: (edits: ProfileEdits) => void; onPhone: (e164: string) => void }) {
   const BUYER = useBuyer()
   const buyer = BUYERS[BUYER]
+  const { state } = useWorkspace()
+  const { own, masked } = useBuyerPhone()
   const [draft, setDraft] = useState(name)
   const [draftArea, setDraftArea] = useState(area ?? '')
   const [error, setError] = useState<string>()
   const trimmed = draft.trim()
   const changed = trimmed !== name || draftArea !== (area ?? '')
   const save = () => (trimmed ? onSave({ name: trimmed, area: draftArea || undefined }) : setError('Enter a display name.'))
+  // The phone change: 'form' (this screen) > 'number' (enter it) > 'code' (simulated verification).
+  const digits = GUEST_STATE.otpDigits
+  const [step, setStep] = useState<'form' | 'number' | 'code'>('form')
+  const [entry, setEntry] = useState('')
+  const [candidate, setCandidate] = useState<string>()
+  const [phoneError, setPhoneError] = useState<string>()
+  const [code, setCode] = useState('')
+  // The check is made against the other accounts' numbers as they are now, at both steps.
+  const problemWith = (e164: string) => (e164 === own ? 'That is already your phone number.' : phoneOwner(e164, phonesOf(state.buyers, DATASET), BUYER) ? 'This number is already used by another demo account. Enter a different number.' : undefined)
+  const sendCode = () => {
+    const result = normalizePhone(entry)
+    if (!result.ok) return setPhoneError(result.reason)
+    const problem = problemWith(result.e164)
+    if (problem) return setPhoneError(problem)
+    setCandidate(result.e164); setCode(''); setPhoneError(undefined); setStep('code')
+  }
+  const verify = () => {
+    if (code.length !== digits) return setPhoneError(`Enter all ${digits} digits.`)
+    const problem = candidate ? problemWith(candidate) : 'Enter the number again.'
+    if (problem || !candidate) { setPhoneError(problem); return setStep('number') }
+    onPhone(candidate); setStep('form'); setEntry(''); setCandidate(undefined); setPhoneError(undefined)
+  }
+  const leave = () => {
+    if (step === 'code') { setPhoneError(undefined); return setStep('number') }
+    if (step === 'number') { setPhoneError(undefined); return setStep('form') }
+    onBack()
+  }
+  if (step !== 'form') {
+    return (
+      <>
+        <Header title={own ? 'Change phone number' : 'Add phone number'} onBack={leave} />
+        <div data-phone-step={step} className="flex-1 overflow-y-auto p-5">
+          {step === 'number' ? <>
+            <p className="text-sm leading-relaxed text-text-secondary">Enter an Ethiopian mobile number. It can be written as 9 12 34 56 78, 0912345678 or +251 912 345 678.</p>
+            <div className="mt-4"><PhoneInput label="New phone number" value={entry} error={phoneError} onChange={value => { setEntry(value); setPhoneError(undefined) }} /></div>
+            <PrototypeNote>Verification is simulated: no text message is sent, and the number is not used to sign in.</PrototypeNote>
+          </> : <>
+            <h2 className="font-display text-2xl font-semibold leading-tight">Enter the {digits}-digit code</h2>
+            <p className="mt-2 text-sm leading-relaxed text-text-secondary">Simulated verification for {candidate ? formatPhone(candidate) : 'the new number'}.</p>
+            <div className="mt-6"><TextInput label={`${digits}-digit verification code`} value={code} inputMode="numeric" autoComplete="one-time-code" placeholder={'0'.repeat(digits)} error={phoneError} onChange={e => { setCode(e.target.value.replace(/\D/g, '').slice(0, digits)); setPhoneError(undefined) }} /></div>
+            <PrototypeNote>No code is sent. Any {digits} digits verify the number in this demo.</PrototypeNote>
+          </>}
+        </div>
+        <div className="flex flex-col gap-2 border-t border-border p-4 pb-6">
+          {step === 'number' ? <Button size="lg" disabled={!entry.trim()} onClick={sendCode}>Send verification code</Button> : <Button size="lg" onClick={verify}>Verify and save number</Button>}
+          <Button size="lg" variant="tertiary" onClick={leave}>{step === 'code' ? 'Use a different number' : 'Cancel'}</Button>
+        </div>
+      </>
+    )
+  }
   return (
     <>
-      <Header title="Edit Profile" onBack={onBack} />
+      <Header title="Edit Profile" onBack={leave} />
       <div className="flex-1 overflow-y-auto p-5">
         <div className="flex items-center gap-4">
           <span aria-hidden="true" className="flex h-16 w-16 flex-shrink-0 items-center justify-center rounded-2xl bg-brand-muted font-display text-xl font-bold text-brand-dark">{initials(trimmed || name)}</span>
@@ -1767,12 +1826,13 @@ function EditProfile({ name, area, onBack, onSave }: { name: string; area: strin
         </div>
         <div className="mt-6"><TextInput label="Display name" value={draft} maxLength={40} autoComplete="name" error={error} onChange={e => { setDraft(e.target.value); setError(undefined) }} /></div>
         <div className="mt-4"><Select label="Saved discovery area" hint="Nearby starts from this area." options={discoveryAreas(buyer.city).map(value => ({ value, label: value }))} value={draftArea} onChange={setDraftArea} /></div>
-        <SectionLabel>Sign-in details</SectionLabel>
+        <SectionLabel>Phone and Market</SectionLabel>
         <div className="rounded-xl bg-surface-raised p-4">
-          <PriceRow label="Phone number" value={buyer.phoneMasked ?? '—'} />
+          <div data-phone-row><PriceRow label="Phone number" value={masked ?? 'Not set'} /></div>
           <PriceRow label="Market" value={MARKET.country} />
         </div>
-        <p className="mt-2 text-xs leading-relaxed text-text-muted">You sign in with this phone number, so it isn't changed here.</p>
+        <div className="mt-2"><Button size="sm" variant="secondary" onClick={() => setStep('number')}>{own ? 'Change phone number' : 'Add phone number'}</Button></div>
+        <p className="mt-2 text-xs leading-relaxed text-text-muted">Your Market is set by Adulis and can't be changed here. A new phone number is checked against the other demo accounts and verified with a simulated code.</p>
         <PrototypeNote>Changes last for this session. Orders, Reviews and Seller chats keep the name in the demo data.</PrototypeNote>
       </div>
       <div className="border-t border-border p-4 pb-6">
@@ -1871,13 +1931,14 @@ function NotificationSettings({ choices, onChange, onInbox, onBack, simulation: 
 function PrivacySecurity({ onBack, onDelete }: { onBack: () => void; onDelete: () => void }) {
   const BUYER = useBuyer()
   const buyer = BUYERS[BUYER]
+  const { masked } = useBuyerPhone()
   return (
     <>
       <Header title="Privacy & Security" onBack={onBack} />
       <div className="flex-1 overflow-y-auto p-5">
         <div className="mb-3 text-xs font-semibold uppercase tracking-wider text-text-muted">Sign-in</div>
         <div className="rounded-xl bg-surface-raised p-4">
-          <PriceRow label="Phone number" value={buyer.phoneMasked ?? '—'} />
+          <PriceRow label="Phone number" value={masked ?? 'Not set'} />
           <PriceRow label="Sign-in method" value={`${GUEST_STATE.otpDigits}-digit code`} />
           <PriceRow label="Market" value={MARKET.country} />
         </div>
@@ -1933,6 +1994,7 @@ type DeletionStep =
 function DeleteAccount({ at, onBack, onDone }: { at: Moment; onBack: () => void; onDone: () => void }) {
   const BUYER = useBuyer()
   const buyer = BUYERS[BUYER]
+  const phoneShown = useBuyerPhone().masked
   const digits = GUEST_STATE.otpDigits
   const [flow, setFlow] = useState<DeletionStep>({ step: 'explain' })
   const [code, setCode] = useState('')
@@ -1955,21 +2017,27 @@ function DeleteAccount({ at, onBack, onDone }: { at: Moment; onBack: () => void;
     if (shownStep.current !== flow.step) page.current?.querySelector<HTMLElement>('h2')?.focus()
     shownStep.current = flow.step
   }, [flow.step])
+  // FR-022: Back inside the deletion journey goes one step (the capability ends when its step is left); from the first step it leaves to the parent, and after the result it is Done.
+  const stepBack = () => {
+    if (flow.step === 'explain') return onBack()
+    if (flow.step === 'result') return onDone()
+    setFlow(flow.step === 'confirm' ? { step: 'preview', capability: flow.capability } : { step: 'explain' })
+  }
   const preview = flow.step === 'preview' ? accountDeletionPreviewAt(flow.capability, at) : null
   const heading = 'font-display text-2xl font-semibold leading-tight'
   return (
     <>
-      <Header title="Delete Account" onBack={onBack} />
+      <Header title="Delete Account" onBack={stepBack} />
       <div ref={page} className="flex-1 overflow-y-auto p-5">
         {flow.step === 'explain' && <>
           <h2 tabIndex={-1} className={heading}>Delete your Adulis account</h2>
           <p className="mt-2 text-sm leading-relaxed text-text-secondary">Account deletion is permanent and cannot be undone. Before you delete:</p>
           <DeletionConsequenceList />
-          <p className="mt-4 text-sm leading-relaxed text-text-secondary">To request deletion, first verify it's you with a {digits}-digit code sent to {buyer.phoneMasked ?? 'your phone number'}. The verification is for this deletion only.</p>
+          <p className="mt-4 text-sm leading-relaxed text-text-secondary">To request deletion, first verify it's you with a {digits}-digit code sent to {phoneShown ?? 'your phone number'}. The verification is for this deletion only.</p>
         </>}
         {flow.step === 'code' && <>
           <h2 tabIndex={-1} className={heading}>Enter the {digits}-digit code</h2>
-          <p className="mt-2 text-sm leading-relaxed text-text-secondary">We sent a verification code to {buyer.phoneMasked ?? 'your phone number'}.</p>
+          <p className="mt-2 text-sm leading-relaxed text-text-secondary">We sent a verification code to {phoneShown ?? 'your phone number'}.</p>
           <div className="mt-6">
             <TextInput label={`${digits}-digit verification code`} value={code} inputMode="numeric" autoComplete="one-time-code" placeholder={'0'.repeat(digits)} error={codeError} onChange={e => { setCode(e.target.value.replace(/\D/g, '').slice(0, digits)); setCodeError(undefined) }} />
           </div>
@@ -2051,7 +2119,7 @@ function GuestStrip({ onSignIn }: { onSignIn: () => void }) {
   )
 }
 
-function Home({ at, guest, signals, channel, onChannel, area, areaChosen, onArea, savedArea, unread, hidden, hiddenScenes, follows, canonicalFollows, isSaved, isLiked, scroll, onScrolled, onSignIn, onSignInFollowing, onNotifications, onSearch, onPost, onProduct, onSeller, onFollow, onLike, onSave, onShare, onChat, onReviews, onMore, stories, seenStories, onStory, authoredScenes, onAuthoredScene }: {
+function Home({ at, guest, signals, channel, onChannel, area, areaChosen, onArea, savedArea, unread, hidden, hiddenScenes, follows, canonicalFollows, isSaved, isLiked, scroll, onScrolled, onSignIn, onSignInFollowing, onNotifications, onSearch, onPost, onProduct, onSeller, onFollow, onLike, onSave, onShare, onReviews, onMore, stories, seenStories, onStory, authoredScenes, onAuthoredScene }: {
   at: Moment; guest: boolean; channel: Channel; onChannel: (channel: Channel) => void
   /** DISCOVERY-002: the signed-in Buyer's discovery signals; null (Guest, legacy dataset) = the fixed order. */
   signals: DiscoverySignals | null
@@ -2067,7 +2135,7 @@ function Home({ at, guest, signals, channel, onChannel, area, areaChosen, onArea
   onSignIn: () => void; onSignInFollowing: () => void; onNotifications: () => void; onSearch: () => void
   onPost: (id: ShoppablePostId) => void; onProduct: (id: ProductId) => void
   onSeller: (id: SellerId) => void; onFollow: (seller: SellerId) => void; onLike: (post: ShoppablePostId) => void
-  onSave: (post: ShoppablePostId) => void; onShare: (post: ShoppablePostId) => void; onChat: (post: ShoppablePostId) => void
+  onSave: (post: ShoppablePostId) => void; onShare: (post: ShoppablePostId) => void
   onReviews: (post: ShoppablePostId) => void; onMore: (post: ShoppablePostId) => void
   stories: readonly SellerStoryGroup[]; seenStories: readonly StoryId[]; onStory: (group: SellerStoryGroup) => void
   authoredScenes: ReturnType<typeof useAuthoredBuyer>['scenes']; onAuthoredScene: (id: string) => void
@@ -2129,7 +2197,6 @@ function Home({ at, guest, signals, channel, onChannel, area, areaChosen, onArea
               onLike={() => onLike(id)}
               onSave={() => onSave(id)}
               onShare={() => onShare(id)}
-              onChat={() => onChat(id)}
               onReviews={() => onReviews(id)}
               onMore={() => onMore(id)}
             />
@@ -2335,13 +2402,13 @@ function StoryViewer({ group, at, onClose, onProduct, onPost, onAuthored }: {
  * A Scene as a feed item (specification §7; PR-003; BUYER-009): the Seller and actual public Trust level (rule 14.6) with Follow and More above the photo; the
  * photo itself in its natural proportions (a pending photo is a 4:5 placeholder labelled "Photo pending"), with no hotspots; under it the Scene's actions,
  * then a short caption. No card: no border, shadow or fixed height, so Scenes follow one another in a continuous feed. Prices, stock and variants stay with the
- * Products. Actions (PR-004): Like, Save, Chat with the Seller, Share and Reviews, and Explore the Scene, the primary one; Follow (Seller-level) and More above.
+ * Products. Actions (PR-004, FR-027): Like, Save, Share and Reviews, and Explore the Scene (Chat lives inside Explore the Scene), the primary one; Follow (Seller-level) and More above.
  * No reposts or public Like counts.
  */
-function ShoppablePostUnit({ postId, at, following, liked, saved, onExplore, onSeller, onFollow, onLike, onSave, onShare, onChat, onReviews, onMore }: {
+function ShoppablePostUnit({ postId, at, following, liked, saved, onExplore, onSeller, onFollow, onLike, onSave, onShare, onReviews, onMore }: {
   postId: ShoppablePostId; at: Moment; following: boolean; liked: boolean; saved: boolean
   onExplore: () => void; onSeller: () => void; onFollow: () => void
-  onLike: () => void; onSave: () => void; onShare: () => void; onChat: () => void; onReviews: () => void; onMore: () => void
+  onLike: () => void; onSave: () => void; onShare: () => void; onReviews: () => void; onMore: () => void
 }) {
   const post = SHOPPABLE_POSTS[postId]
   const seller = SELLERS[post.seller]
@@ -2372,7 +2439,6 @@ function ShoppablePostUnit({ postId, at, following, liked, saved, onExplore, onS
       <div className="flex items-center px-1.5 pt-1.5 text-xs font-semibold">
         <button onClick={onLike} aria-label="Like" aria-pressed={liked} className={`flex h-9 w-9 items-center justify-center rounded-full ${liked ? 'text-like' : 'text-text-secondary'}`}><HeartIcon filled={liked} /></button>
         <button onClick={onSave} aria-label="Save" aria-pressed={saved} className={`flex h-9 w-9 items-center justify-center rounded-full ${saved ? 'text-brand-text' : 'text-text-secondary'}`}><BookmarkIcon filled={saved} /></button>
-        <button onClick={onChat} aria-label="Chat with seller" title="Chat with seller" className="flex h-9 w-9 items-center justify-center rounded-full text-text-secondary"><ChatBubbleIcon /></button>
         <button onClick={onShare} aria-label="Share" title="Share" data-share className="flex h-9 w-9 items-center justify-center rounded-full text-text-secondary"><ShareIcon /></button>
         <button onClick={onReviews} aria-label="Reviews" className="flex h-9 w-9 items-center justify-center rounded-full text-text-secondary"><StarIcon /></button>
         <span className="flex-1" />
@@ -2513,14 +2579,15 @@ const SCENE_MEDIA = 'linear-gradient(160deg, #6B5444 0%, #2E2520 100%)'
  * and every tagged Product below it. The navigation bar gives way to it: about 5% header, 70% media, 25% Products.
  * Hotspots and the list share one selection: choosing either selects the Product in both and shows its preview. Each
  * Product shows its current price and availability; an unavailable one stays listed and clearly labelled, and can't be
- * bought. View Product opens its full Product and orders nothing. Reviews opens the Scene's Reviews on the selected
- * Product's tab, or on the first tagged Product's when none is selected (PR-005).
+ * bought. View Product opens its full Product and orders nothing. The action row under the photograph (FR-027) has Chat, which opens the Seller
+ * conversation with this Scene as its context, and Reviews, which opens the Scene's Reviews on the selected Product's tab, or on the first tagged Product's
+ * when none is selected (PR-005).
  */
-export function SceneExplorer({ postId, at, selected, onSelect, onBack, onSeller, onMore, onReviews, onView, onShare, linkSeller }: {
+export function SceneExplorer({ postId, at, selected, onSelect, onBack, onSeller, onMore, onReviews, onChat, onView, onShare, linkSeller }: {
   postId: ShoppablePostId; at: Moment; selected: ProductId | null; onSelect: (id: ProductId) => void
   onBack: () => void; onSeller: () => void; onView: (id: ProductId) => void
   /** The Buyer app gives More and Reviews; the public Storefront (WEB-003) gives Share, shows the Seller as a link, and has no Buyer-only controls. */
-  onMore?: () => void; onReviews?: () => void; onShare?: () => void; linkSeller?: boolean
+  onMore?: () => void; onReviews?: () => void; onChat?: () => void; onShare?: () => void; linkSeller?: boolean
 }) {
   const post = SHOPPABLE_POSTS[postId]
   const seller = SELLERS[post.seller]
@@ -2566,11 +2633,14 @@ export function SceneExplorer({ postId, at, selected, onSelect, onBack, onSeller
             </button>
           )
         })}
-        {/* Reviews sits in the media's lower corner, clear of the hotspots, so the header keeps its title (PR-005). */}
-        {onReviews && <button onClick={onReviews} style={ON_PHOTO} className="absolute bottom-3 right-3 flex items-center gap-1.5 rounded-full bg-surface/90 px-3 py-2 text-xs font-semibold text-text-primary shadow-lg">
-          <StarIcon /> Reviews
-        </button>}
       </div>
+      {/* FR-027: Chat and Reviews together, one compact row on the photograph's lower edge, above the tagged Products. The Storefront and Web App (read-only) give neither, so no row. */}
+      {(onChat || onReviews) && (
+        <div data-explore-actions className="flex flex-shrink-0 items-center gap-2 border-t border-border bg-surface px-3 py-1.5 text-xs font-semibold">
+          {onChat && <button onClick={onChat} style={ON_PHOTO} className="flex items-center gap-1.5 rounded-full border border-border-strong px-3 py-1.5 text-text-primary"><ChatBubbleIcon /> Chat</button>}
+          {onReviews && <button onClick={onReviews} style={ON_PHOTO} className="flex items-center gap-1.5 rounded-full border border-border-strong px-3 py-1.5 text-text-primary"><StarIcon /> Reviews</button>}
+        </div>
+      )}
       <div className="flex min-h-[156px] flex-[25] flex-col gap-2 border-t border-border px-3 pb-3 pt-2.5">
         {post.tags.length === 0 ? <p className="text-sm text-text-muted">No products are tagged in this Scene.</p> : (
           <>

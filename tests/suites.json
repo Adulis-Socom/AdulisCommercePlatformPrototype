@@ -59,5 +59,9 @@
   "web001m.test.mjs": 1,
   "discovery004.test.mjs": { "runs": 2, "dataset": "marketplace" },
   "discovery003.test.mjs": { "runs": 2, "dataset": "marketplace" },
-  "discovery001.test.mjs": { "runs": 2, "dataset": "marketplace" }
+  "discovery001.test.mjs": { "runs": 2, "dataset": "marketplace" },
+  "buyerfix03.test.mjs": { "runs": 2, "dataset": "marketplace" },
+  "buyerfix04.test.mjs": { "runs": 2, "dataset": "marketplace" },
+  "buyerfix05.test.mjs": { "runs": 2, "dataset": "marketplace" },
+  "buyerfix08.test.mjs": { "runs": 2, "dataset": "marketplace" }
 }

@@ -134,10 +134,14 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 
     await back()
     t.ck('Notifications -> Back returns to Home', (await current()) === 'Home' && (await page.locator('#home-channel-panel article').count()) > 0)
 
-    await frame().locator('#home-channel-panel article').first().getByRole('button', { name: 'Chat with seller' }).click(); await settle(450)
-    t.ck('Home -> Chat with seller opens the conversation', /Chat helps coordination/.test(await text()))
+    // FR-027: Chat moved from the Home controls into Explore the Scene's action row.
+    await frame().locator('#home-channel-panel article').first().getByRole('button', { name: 'Explore the Scene', exact: true }).click(); await settle(450)
+    await frame().locator('[data-explore-actions]').getByRole('button', { name: /Chat/ }).click(); await settle(450)
+    t.ck('Home -> Explore the Scene -> Chat opens the conversation', /Chat helps coordination/.test(await text()))
     await back()
-    t.ck('Chat -> Back returns to Home', (await current()) === 'Home')
+    t.ck('Chat -> Back returns to Explore the Scene', (await frame().locator('h1').first().innerText()).includes('Explore the Scene'))
+    await back()
+    t.ck('Explore the Scene -> Back returns to Home', (await current()) === 'Home')
 
     // You -> Following -> Seller -> Back -> Back; You -> account menu -> Edit profile -> Back
     await nav('You')
@@ -156,7 +160,10 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 
       await edit.click(); await settle(350)
       t.ck('Edit profile opens', /Edit profile|Display name|Name/i.test(await text()))
       await back()
-      t.ck('Profile settings: Back returns to the Profile', (await current()) === 'You')
+      // FR-022: the settings are a hierarchy You > General Settings > Edit Profile; Back restores the immediate parent.
+      t.ck('Profile settings: Back returns to General Settings', /General Settings/.test(await text()))
+      await back()
+      t.ck('General Settings: Back returns to the Profile', (await current()) === 'You')
     } else t.knownGap('the account menu control was not found by name', true)
 
     // The device's Back (Android back / Alt+Left) does what the screen's own Back does

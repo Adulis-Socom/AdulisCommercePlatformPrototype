@@ -118,13 +118,16 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 
     await page.getByLabel('Buyer account (prototype)').selectOption('BY-02'); await settle(700)
     t.eq('Hana (BY-02) still has her Like when she comes back', await articles().first().getByRole('button', { name: 'Like', exact: true }).getAttribute('aria-pressed'), 'true')
     await articles().first().getByRole('button', { name: 'Like', exact: true }).click(); await settle(200)
-    await articles().first().getByRole('button', { name: 'Chat with seller' }).click(); await settle(400)
-    t.ck('Chat opens the Seller conversation', await page.getByRole('heading', { name: /./ }).count() >= 0 && /Chat helps coordination/.test(await page.locator('.phone-frame').innerText()))
-    await page.getByRole('button', { name: 'Back', exact: true }).first().click(); await settle(350)
-    t.ck('Back from Chat returns to the Home feed', (await articles().count()) > 0 && (await page.getByRole('tab', { name: 'For You' }).getAttribute('aria-selected')) === 'true')
+    // FR-027 (BUYER-FIX-08): Chat is no longer a Home Scene control; it is in Explore the Scene's action row (tests/buyerfix08.test.mjs covers it in depth).
+    t.eq('Home Scene controls carry no Chat button (FR-027)', await articles().first().getByRole('button', { name: 'Chat with seller' }).count(), 0)
     await articles().first().getByRole('button', { name: 'Explore the Scene', exact: true }).click(); await settle(400)
     t.ck('Explore the Scene opens the Scene explorer', /Explore the Scene/.test(await page.locator('.phone-frame h1').first().innerText()))
+    await page.locator('.phone-frame [data-explore-actions]').getByRole('button', { name: /Chat/ }).click(); await settle(400)
+    t.ck('Chat (from Explore the Scene) opens the Seller conversation', /Chat helps coordination/.test(await page.locator('.phone-frame').innerText()))
     await page.getByRole('button', { name: 'Back', exact: true }).first().click(); await settle(350)
+    t.ck('Back from Chat returns to Explore the Scene', /Explore the Scene/.test(await page.locator('.phone-frame h1').first().innerText()))
+    await page.getByRole('button', { name: 'Back', exact: true }).first().click(); await settle(350)
+    t.ck('Back from Explore the Scene returns to the Home feed', (await articles().count()) > 0 && (await page.getByRole('tab', { name: 'For You' }).getAttribute('aria-selected')) === 'true')
 
     // ---- Channel rules ----
     await tab('Following')

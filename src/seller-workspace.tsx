@@ -81,6 +81,8 @@ export interface BuyerSession {
   /** DISCOVERY-003: this Buyer's notification state: ids opened or marked read, and the session's generated events (stamped once, newest last). */
   notif?: { read?: string[]; gen?: Generated[] }
   profile?: { name?: string; area?: string }
+  /** FR-023: the Buyer's own phone number (canonical +251 form), set in Edit Profile after a simulated verification. Per Buyer; never shared. */
+  phone?: string
   liked?: string[]; hidden?: string[]; hiddenScenes?: string[]; seenStories?: string[]
 }
 export const buyerKey = (mode: 'mvp' | 'isolated', buyer: string) => `${DATASET}|${mode}|${buyer}`

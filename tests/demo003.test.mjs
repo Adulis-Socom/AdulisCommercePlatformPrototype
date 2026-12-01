@@ -217,21 +217,31 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 
       ['Messages', () => row('Messages'), /Buyer.Seller threads/i],
       ['Notifications', () => row('Notifications'), /notification|No /i],
     ]
+    // FR-022 (BUYER-FIX-04): the account menu is the General Settings screen, so a setting's Back returns to General Settings and a second Back to the Profile.
+    const viaSettings = new Set(['Edit Profile', 'Appearance', 'Notification settings', 'Privacy & Security', 'Help & Support', 'Delete Account', 'Purchased Products (menu)'])
+    const onSettings = async () => /General Settings/.test(await main(page))
     for (const [name, open, shows] of routes) {
       await open()
       t.ck(`${name}: opens its own screen`, shows.test(await main(page)) && !(await onProfile()), (await main(page)).slice(0, 200))
       await back()
+      if (viaSettings.has(name)) {
+        t.ck(`${name}: Back returns to General Settings (its immediate parent)`, await onSettings(), (await main(page)).slice(0, 160))
+        await back()
+      }
       t.ck(`${name}: Back returns to the Profile (its origin, not Home)`, await onProfile(), (await main(page)).slice(0, 160))
     }
     // Nested origins: each Back goes one step, to where it came from.
     await menu('Notifications'); await page.getByRole('button', { name: /^Your notifications/ }).click(); await settle(300)
     await back(); t.ck('Notification inbox: Back returns to Notification settings', /notify me about/i.test(await main(page)))
+    await back(); t.ck('then Back returns to General Settings', await onSettings())
     await back(); t.ck('then Back returns to the Profile', await onProfile())
     await menu('Privacy'); await page.getByRole('button', { name: /^Delete Account/ }).click(); await settle(300)
     await back(); t.ck('Delete Account opened from Privacy & Security: Back returns to Privacy & Security', /Sign-in method/.test(await main(page)))
+    await back(); t.ck('then Back returns to General Settings', await onSettings())
     await back(); t.ck('then Back returns to the Profile', await onProfile())
     await menu('Help'); await page.getByRole('button', { name: /^Message a Seller/ }).click(); await settle(300)
     await back(); t.ck('Messages opened from Help & Support: Back returns to Help & Support', /Message a Seller/.test(await main(page)))
+    await back(); t.ck('then Back returns to General Settings', await onSettings())
     await back(); t.ck('then Back returns to the Profile', await onProfile())
     const followed = sellerName(followsOf('BY-01')[1] ?? followsOf('BY-01')[0])
     await page.getByRole('button', { name: new RegExp(followed) }).first().click(); await settle(450)
