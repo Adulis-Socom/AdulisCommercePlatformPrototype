@@ -1,3 +1,4 @@
+import type { Generated } from './notifications/buyer'
 import { createContext, useContext, useEffect, useMemo, useReducer, type Dispatch, type ReactNode } from 'react'
 import { migrateTags, tagNumber, tagsFromProducts, type Tag, type TagState } from './scene-tags'
 import { DEFAULT_SNAPSHOT, MARKET, PRODUCTS, SELLERS, SHOPPABLE_POSTS, SURFACE_DEFAULTS, buyerVisibleSellers, sellerProductsAt, type Moment, type ProductId, type Santim, type SellerId } from './demo-data'
@@ -77,6 +78,8 @@ export interface BuyerSession {
   /** DISCOVERY-002: discovery interactions this session, newest first ('product:ID' | 'scene:ID' | 'seller:ID'), capped; they only shape this Buyer's own ranking. */
   opened?: string[]
   notifications?: Record<string, boolean>
+  /** DISCOVERY-003: this Buyer's notification state: ids opened or marked read, and the session's generated events (stamped once, newest last). */
+  notif?: { read?: string[]; gen?: Generated[] }
   profile?: { name?: string; area?: string }
   liked?: string[]; hidden?: string[]; hiddenScenes?: string[]; seenStories?: string[]
 }

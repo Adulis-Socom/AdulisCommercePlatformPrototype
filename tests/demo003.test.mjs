@@ -145,8 +145,11 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 
     await as('BY-10')
     panel = await nearbyNames()
     t.ck('Eden (Gondar, no active local Seller): Nearby is empty, never another city\'s Sellers', activeNames.every(n => !panel.includes(n)) && /Central Gondar/.test(panel), panel.slice(0, 300))
-    const choose = await page.locator('#home-channel-panel [aria-pressed]').allInnerTexts()
-    t.ck('the discovery-area list starts with the Buyer\'s own city (Gondar first)', choose[0] === 'Central Gondar', choose.slice(0, 3))
+    // DISCOVERY-004 (intentional): the area list is a select inside the on-demand Nearby settings panel, not permanently expanded chips.
+    await page.getByRole('button', { name: 'Nearby settings' }).click(); await settle(200)
+    const choose = await page.locator('[data-nearby-config] select option').allInnerTexts()
+    t.ck('the discovery-area list starts with the Buyer\'s own city (Gondar first)', choose[0].startsWith('Central Gondar'), choose.slice(0, 3))
+    await page.getByRole('button', { name: 'Close', exact: true }).click(); await settle(200)
 
     // ---- 5. Fulfilment from the Seller's city, coverage and fulfilment fields ----
     const aboutRows = async name => {

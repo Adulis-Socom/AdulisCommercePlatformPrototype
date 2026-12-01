@@ -133,7 +133,11 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 
     t.ck('Hana\'s Following feed has Scenes and they are all from Sellers she follows', fl.length > 0 && fl.every(l => followNames.some(nm => l.endsWith(`, by ${nm}`))), { fl: fl.slice(0, 5), followNames })
     t.ck('Following keeps the same continuous layout (no snap, no card)', await page.locator('#home-channel-panel').evaluate(root => [root, ...root.querySelectorAll('*')].every(e => getComputedStyle(e).scrollSnapType === 'none') && [...root.querySelectorAll('article')].every(a => getComputedStyle(a).boxShadow === 'none' && parseFloat(getComputedStyle(a).borderTopWidth) === 0)))
     await tab('Nearby')
-    t.ck('Nearby shows the discovery-area picker (no device location)', /Discovery area/.test(await page.locator('#home-channel-panel').innerText()) && /device location isn't used/i.test(await page.locator('#home-channel-panel').innerText()))
+    // DISCOVERY-004 (FR-028, intentional): the permanently expanded area picker is gone; it opens on demand from the three-dot control (tests/discovery004.test.mjs).
+    t.ck('Nearby shows no permanently expanded area picker, only the compact header with its settings control', (await page.locator('[data-nearby-header] [aria-pressed], [data-nearby-config]').count()) === 0 && (await page.getByRole('button', { name: 'Nearby settings' }).count()) === 1)
+    await page.getByRole('button', { name: 'Nearby settings' }).click(); await settle(200)
+    t.ck('Nearby settings: the on-demand panel names the discovery area and says no device location is used', /Discovery area/.test(await page.locator('#home-channel-panel').innerText()) && /device location isn't used/i.test(await page.locator('#home-channel-panel').innerText()))
+    await page.getByRole('button', { name: 'Close', exact: true }).click(); await settle(200)
     const near = await articles().count()
     t.ck('Nearby Scenes (if any) are Scene articles', near === 0 || (await page.locator('#home-channel-panel button[data-feed-item]').count()) === 0)
     await tab('Discounts')

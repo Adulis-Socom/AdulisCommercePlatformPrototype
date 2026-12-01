@@ -2,6 +2,8 @@ import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSP
 import { Button } from '../components/ui/Button'
 import { PhoneInput, SearchInput, Select, Textarea, TextInput } from '../components/ui/Input'
 import { BuyerChat } from './buyer-chat'
+import { useBuyerFeed, type BuyerFeed } from './buyer-notifications'
+import { TYPE_DETAIL, TYPE_LABEL, settingsFor, type BuyerNotification, type NotificationType } from '../notifications/buyer'
 import { buyerKey, sessionOf, useWorkspace, type BuyerSession } from '../seller-workspace'
 import { BuyerCtx, useBuyer } from '../buyer-context'
 import { isLegacy } from '../marketplace/registry'
@@ -821,6 +823,30 @@ function BuyerApp({ demoTarget, buyerId, resume, onSwitchAccount }: { demoTarget
     likedScenes: liked, searches: recentSearches, opened: stored.opened ?? [],
     geo: { city: BUYERS[BUYER].city ?? buyerGeo(BUYER).city, area: savedArea },
   } : null
+  // DISCOVERY-003: this Buyer's notifications (marketplace dataset only; empty for a Guest and on the legacy dataset, which keeps its own list).
+  const feed = useBuyerFeed({
+    buyer: BUYER, signedIn, at, simulation, stored, patchStored, follows,
+    savedProducts: [...new Set(savedKeys.filter(k => k.startsWith('product:')).map(k => k.slice('product:'.length)))],
+    authoredScenes: authoredContent.scenes, authoredProducts: authoredContent.products,
+  })
+  // An Order opened from a notification: the simulation's Orders screen opens on it.
+  const [notifiedOrder, setNotifiedOrder] = useState<string | null>(null)
+  useEffect(() => { if (screen !== 'orders') setNotifiedOrder(null) }, [screen])
+  const openNotification = (n: BuyerNotification) => {
+    feed.markRead(n.id)
+    const { kind, id } = n.target
+    if (kind === 'product') openProduct(id as ProductId)
+    else if (kind === 'scene') openPost(id as ShoppablePostId)
+    else if (kind === 'seller') openSeller(id as SellerId)
+    else if (kind === 'story') {
+      // Stories open over Home, so the Buyer lands there with the viewer open (Back closes it).
+      const group = authoredContent.mergeStoryGroups(storyGroupsAt(at)).find(g => g.seller === id)
+      if (group) { setScreen('feed'); setActiveTab('home'); setStorySeller(group.seller); setSeenStories(seen => [...new Set([...seen, ...group.stories.map(story => story.id)])]) } else openSeller(id as SellerId)
+    }
+    else if (kind === 'chat') openConversation({ seller: id as SellerId, context: GENERAL_CONTEXT, from: 'notifications' })
+    else if (kind === 'collection') { setEditorialView(id); setActiveTab('shop'); setScreen('search') }
+    else if (kind === 'order') { setNotifiedOrder(id); setActiveTab('orders'); setGateFrom('feed'); setScreen('orders') }
+  }
   // The Home feed ranks on a SNAPSHOT of those signals, taken when the Buyer arrives at Home from another tab (and on sign-in): a Like, Save or Follow made while
   // scrolling the feed reorders it the next time Home is opened, never under the Buyer's thumb. Search's landing and collections read the live signals.
   const [feedEpoch, setFeedEpoch] = useState(0)
@@ -950,6 +976,8 @@ function BuyerApp({ demoTarget, buyerId, resume, onSwitchAccount }: { demoTarget
             area={area}
             areaChosen={chosenArea !== null}
             onArea={setChosenArea}
+            savedArea={signedIn ? savedArea : null}
+            unread={signedIn ? feed.unread : 0}
             hidden={signedIn ? hidden : []}
             hiddenScenes={signedIn ? hiddenScenes : []}
             signals={feedSnapshot.current.signals}
@@ -1088,7 +1116,7 @@ function BuyerApp({ demoTarget, buyerId, resume, onSwitchAccount }: { demoTarget
         {shown === 'payment-failed' && payingOrder && <PaymentFailed order={payingOrder} progress={progress} onRetry={() => retryPayment(payingOrder)} onCart={() => { setCartSeller(payingOrder.seller); setScreen('seller-cart') }} />}
         {shown === 'payment-checking' && <PaymentChecking onRefresh={() => setScreen('payment-processing')} onDone={resolvePayment} />}
         {shown === 'simulation-only' && <><Header title={SIMULATION_TITLE(screen)} onBack={leaveGate} /><SimulationGate title={SIMULATION_TITLE(screen)} compact>{screen === 'orders' || screen === 'purchased-products' ? 'Release 1 has no paid Orders: checkout is a preview, so nothing is purchased and there is nothing to track. Messages and notifications still work.' : undefined}</SimulationGate></>}
-        {shown === 'orders' && <OrdersList at={at} onBack={gateFrom === 'feed' ? undefined : leaveGate} onOrder={openOrder} onChats={() => { setChatsFrom('orders'); setScreen('chats') }} onNotifications={() => { setNotificationsFrom('orders'); setScreen('notifications') }} />}
+        {shown === 'orders' && <OrdersList at={at} onBack={gateFrom === 'feed' ? undefined : leaveGate} onOrder={openOrder} onChats={() => { setChatsFrom('orders'); setScreen('chats') }} onNotifications={() => { setNotificationsFrom('orders'); setScreen('notifications') }} initialOpen={notifiedOrder} />}
         {shown === 'order-detail' && <OrderDetail orderId={orderId} at={at} stage={orderStage} setStage={selectStage} onBack={() => setScreen('orders')} onDelegate={() => setScreen('delegated-recipient')} onScan={() => setScreen('qr-scanner')} onOtp={() => openCode('order-detail')} onCompleted={() => setScreen('completed')} onClaim={openClaim} onChat={() => openConversation({ seller: ORDERS[orderId].seller, context: { order: orderId }, from: 'order-detail' })} />}
         {shown === 'delegated-recipient' && <DelegatedRecipient handoff={finalHandoffAt(orderId, at)} onBack={() => setScreen('order-detail')} onSave={() => setScreen('order-detail')} />}
         {shown === 'qr-scanner' && <DeliveryScanner handoff={finalHandoffAt(orderId, at)} at={at} onBack={() => setScreen('order-detail')} onCamera={() => setScreen('qr-camera')} onOtp={() => openCode('qr-scanner')} onCompleted={() => setScreen('completed')} />}
@@ -1117,7 +1145,7 @@ function BuyerApp({ demoTarget, buyerId, resume, onSwitchAccount }: { demoTarget
           onProduct={id => openProduct(id as ProductId)}
           onCart={() => { setCartSeller(chat.seller); setScreen('seller-cart') }}
           onBack={() => goBack(shown === 'chatbot' ? 'product' : chat.from)} />}
-        {shown === 'notifications' && <Notifications at={at} onBack={() => goBack(notificationsFrom)} onOrder={openOrder} />}
+        {shown === 'notifications' && <Notifications at={at} onBack={() => goBack(notificationsFrom)} onOrder={openOrder} feed={feed} onOpen={openNotification} choices={notificationChoices} simulation={simulation} onSettings={() => setScreen('notification-settings')} />}
         {shown === 'you' && (
           <YouProfile
             at={at} name={displayName} area={savedArea} follows={follows} collections={collections} purchased={purchased.length}
@@ -1149,9 +1177,10 @@ function BuyerApp({ demoTarget, buyerId, resume, onSwitchAccount }: { demoTarget
         {shown === 'notification-settings' && (
           <NotificationSettings
             choices={notificationChoices}
+            simulation={simulation}
             onChange={(setting, on) => patchStored(current => ({ notifications: { ...(current.notifications ?? {}), [setting]: on } }))}
             onInbox={() => { setNotificationsFrom('notification-settings'); setScreen('notifications') }}
-            onBack={() => setScreen('you')}
+            onBack={() => goBack('you')}
           />
         )}
         {shown === 'privacy-security' && <PrivacySecurity onBack={() => setScreen('you')} onDelete={() => { setDeleteFrom('privacy-security'); setScreen('delete-account') }} />}
@@ -1797,7 +1826,7 @@ function AppearanceSettings({ onBack }: { onBack: () => void }) {
 
 // Notification categories a Buyer gets in this prototype (DEMO_DATA › Notifications), plus Seller chats and the Stories
 // of followed Sellers. Choices are this session's, and they don't change the demo's notifications.
-type NotificationSetting = 'orders' | 'claims' | 'reviews' | 'messages' | 'sellers'
+type NotificationSetting = NotificationType
 const NOTIFICATION_SETTINGS: { key: NotificationSetting; label: string; detail: string }[] = [
   { key: 'orders', label: 'Orders', detail: 'Payment, preparation, delivery and handoff updates' },
   { key: 'claims', label: 'Claims', detail: 'Status updates on Claims you open' },
@@ -1806,20 +1835,22 @@ const NOTIFICATION_SETTINGS: { key: NotificationSetting; label: string; detail: 
   { key: 'sellers', label: 'Seller updates', detail: 'Stories from Sellers you follow' },
 ]
 
-function NotificationSettings({ choices, onChange, onInbox, onBack }: {
-  choices: Partial<Record<NotificationSetting, boolean>>; onChange: (setting: NotificationSetting, on: boolean) => void; onInbox: () => void; onBack: () => void
+function NotificationSettings({ choices, onChange, onInbox, onBack, simulation: sim }: {
+  choices: Partial<Record<NotificationSetting, boolean>>; onChange: (setting: NotificationSetting, on: boolean) => void; onInbox: () => void; onBack: () => void; simulation: boolean
 }) {
+  // DISCOVERY-003: on the marketplace dataset the choices filter the list and the bell, and the simulation-only types appear only in the Internal Simulation.
+  const settings = isLegacy ? NOTIFICATION_SETTINGS : settingsFor(sim).map(key => ({ key, label: TYPE_LABEL[key], detail: TYPE_DETAIL[key] }))
   return (
     <>
       <Header title="Notification settings" onBack={onBack} />
       <div className="flex-1 overflow-y-auto p-5">
-        <MenuRow label="Your notifications" detail="Order, Claim and Review updates" onClick={onInbox} />
+        <MenuRow label="Your notifications" detail={isLegacy ? 'Order, Claim and Review updates' : 'Open your notification list'} onClick={onInbox} />
         <SectionLabel>Notify me about</SectionLabel>
         <div className="flex flex-col gap-2">
-          {NOTIFICATION_SETTINGS.map(setting => {
+          {settings.map(setting => {
             const on = choices[setting.key] ?? true
             return (
-              <button key={setting.key} role="switch" aria-checked={on} onClick={() => onChange(setting.key, !on)} className={`flex w-full items-center gap-3 rounded-xl bg-surface-raised px-4 py-3 text-left ${ROW_TARGET}`}>
+              <button key={setting.key} role="switch" aria-checked={on} data-setting={setting.key} onClick={() => onChange(setting.key, !on)} className={`flex w-full items-center gap-3 rounded-xl bg-surface-raised px-4 py-3 text-left ${ROW_TARGET}`}>
                 <span className="min-w-0 flex-1"><span className="block text-sm font-semibold text-text-primary">{setting.label}</span><span className="block text-xs text-text-muted">{setting.detail}</span></span>
                 <span className="text-xs font-semibold text-text-secondary">{on ? 'On' : 'Off'}</span>
                 <span aria-hidden="true" className={`flex h-6 w-10 flex-shrink-0 items-center rounded-full p-0.5 transition-colors ${on ? 'justify-end bg-brand' : 'justify-start bg-border-strong'}`}><span className={`h-5 w-5 rounded-full shadow-sm ${on ? 'bg-on-brand' : 'bg-surface'}`} /></span>
@@ -1827,7 +1858,7 @@ function NotificationSettings({ choices, onChange, onInbox, onBack }: {
             )
           })}
         </div>
-        <PrototypeNote>Choices last for this session. They don't change which notifications the demo shows.</PrototypeNote>
+        <PrototypeNote>{isLegacy ? "Choices last for this session. They don't change which notifications the demo shows." : 'Choices last for this session and belong to this account only. A type switched off is left out of your list and the unread count.'}</PrototypeNote>
       </div>
     </>
   )
@@ -2020,11 +2051,15 @@ function GuestStrip({ onSignIn }: { onSignIn: () => void }) {
   )
 }
 
-function Home({ at, guest, signals, channel, onChannel, area, areaChosen, onArea, hidden, hiddenScenes, follows, canonicalFollows, isSaved, isLiked, scroll, onScrolled, onSignIn, onSignInFollowing, onNotifications, onSearch, onPost, onProduct, onSeller, onFollow, onLike, onSave, onShare, onChat, onReviews, onMore, stories, seenStories, onStory, authoredScenes, onAuthoredScene }: {
+function Home({ at, guest, signals, channel, onChannel, area, areaChosen, onArea, savedArea, unread, hidden, hiddenScenes, follows, canonicalFollows, isSaved, isLiked, scroll, onScrolled, onSignIn, onSignInFollowing, onNotifications, onSearch, onPost, onProduct, onSeller, onFollow, onLike, onSave, onShare, onChat, onReviews, onMore, stories, seenStories, onStory, authoredScenes, onAuthoredScene }: {
   at: Moment; guest: boolean; channel: Channel; onChannel: (channel: Channel) => void
   /** DISCOVERY-002: the signed-in Buyer's discovery signals; null (Guest, legacy dataset) = the fixed order. */
   signals: DiscoverySignals | null
-  area: string | null; areaChosen: boolean; onArea: (area: string) => void
+  area: string | null; areaChosen: boolean; onArea: (area: string | null) => void
+  /** DISCOVERY-004: the signed-in Buyer's saved discovery area (Nearby's default); null for a Guest. */
+  savedArea: string | null
+  /** DISCOVERY-003: unread notifications the bell counts (0 for a Guest). */
+  unread: number
   hidden: readonly ShoppablePostId[]; hiddenScenes: readonly ShoppablePostId[]
   follows: readonly SellerId[]; canonicalFollows: readonly SellerId[]
   isSaved: (key: SaveKey) => boolean; isLiked: (post: ShoppablePostId) => boolean
@@ -2053,6 +2088,9 @@ function Home({ at, guest, signals, channel, onChannel, area, areaChosen, onArea
   const products = channel === 'discounts' ? orderedDiscounts(discountsAt(at), at, signals) : channel === 'locally-made' ? orderedLocallyMade(locallyMadeAt(at), at, signals) : null
   // Coming back to Home, or to a channel, picks up where the Buyer left it.
   const panel = useRef<HTMLDivElement>(null)
+  // DISCOVERY-004: Nearby's on-demand configuration; leaving Nearby closes it.
+  const [nearbyConfig, setNearbyConfig] = useState(false)
+  useEffect(() => { if (channel !== 'nearby') setNearbyConfig(false) }, [channel])
   useLayoutEffect(() => {
     if (panel.current) panel.current.scrollTop = scroll[channel] ?? 0
   }, [channel, scroll])
@@ -2067,14 +2105,16 @@ function Home({ at, guest, signals, channel, onChannel, area, areaChosen, onArea
           <div className="min-w-0 flex-1">{stories.length > 0 && <StoriesRow groups={stories} seen={seenStories} onOpen={onStory} />}</div>
           <div data-home-actions role="group" aria-label="Search and notifications" className="flex flex-shrink-0 items-center gap-1 px-2">
             <IconButton label="Search" onClick={onSearch}><IconSearch size={17} /></IconButton>
-            <IconButton label="Notifications" onClick={onNotifications}><BellIcon /></IconButton>
+            <IconButton label="Notifications" onClick={onNotifications} badge={unread}><BellIcon /></IconButton>
           </div>
         </div>
       </div>
       {guest && <GuestStrip onSignIn={onSignIn} />}
-      <div id="home-channel-panel" role="tabpanel" aria-labelledby={`home-channel-${channel}`} className="flex min-h-0 flex-1 flex-col">
+      <div id="home-channel-panel" role="tabpanel" aria-labelledby={`home-channel-${channel}`} className="relative flex min-h-0 flex-1 flex-col">
+        {channel === 'nearby' && <NearbyHeader area={area} chosen={areaChosen} saved={savedArea} city={guest ? undefined : BUYERS[BUYER].city} onArea={onArea} open={nearbyConfig} onOpen={setNearbyConfig} />}
         <div ref={panel} onScroll={event => onScrolled(channel, event.currentTarget.scrollTop)} className="min-h-0 flex-1 overflow-y-auto bg-background">
-          {channel === 'nearby' && <NearbyAreas area={area} chosen={areaChosen} city={guest ? undefined : BUYERS[BUYER].city} onArea={onArea} />}
+          {channel === 'nearby' && area === null && <ChannelMessage message="Choose an area to see Scenes from Sellers near it." action="Choose area" onAction={() => setNearbyConfig(true)} />}
+          {channel === 'nearby' && area !== null && posts?.length === 0 && <p className="px-8 py-16 text-center text-sm text-text-muted">No Scenes from Sellers near {area} yet.</p>}
           {posts?.map(id => (
             <ShoppablePostUnit
               key={id}
@@ -2152,21 +2192,59 @@ function ChannelBar({ channel, onSelect }: { channel: Channel; onSelect: (channe
   )
 }
 
-/** Nearby's discovery area: chosen by hand from the demo proximity areas. No live or simulated location (rules 2.10, 2.14). */
-function NearbyAreas({ area, chosen, city, onArea }: { area: string | null; chosen: boolean; city?: string; onArea: (area: string) => void }) {
+/**
+ * DISCOVERY-004 (FR-028): Nearby's header. A compact row that never scrolls away (it sits above the scroll area, so it overlaps no content) shows the
+ * area Nearby uses and a slightly transparent three-dot control that opens the configuration on demand: an area select, Apply (closes the panel and
+ * refreshes the results at once) and Reset to the saved discovery area. Nearby defaults to the Buyer's saved area; a Guest has none and chooses one for
+ * the session only. No device or simulated location is used (rules 2.10, 2.14).
+ */
+function NearbyHeader({ area, chosen, saved, city, onArea, open, onOpen }: {
+  area: string | null; chosen: boolean; saved: string | null; city?: string; onArea: (area: string | null) => void; open: boolean; onOpen: (open: boolean) => void
+}) {
+  const id = useId()
+  const [draft, setDraft] = useState('')
+  const opener = useRef<HTMLButtonElement>(null)
+  const areaSelect = useRef<HTMLSelectElement>(null)
+  const close = () => { onOpen(false); opener.current?.focus() }
+  // The draft starts from what Nearby uses now each time the panel opens; focus moves into the panel and Escape closes it from anywhere.
+  useEffect(() => { if (open) setDraft(area ?? '') }, [open, area])
+  useEffect(() => {
+    if (!open) return
+    areaSelect.current?.focus()
+    const onKey = (event: KeyboardEvent) => { if (event.key === 'Escape') close() }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open])
+  const apply = () => { onArea(draft === saved ? null : draft); onOpen(false); opener.current?.focus() }
+  const canReset = saved !== null ? chosen : area !== null
+  const summary = area === null ? 'Choose an area to see Scenes from Sellers near it.' : chosen || saved === null ? `Sellers near ${area}.` : `Sellers near ${area}, your saved discovery area.`
   return (
-    <div className="flex-shrink-0 border-b border-border bg-surface px-4 py-3">
-      <div id="nearby-area-label" className="text-xs font-semibold text-text-secondary">Discovery area</div>
-      <div role="group" aria-labelledby="nearby-area-label" className="mt-2 flex flex-wrap gap-2">
-        {discoveryAreas(city).map(name => (
-          <button key={name} aria-pressed={name === area} onClick={() => onArea(name)} className={`rounded-full border px-3 py-1.5 text-xs font-semibold ${name === area ? 'border-brand bg-brand-muted text-brand-dark' : 'border-border bg-surface text-text-secondary'}`}>
-            {name}
-          </button>
-        ))}
-      </div>
-      <p className="mt-2 text-xs text-text-muted">
-        {area === null ? 'Choose an area to see Scenes from Sellers near it.' : chosen ? `Sellers near ${area}.` : `Sellers near ${area}, your saved discovery area.`} Your device location isn't used.
-      </p>
+    <div data-nearby-header className="flex min-h-11 flex-shrink-0 items-center gap-1 border-b border-border bg-surface pl-4 pr-1">
+      <p className="min-w-0 flex-1 truncate text-xs text-text-secondary">{summary}</p>
+      <button
+        ref={opener} type="button" aria-label="Nearby settings" aria-haspopup="dialog" aria-expanded={open} aria-controls={`${id}-config`} onClick={() => onOpen(!open)}
+        className="flex h-11 w-11 flex-shrink-0 items-center justify-center"
+      >
+        <span aria-hidden="true" className="flex h-7 w-9 items-center justify-center gap-[3px] rounded-full bg-surface-raised/80 opacity-90">
+          {[0, 1, 2].map(i => <span key={i} className="h-1 w-1 rounded-full bg-text-secondary" />)}
+        </span>
+      </button>
+      {open && (
+        <div id={`${id}-config`} role="dialog" aria-label="Nearby settings" data-nearby-config className="absolute inset-x-3 top-12 z-20 rounded-2xl border border-border bg-surface p-4 shadow-xl">
+          <label htmlFor={`${id}-area`} className="text-xs font-semibold text-text-secondary">Discovery area</label>
+          <select ref={areaSelect} id={`${id}-area`} value={draft} onChange={event => setDraft(event.target.value)} className="mt-2 min-h-11 w-full rounded-xl border border-border bg-surface px-3 text-sm text-text-primary">
+            {saved === null && <option value="" disabled>Choose an area</option>}
+            {discoveryAreas(city).map(name => <option key={name} value={name}>{name}{name === saved ? ' (saved)' : ''}</option>)}
+          </select>
+          <p className="mt-2 text-xs text-text-muted">{saved === null ? 'This choice lasts for this visit only.' : `Your saved discovery area is ${saved}.`} Your device location isn't used.</p>
+          <div className="mt-3 flex gap-2">
+            <button type="button" onClick={apply} disabled={!draft} className="min-h-11 flex-1 rounded-xl bg-brand px-4 text-sm font-semibold text-on-brand disabled:opacity-50">Apply</button>
+            <button type="button" onClick={() => { onArea(null); onOpen(false); opener.current?.focus() }} disabled={!canReset} className="min-h-11 flex-1 rounded-xl border border-border px-4 text-sm font-semibold text-text-secondary disabled:opacity-50">{saved === null ? 'Clear area' : 'Reset to saved area'}</button>
+            <button type="button" onClick={close} className="min-h-11 rounded-xl px-3 text-sm font-semibold text-text-muted">Close</button>
+          </div>
+        </div>
+      )}
     </div>
   )
 }
@@ -3513,10 +3591,10 @@ function orderStages(orderId: OrderId) {
  * A clean list in status groups (Active, Completed, Cancelled, returned or failed), each row with its Seller, fulfilment mode, date and simulated total; an Order
  * opens its detail (lines, timeline, Handoffs, Review). The signed-in Buyer with no Orders sees why instead of an empty list.
  */
-function DatasetOrders({ onBack, onChats, onNotifications }: { onBack?: () => void; onChats: () => void; onNotifications: () => void }) {
+function DatasetOrders({ onBack, onChats, onNotifications, initialOpen }: { onBack?: () => void; onChats: () => void; onNotifications: () => void; initialOpen?: string | null }) {
   const BUYER = useBuyer()
   const { sim } = useSim()
-  const [open, setOpen] = useState<string | null>(null)
+  const [open, setOpen] = useState<string | null>(initialOpen ?? null)
   const orders = sortNewest(ordersOfBuyer(sim, BUYER))
   const groups = [{ title: 'Active', rows: orders.filter(isOpen) }, { title: 'Completed', rows: orders.filter(o => o.status === 'COMPLETED') }, { title: 'Cancelled, returned or failed', rows: orders.filter(o => o.status !== 'COMPLETED' && !isOpen(o)) }]
   return (
@@ -3549,9 +3627,9 @@ function DatasetOrders({ onBack, onChats, onNotifications }: { onBack?: () => vo
   )
 }
 
-function OrdersList({ at, onBack, onOrder, onChats, onNotifications }: { at: Moment; onBack?: () => void; onOrder: (id: OrderId) => void; onChats: () => void; onNotifications: () => void }) {
+function OrdersList({ at, onBack, onOrder, onChats, onNotifications, initialOpen }: { at: Moment; onBack?: () => void; onOrder: (id: OrderId) => void; onChats: () => void; onNotifications: () => void; initialOpen?: string | null }) {
   const BUYER = useBuyer()
-  if (!isLegacy) return <DatasetOrders onBack={onBack} onChats={onChats} onNotifications={onNotifications} />
+  if (!isLegacy) return <DatasetOrders onBack={onBack} onChats={onChats} onNotifications={onNotifications} initialOpen={initialOpen} />
   // The Buyer's Orders at the story moment, most recently paid first.
   const orders = ordersAt({ buyer: BUYER }, at).sort((a, b) => paidAt(b).localeCompare(paidAt(a)))
   const active = orders.filter(id => orderStateAt(id, at) !== 'Completed')
@@ -4174,8 +4252,37 @@ function notificationText(n: NotificationRecord): { title: string; detail: strin
   }
 }
 
-function Notifications({ at, onBack, onOrder }: { at: Moment; onBack: () => void; onOrder: (id: OrderId) => void }) {
+function Notifications({ at, onBack, onOrder, feed, onOpen, choices, simulation: sim, onSettings }: {
+  at: Moment; onBack: () => void; onOrder: (id: OrderId) => void
+  feed: BuyerFeed; onOpen: (n: BuyerNotification) => void; choices: Partial<Record<NotificationSetting, boolean>>; simulation: boolean; onSettings: () => void
+}) {
   const BUYER = useBuyer()
+  // DISCOVERY-003: the marketplace dataset's own list (read state, per-type choices, targets, empty states); the legacy dataset keeps the one below.
+  if (!isLegacy) {
+    const hiddenByChoice = feed.all.length > 0 && feed.items.length === 0 && settingsFor(sim).every(t => choices[t] === false)
+    return (
+      <>
+        <Header title="Notifications" onBack={onBack} trailing={feed.unread > 0 ? <button onClick={feed.markAllRead} className="min-h-11 px-2 text-xs font-semibold text-brand-dark">Mark all read</button> : undefined} />
+        <div className="flex-1 overflow-y-auto" data-notification-list data-unread={feed.unread}>
+          {feed.all.length === 0 && <p data-notifications-empty="none" className="p-8 text-center text-sm text-text-muted">No notifications yet. Updates from Sellers you follow, replies in Chat and changes to Products you saved appear here.</p>}
+          {feed.all.length > 0 && feed.items.length === 0 && (
+            <div data-notifications-empty="filtered" className="p-8 text-center">
+              <p className="text-sm text-text-muted">{hiddenByChoice ? 'Every notification type is switched off.' : 'Nothing to show with your current notification choices.'}</p>
+              <Button variant="tertiary" onClick={onSettings} style={{ marginTop: 12 }}>Notification settings</Button>
+            </div>
+          )}
+          {feed.items.map(n => (
+            <button key={n.id} data-notification-id={n.id} data-type={n.type} data-target={`${n.target.kind}:${n.target.id}`} data-read={feed.isRead(n)} data-at={n.at} data-generated={n.generated} onClick={() => onOpen(n)} className={`flex min-h-11 w-full gap-3 border-b border-border p-4 text-left ${feed.isRead(n) ? 'bg-surface' : 'bg-brand-muted/40'}`}>
+              <span className={`mt-1.5 h-2 w-2 flex-shrink-0 rounded-full ${feed.isRead(n) ? 'bg-transparent' : 'bg-brand'}`} />
+              <span className="min-w-0 flex-1"><span className="block text-sm font-semibold">{n.title}</span><span className="mt-1 block text-xs leading-relaxed text-text-muted">{n.detail}</span><span className="mt-1 block text-[10px] uppercase tracking-wide text-text-muted">{TYPE_LABEL[n.type]}</span></span>
+              <span className="text-[10px] text-text-muted">{formatAge(n.at, at.at)}</span>
+            </button>
+          ))}
+          {feed.items.length > 0 && <div className="p-4 text-center"><button onClick={onSettings} className="min-h-11 text-xs font-semibold text-brand-dark">Notification settings</button></div>}
+        </div>
+      </>
+    )
+  }
   // The Buyer's notifications at the story moment. DEMO_DATA records no read state, so none is marked unread.
   // The current MVP has no Orders, so notifications about Orders, payments, Claims and delivery belong to the simulation.
   const { simulation } = usePrototypeMode()
@@ -4758,8 +4865,8 @@ function Choice({ children, active, pressed, onClick }: { children: ReactNode; a
   return <button onClick={onClick} aria-pressed={pressed} className={`whitespace-nowrap rounded-full border px-3 py-1.5 text-xs font-semibold ${active ? 'border-brand bg-brand-muted text-brand-dark' : 'border-border bg-surface text-text-secondary'}`}>{children}</button>
 }
 
-function IconButton({ children, label, onClick, dark }: { children: ReactNode; label: string; onClick?: () => void; dark?: boolean }) {
-  return <button aria-label={label} onClick={onClick} className={`flex h-8 w-8 flex-shrink-0 items-center justify-center rounded-full text-lg ${dark ? 'bg-black/35 text-white' : 'bg-surface-raised text-text-secondary'}`}>{children}</button>
+function IconButton({ children, label, onClick, dark, badge }: { children: ReactNode; label: string; onClick?: () => void; dark?: boolean; badge?: number }) {
+  return <button aria-label={label} onClick={onClick} data-unread={badge ? badge : undefined} className={`relative flex h-8 w-8 flex-shrink-0 items-center justify-center rounded-full text-lg ${dark ? 'bg-black/35 text-white' : 'bg-surface-raised text-text-secondary'}`}>{children}{!!badge && <span aria-hidden="true" data-notification-badge className="absolute -right-1 -top-1 flex h-4 min-w-4 items-center justify-center rounded-full bg-brand px-1 text-[10px] font-bold leading-none text-on-brand">{badge > 9 ? '9+' : badge}</span>}</button>
 }
 
 function Stat({ value, label }: { value: string; label: string }) {
