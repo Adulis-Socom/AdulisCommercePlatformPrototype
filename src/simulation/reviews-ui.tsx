@@ -1,17 +1,21 @@
 // SIM-003: purchased reviews in the internal simulation: the Buyer's review composer on an Order, the review a Seller sees, the Seller Console Reviews
 // page, and the internal reconciliation readout. Seller Service stars and received-Product Quality ratings are always separate things; neither is Trust,
 // popularity or a blended score. Nothing here is reached in the Current MVP (SimulationGate / hidden by usePrototypeMode).
-import { useState } from 'react'
+import { useMemo, useState, type ReactNode } from 'react'
 import { Button } from '../components/ui/Button'
 import { SimulationGate, usePrototypeMode } from '../prototype-mode'
 import { Page, Card } from '../sections/console/kit'
-import { SNAPSHOT } from './clock'
+import { isoAt, SNAPSHOT } from './clock'
 import { seed, useSim, WORLD } from './store'
 import type { Action, Party, Result, SimOrder } from './orders'
 import {
-  fmtIso, grantOfOrder, grantStatus, isVisible, productQuality, ratingsOfProduct, ratingsOfReview, reconcile, reviewOfGrant, sellerService, visibleReviews, MAX_TEXT,
-  type Agg, type SimReview,
+  fmtIso, grantOfOrder, grantStatus, isVisible, ratingsOfReview, reconcile, reviewOfGrant, visibleReviews, MAX_TEXT,
+  type SimReview,
 } from './reviews'
+import {
+  forProduct, heldQualityCount, heldServiceCount, listView, MIN_WINDOW_COUNT, productStats, qualityItems, serviceItems, simNow, SORTS, STAR_FILTERS, summarize, WINDOWS,
+  type ListOpts, type QualityItem, type Rated, type ServiceItem, type SortKey, type WindowKey,
+} from './review-stats'
 import { Msg, Section, useRun, partyName } from './ui'
 
 export const fmtAvg = (n: number | null) => (n === null ? '—' : String(Number(n.toFixed(2))))
@@ -38,7 +42,7 @@ function ReviewBody({ review, who }: { review: SimReview; who: 'buyer' | 'seller
       <div className="flex flex-wrap items-center gap-2 text-xs"><span className="font-semibold">Seller Service</span><Stars n={review.stars} label="Seller Service" />{review.basis === 'VERIFIED_ORDER_FAILURE' && <span data-review-basis="failure" className="rounded-full bg-warning-bg px-2 py-0.5 text-[10px] font-semibold">Verified failure: service only</span>}</div>
       {review.text && <p className="mt-1 text-sm leading-snug">{review.text}</p>}
       {ratings.length > 0 && <ul className="mt-2 flex flex-col gap-1.5">{ratings.map(p => <li key={p.id} data-rating={p.id} className="rounded-lg bg-surface-raised p-2 text-xs"><span className="font-semibold">Product Quality · {WORLD.products[p.productId]?.name ?? p.productId}</span> <Stars n={p.stars} label="Product Quality" />{p.text && <span className="mt-0.5 block text-text-secondary">{p.text}</span>}</li>)}</ul>}
-      <p className="mt-2 text-[11px] text-text-muted">{who === 'seller' ? `${partyName(review.buyerId)} · ` : ''}Published {fmtIso(review.publishedAt)}{review.seeded ? '' : ' · written in this session: a simulation record, not a verified purchase'}</p>
+      <p className="mt-2 text-[11px] text-text-muted">{who === 'seller' ? `${partyName(review.buyerId)} · ` : ''}Published <time dateTime={review.publishedAt}>{fmtIso(review.publishedAt)}</time>{review.seeded ? '' : ' · written in this session: a simulation record, not a verified purchase'}</p>
     </div>
   )
 }
@@ -92,42 +96,126 @@ export function SellerReviews({ sellerId }: { sellerId: string }) {
   if (!simulation) return <SimulationGate title="Reviews">Purchased reviews come from simulated paid Orders, so there are none in the current MVP. Product Quality and Seller Service are shown in the internal simulation.</SimulationGate>
   return <SellerReviewsBody sellerId={sellerId} />
 }
+// REVIEWS-001 (FR-031): the Seller Console Reviews page. Two separate panes (Seller Service, Product Quality), each with a summary (overall, recent 30 days, previous
+// 30 days, change, explicit insufficient-data state) and a bounded, filterable, sortable list of individual eligible ratings. All figures come from review-stats.ts.
+const PAGE_LABEL = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`
+const signed = (n: number) => `${n > 0 ? '+' : n < 0 ? '−' : ''}${Math.abs(n).toFixed(2)}`
+const chip = (on: boolean) => `min-h-11 min-w-11 rounded-full px-3 text-sm font-semibold ${on ? 'bg-brand text-on-brand' : 'bg-surface-raised text-text-secondary'}`
+
 function SellerReviewsBody({ sellerId }: { sellerId: string }) {
   const { sim } = useSim()
   const [tab, setTab] = useState<'service' | 'quality'>('service')
-  const [open, setOpen] = useState<string | null>(null)
-  const svc = sellerService(sim, sellerId)
-  const reviews = visibleReviews(sim).filter(r => r.sellerId === sellerId).sort((a, b) => b.publishedAt.localeCompare(a.publishedAt))
-  const products = Object.values(WORLD.products).filter(p => p.sellerId === sellerId && p.published)
   const lifecycle = WORLD.sellers[sellerId].lifecycle
+  const now = simNow(sim)
+  const service = useMemo(() => serviceItems(sim, sellerId), [sim.reviews, sim.now, sellerId])
+  const quality = useMemo(() => qualityItems(WORLD, sim, sellerId), [sim.reviews, sim.ratings, sim.now, sellerId])
   const Tab = ({ k, label }: { k: 'service' | 'quality'; label: string }) => <button type="button" role="tab" aria-selected={tab === k} onClick={() => setTab(k)} className={`min-h-11 rounded-full px-4 text-sm font-semibold ${tab === k ? 'bg-brand text-on-brand' : 'bg-surface-raised text-text-secondary'}`}>{label}</button>
   return (
     <div data-sim-surface="seller-reviews">
       <Page title="Reviews" subtitle={`${partyName(sellerId)} · purchased reviews from simulated Orders (internal simulation). ${SEPARATE} Popularity and Trust are separate again.`}>
         {lifecycle !== 'ACTIVE' && <p className="mb-3 rounded-lg bg-warning-bg px-3 py-2 text-xs">{partyName(sellerId)} is {lifecycle.toLowerCase()}: its review history is internal and never shown publicly.</p>}
         <div role="tablist" aria-label="Review type" className="mb-4 flex gap-2"><Tab k="service" label="Seller Service" /><Tab k="quality" label="Product Quality" /></div>
-        {tab === 'service' ? (
-          <div className="grid gap-4 md:grid-cols-[240px_1fr]">
-            <Card title="Seller Service"><div data-service-average className="font-display text-4xl font-semibold">{fmtAvg(svc.average)}</div><div data-service-count className="mt-1 text-xs text-text-muted">{svc.count === 0 ? 'No reviews yet: not enough evidence for an average' : `${svc.count} visible review${svc.count === 1 ? '' : 's'}`}</div></Card>
-            <div className="flex flex-col gap-3">{reviews.length === 0 ? <p className="text-sm text-text-muted">No visible Seller Service reviews.</p> : reviews.map(r => (
-              <section key={r.id} data-service-review={r.id} className="rounded-2xl border border-border bg-surface p-4"><ReviewBody review={r} who="seller" /><p className="mt-1 text-[11px] font-mono text-text-muted">{r.orderId}</p></section>
-            ))}</div>
-          </div>
-        ) : (
-          <div className="flex flex-col gap-3">
-            <p className="text-xs text-text-muted">Per Product, from ratings on received Order lines only. A Product with no rating shows no average.</p>
-            {products.map(p => {
-              const q: Agg = productQuality(sim, p.id), rs = ratingsOfProduct(sim, p.id)
-              return (
-                <section key={p.id} data-product-quality={p.id} className="rounded-2xl border border-border bg-surface p-4">
-                  <button type="button" onClick={() => setOpen(open === p.id ? null : p.id)} aria-expanded={open === p.id} className="flex w-full items-center justify-between gap-3 text-left"><span><span className="block text-sm font-semibold">{p.name}</span><span className="font-mono text-[11px] text-text-muted">{p.id}</span></span><span data-pq-summary className="text-sm font-semibold">{q.count === 0 ? 'No ratings yet' : `★ ${fmtAvg(q.average)} · ${q.count}`}</span></button>
-                  {open === p.id && <ul className="mt-2 flex flex-col gap-2">{rs.map(r => { const rev = sim.reviews[r.reviewId]; return <li key={r.id} data-pq-rating={r.id} className="rounded-lg bg-surface-raised p-2 text-xs"><Stars n={r.stars} label="Product Quality" /> <span className="font-semibold">{partyName(rev.buyerId)}</span> <span className="font-mono text-text-muted">{rev.orderId}</span>{r.text && <span className="block text-text-secondary">{r.text}</span>}</li> })}</ul>}
-                </section>
-              )
-            })}
-          </div>
-        )}
+        <p data-review-clock className="mb-3 text-xs text-text-muted">Windows count back from the simulated time, {fmtIso(isoAt(sim.now))} (it moves with Advance simulated time).</p>
+        {tab === 'service'
+          ? <ReviewsPane key="service" kind="service" items={service} now={now} held={heldServiceCount(sim, sellerId)} render={(i: ServiceItem) => <section key={i.id} data-service-review={i.id} data-at={i.at} data-stars={i.stars} className="rounded-2xl border border-border bg-surface p-4"><ReviewBody review={i.review} who="seller" /><p className="mt-1 text-[11px] font-mono text-text-muted">{i.review.orderId}</p></section>} />
+          : <QualityPane key="quality" items={quality} now={now} held={heldQualityCount(WORLD, sim, sellerId)} sellerId={sellerId} />}
       </Page>
+    </div>
+  )
+}
+
+function StatCard({ stat, label, value, sub, state, count }: { stat: string; label: string; value: string; sub: string; state?: string; count?: number }) {
+  return (
+    <div data-stat={stat} data-value={value} data-state={state} data-count={count} className="min-w-0 rounded-2xl border border-border bg-surface p-3">
+      <div className="text-xs text-text-muted">{label}</div>
+      <div className="mt-1 font-display text-2xl font-semibold leading-tight">{value}</div>
+      <div className="mt-1 text-xs text-text-muted">{sub}</div>
+    </div>
+  )
+}
+
+function Summary({ items, now, kind, noun, subject }: { items: Rated[]; now: number; kind: 'service' | 'quality'; noun: [string, string]; subject: string }) {
+  const s = summarize(items, now)
+  const win = (w: typeof s.recent) => ({ value: w.sufficient ? fmtAvg(w.average) : 'Not enough data', state: w.sufficient ? 'OK' : 'INSUFFICIENT', sub: w.sufficient ? PAGE_LABEL(w.count, noun[0], noun[1]) : `${PAGE_LABEL(w.count, noun[0], noun[1])}: at least ${MIN_WINDOW_COUNT} are needed for an average` })
+  const r = win(s.recent), p = win(s.previous)
+  const ch = s.change
+  const chValue = ch.state === 'INSUFFICIENT' ? 'Not enough data' : ch.state === 'FLAT' ? 'No change' : `${signed(ch.delta as number)} ${ch.state === 'UP' ? '▲ Up' : '▼ Down'}`
+  return (
+    <div data-review-summary={kind} className="mb-4 grid grid-cols-2 gap-3 md:grid-cols-4">
+      <div data-stat="overall" data-value={fmtAvg(s.overall.average)} data-count={s.overall.count} className="min-w-0 rounded-2xl border border-border bg-surface p-3">
+        <div className="text-xs text-text-muted">{subject}: overall</div>
+        <div {...{ [`data-${kind}-average`]: '' }} className="mt-1 font-display text-4xl font-semibold leading-tight">{fmtAvg(s.overall.average)}</div>
+        <div {...{ [`data-${kind}-count`]: '' }} className="mt-1 text-xs text-text-muted">{s.overall.count === 0 ? 'No reviews yet: not enough evidence for an average' : `${s.overall.count} ${kind === 'service' ? 'visible review' : 'eligible rating'}${s.overall.count === 1 ? '' : 's'}`}</div>
+      </div>
+      <StatCard stat="recent" label="Last 30 days" count={s.recent.count} {...r} />
+      <StatCard stat="previous" label="Previous 30 days (31 to 60 days back)" count={s.previous.count} {...p} />
+      <StatCard stat="change" label="Change" value={chValue} state={ch.state} sub={ch.state === 'INSUFFICIENT' ? 'Needs both 30-day windows to have enough data' : 'Last 30 days against the previous 30 days'} />
+    </div>
+  )
+}
+
+function Controls({ o, set, extra }: { o: ListOpts; set: (p: Partial<ListOpts>) => void; extra?: ReactNode }) {
+  return (
+    <div data-review-controls className="mb-3 grid gap-3 sm:grid-cols-2">
+      {extra}
+      <label className="min-w-0 text-xs font-semibold text-text-secondary">Time window<select data-review-window value={o.window} onChange={e => set({ window: e.target.value as WindowKey, pages: 1 })} className={sel}>{WINDOWS.map(w => <option key={w.key} value={w.key}>{w.label}</option>)}</select></label>
+      <label className="min-w-0 text-xs font-semibold text-text-secondary">Sort<select data-review-sort value={o.sort} onChange={e => set({ sort: e.target.value as SortKey, pages: 1 })} className={sel}>{SORTS.map(s => <option key={s.key} value={s.key}>{s.label}</option>)}</select></label>
+      <div className="min-w-0 sm:col-span-2"><div className="mb-1 text-xs font-semibold text-text-secondary">Rating</div><div role="group" aria-label="Filter by rating" className="flex flex-wrap gap-2">{STAR_FILTERS.map(f => <button key={String(f)} type="button" data-review-stars={String(f)} aria-pressed={o.stars === f} onClick={() => set({ stars: f, pages: 1 })} className={chip(o.stars === f)}>{f === 'all' ? 'All' : `${f} ★`}</button>)}</div></div>
+    </div>
+  )
+}
+
+function Listing<T extends Rated>({ items, now, o, set, render, noun, empty }: { items: T[]; now: number; o: ListOpts; set: (p: Partial<ListOpts>) => void; render: (i: T) => ReactNode; noun: [string, string]; empty: string }) {
+  const v = listView(items, now, o)
+  const win = WINDOWS.find(w => w.key === o.window)!.label.toLowerCase()
+  return (
+    <div className="pb-16"> {/* room under the list so the sticky simulation badge never covers "Load older reviews" */}
+      <p data-review-shown data-total={v.total} data-rendered={v.rows.length} className="mb-2 text-xs text-text-muted">{v.total === 0 ? empty : `Showing ${v.rows.length} of ${PAGE_LABEL(v.total, noun[0], noun[1])} (${win}${o.stars === 'all' ? '' : `, ${o.stars} ★ only`}), average ${fmtAvg(v.filtered.average)}`}</p>
+      <div data-review-list className="flex flex-col gap-3">{v.rows.map(render)}</div>
+      {v.remaining > 0 && <div className="mt-3"><Button variant="secondary" size="md" data-review-more onClick={() => set({ pages: o.pages + 1 })}>{o.sort === 'newest' ? 'Load older reviews' : 'Load more reviews'} ({v.remaining} more)</Button></div>}
+    </div>
+  )
+}
+
+const INITIAL: ListOpts = { window: '30', stars: 'all', sort: 'newest', pages: 1 }
+const useList = () => { const [o, setO] = useState<ListOpts>(INITIAL); return [o, (p: Partial<ListOpts>) => setO(x => ({ ...x, ...p }))] as const }
+const HELD = (n: number, what: string) => n > 0 ? <p data-review-held-note className="mb-3 rounded-lg bg-warning-bg px-3 py-2 text-xs">{n} {what} held by moderation {n === 1 ? 'is' : 'are'} excluded from every count, average and list.</p> : null
+
+function ReviewsPane({ kind, items, now, held, render }: { kind: 'service'; items: ServiceItem[]; now: number; held: number; render: (i: ServiceItem) => ReactNode }) {
+  const [o, set] = useList()
+  return (
+    <div data-review-pane={kind}>
+      <Summary items={items} now={now} kind={kind} noun={['review', 'reviews']} subject="Seller Service" />
+      {HELD(held, held === 1 ? 'review' : 'reviews')}
+      <Controls o={o} set={set} />
+      <Listing items={items} now={now} o={o} set={set} render={render} noun={['review', 'reviews']} empty="No Seller Service reviews in this window with this rating." />
+    </div>
+  )
+}
+
+function QualityPane({ items, now, held, sellerId }: { items: QualityItem[]; now: number; held: number; sellerId: string }) {
+  const [o, set] = useList()
+  const [pid, setPid] = useState('')
+  const stats = useMemo(() => new Map(productStats(items).map(p => [p.productId, p])), [items])
+  const products = Object.values(WORLD.products).filter(p => p.sellerId === sellerId && (p.published || stats.has(p.id)))
+  const shown = pid ? forProduct(items, pid) : items
+  const st = pid ? stats.get(pid) : undefined
+  const label = (id: string) => { const p = stats.get(id); return p ? `★ ${fmtAvg(p.average)} · ${p.count}` : 'No ratings yet' }
+  return (
+    <div data-review-pane="quality">
+      <p className="mb-3 text-xs text-text-muted">Product Quality comes from ratings on received Order lines only. The catalogue figure is computed from every individual eligible rating, not from an average of Product averages.</p>
+      <label className="mb-3 block text-xs font-semibold text-text-secondary">Product<select data-pq-select value={pid} onChange={e => { setPid(e.target.value); set({ pages: 1 }) }} className={sel}><option value="">All Products (catalogue)</option>{products.map(p => <option key={p.id} value={p.id}>{p.name} ({p.id}) · {label(p.id)}</option>)}</select></label>
+      <div data-product-quality={pid || 'ALL'} className="mb-3 flex items-center justify-between gap-3 rounded-xl bg-surface-raised px-3 py-2 text-sm"><span className="min-w-0 truncate font-semibold">{pid ? WORLD.products[pid]?.name : 'All Products'}</span><span data-pq-summary className="shrink-0 font-semibold">{pid ? label(pid) : (items.length ? `★ ${fmtAvg(summarize(items, now).overall.average)} · ${items.length}` : 'No ratings yet')}</span></div>
+      <Summary items={shown} now={now} kind="quality" noun={['rating', 'ratings']} subject={pid ? 'This Product' : 'Catalogue'} />
+      {pid && !st && <p data-pq-none className="mb-3 text-sm text-text-muted">This Product has no eligible ratings yet, so it shows no average.</p>}
+      {HELD(held, held === 1 ? 'rating' : 'ratings')}
+      <Controls o={o} set={set} />
+      <Listing items={shown} now={now} o={o} set={set} noun={['rating', 'ratings']} empty="No Product Quality ratings in this window with this rating."
+        render={(i: QualityItem) => <section key={i.id} data-pq-rating={i.id} data-product={i.productId} data-at={i.at} data-stars={i.stars} className="rounded-2xl border border-border bg-surface p-3 text-xs">
+          <div className="flex flex-wrap items-center gap-2"><Stars n={i.stars} label="Product Quality" /><span className="font-semibold">{WORLD.products[i.productId]?.name ?? i.productId}</span></div>
+          {i.rating.text && <p className="mt-1 text-sm leading-snug">{i.rating.text}</p>}
+          <p className="mt-1 text-[11px] text-text-muted">{partyName(i.review.buyerId)} · <span className="font-mono">{i.review.orderId}</span> · Rated <time dateTime={i.at}>{fmtIso(i.at)}</time></p>
+        </section>} />
     </div>
   )
 }

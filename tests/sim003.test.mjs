@@ -27,6 +27,9 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 
       if (phone) { await page.getByRole('button', { name: 'Open Operator navigation' }).click(); await d.settle(300) }
       await page.getByRole('button', { name: 'Reputation reconciliation' }).first().click(); await d.settle(500)
     }
+    // REVIEWS-001: the Reviews page opens on the last 30 days with bounded pages; this chooses All time and loads every older page with the page's own control.
+    const allReviews = async () => { await page.locator('[data-review-window]').selectOption('all'); await d.settle(200); for (let i = 0; i < 20 && (await page.locator('[data-review-more]').count()); i++) { await page.locator('[data-review-more]').click(); await d.settle(150) } }
+    const pickProduct = async id => { await page.locator('[data-pq-select]').selectOption(id); await d.settle(200) }
     const storefrontReviews = async () => { await t.section('04 Seller Storefront'); await d.settle(400); await page.getByRole('tab', { name: 'Reviews' }).click(); await d.settle(400); return d.main() }
     const reviewResult = async () => { const m = page.locator('section:has(h3:text("Your review (simulation)")) [data-sim-result]').last(); return { kind: await m.getAttribute('data-sim-result'), text: (await m.innerText()).trim() } }
     await t.open()
@@ -46,9 +49,10 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 
     for (const s of ['DS-01', 'DS-04', 'DS-09', 'DS-15']) {
       await consoleNav(s, 'Reviews')
       const rep = repOf(s)
+      await allReviews()
       t.ck(`${s}: Seller Service ${fmt(rep.service_rating)} from ${rep.published_service_reviews} visible reviews, equal to the supplied summary`, (await page.locator('[data-service-average]').innerText()).trim() === fmt(rep.service_rating) && new RegExp(`${rep.published_service_reviews} visible reviews?`).test(await page.locator('[data-service-count]').innerText()) && (await page.locator('[data-service-review]').count()) === rep.published_service_reviews, await page.locator('[data-service-average]').innerText())
     }
-    await consoleNav('DS-04', 'Reviews')
+    await consoleNav('DS-04', 'Reviews'); await allReviews()
     t.ck('moderation: DS-04\'s review held by moderation (SIM-O-0021-REV1) is neither listed nor counted', (await page.locator('[data-service-review="SIM-O-0021-REV1"]').count()) === 0 && hidden.some(r => r.review_id === 'SIM-O-0021-REV1' && r.seller_id === 'DS-04'))
     t.ck('DS-04 lists the failure-basis review as "Verified failure: service only" with one star and no Product Quality', await (async () => { const c = page.locator('[data-service-review="SIM-O-0145-REV1"]'); return (await c.count()) === 1 && /Verified failure: service only/.test(await c.innerText()) && (await c.locator('[data-rating]').count()) === 0 })())
     const t1 = (await d.main())
@@ -58,13 +62,15 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 
     await consoleNav('DS-01', 'Reviews')
     await page.getByRole('tab', { name: 'Product Quality' }).click(); await d.settle(300)
     const pr = ops.product_reputation.find(p => p.seller_id === 'DS-01' && p.rating_count > 0), none = ops.product_reputation.find(p => p.seller_id === 'DS-01' && p.rating_count === 0)
+    await pickProduct(pr.product_id)
     t.ck(`Product Quality per Product: ${pr.product_id} ★ ${fmt(pr.average_stars)} from ${pr.rating_count}`, (await page.locator(`[data-product-quality="${pr.product_id}"] [data-pq-summary]`).innerText()).includes(`★ ${fmt(pr.average_stars)} · ${pr.rating_count}`))
-    const nonePublished = await page.locator(`[data-product-quality="${none.product_id}"]`).count()
-    t.ck(`a Product with no ratings (${none.product_id}) says "No ratings yet": no zero average`, nonePublished === 0 || /No ratings yet/.test(await page.locator(`[data-product-quality="${none.product_id}"]`).innerText()))
-    await page.locator(`[data-product-quality="${pr.product_id}"] button`).click(); await d.settle(250)
-    t.eq('opening the Product lists its individual ratings with the Buyer and Order', await page.locator(`[data-product-quality="${pr.product_id}"] [data-pq-rating]`).count(), visRatings.filter(p => p.product_id === pr.product_id).length)
+    const noneListed = await page.locator(`[data-pq-select] option[value="${none.product_id}"]`).count()
+    if (noneListed) await pickProduct(none.product_id)
+    t.ck(`a Product with no ratings (${none.product_id}) says "No ratings yet": no zero average`, !noneListed || /No ratings yet/.test(await page.locator(`[data-product-quality="${none.product_id}"]`).innerText()))
+    await pickProduct(pr.product_id); await allReviews()
+    t.eq('selecting the Product lists its individual ratings with the Buyer and Order', await page.locator('[data-pq-rating]').count(), visRatings.filter(p => p.product_id === pr.product_id).length)
     await noOverflow('Product Quality tab')
-    await consoleNav('DS-23', 'Reviews'); t.ck('DS-23 (Suspended): its history is internal and the page says it is never public', /suspended: its review history is internal/.test(await d.main()) && (await page.locator('[data-service-review]').count()) === repOf('DS-23').published_service_reviews)
+    await consoleNav('DS-23', 'Reviews'); await allReviews(); t.ck('DS-23 (Suspended): its history is internal and the page says it is never public', /suspended: its review history is internal/.test(await d.main()) && (await page.locator('[data-service-review]').count()) === repOf('DS-23').published_service_reviews)
     text = await storefrontReviews()
     t.ck(`public Storefront (DS-01, simulation): Seller Service ${fmt(repOf('DS-01').service_rating)} from ${repOf('DS-01').published_service_reviews} ratings`, text.includes(fmt(repOf('DS-01').service_rating)) && new RegExp(`${repOf('DS-01').published_service_reviews} verified buyer ratings`).test(text) && /Everything was ready when promised/.test(text))
 
@@ -116,7 +122,7 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 
     await consoleNav(ds, 'Reviews')
     const svcSum = before.reduce((a, x) => a + x.seller_service_stars, 0) + 4, n = before.length + 1
     t.ck(`${ds} Seller Service moves to ${fmt(svcSum / n)} from ${n} visible reviews (the new one included)`, (await page.locator('[data-service-average]').innerText()).trim() === fmt(svcSum / n) && new RegExp(`${n} visible reviews`).test(await page.locator('[data-service-count]').innerText()) && (await page.locator(`[data-service-review="${ord}-REV1"]`).count()) === 1)
-    await page.getByRole('tab', { name: 'Product Quality' }).click(); await d.settle(250)
+    await page.getByRole('tab', { name: 'Product Quality' }).click(); await d.settle(250); await pickProduct(ls[0].product_id)
     const rated = visRatings.filter(p => p.product_id === ls[0].product_id), sum2 = rated.reduce((a, p) => a + p.product_quality_stars, 0) + 5
     t.ck(`the rated Product's Product Quality moves to ${fmt(sum2 / (rated.length + 1))} from ${rated.length + 1} (separately from Seller Service)`, (await page.locator(`[data-product-quality="${ls[0].product_id}"] [data-pq-summary]`).innerText()).includes(`★ ${fmt(sum2 / (rated.length + 1))} · ${rated.length + 1}`))
     await d.consoleOrders(ds); await page.locator('#orders-filter').selectOption('COMPLETED'); await d.settle(250); await d.openOrder(ord)
