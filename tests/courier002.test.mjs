@@ -4,6 +4,8 @@
 // 1440x900 and 390x844. Expected values are computed from the generated dataset.
 import { suite } from './harness.mjs'
 import { drivers, ops, SIM_KEY } from './sim-helpers.mjs'
+// COURIER-FIX-01: CR-01 x DS-16 and CR-02 x DS-19 say ELIGIBLE_TO_APPLY, and CR-01 x DS-14 is an APPLIED application, for Sellers that do not offer Courier Delivery
+// (COURIER_ELIGIBILITY_AUDIT.md). Their EFFECTIVE group is SELLER_INELIGIBLE until the Seller turns Courier Delivery on: this suite turns it on (as the Owner) where it applies.
 
 const rel = ops.relationships_and_eligibility
 const of = (c, f) => rel.filter(r => r.courier_id === c && f(r))
@@ -28,7 +30,7 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 
     t.eq('MVP: Daniel has 6 approved pool relationships', await group('approved').count(), 6)
     t.eq('MVP: 1 invitation (DS-12) and 1 application (DS-14)', `${await group('invited').count()},${await group('applied').count()}`, '1,1')
     t.eq('MVP: suspended, removed and rejected are listed together (DS-05, DS-10, DS-19)', await group('closed').count(), 3)
-    t.eq('MVP: 1 eligible opportunity (DS-16, can_apply)', await group('eligible').count(), 1)
+    t.ck('MVP: no eligible opportunity: DS-16 says can_apply but does not offer Courier Delivery, so it is listed as a Seller not accepting Couriers (COURIER-FIX-01)', await group('eligible').count() === 0 && await page.locator('[data-pool-row="DS-16"][data-pool-group="SELLER_INELIGIBLE"]').count() === 1 && await page.getByRole('button', { name: /^Apply to/ }).count() === 0)
     t.ck('MVP: no "can receive offers" claim (offers are simulation only)', (await page.locator('[data-can-receive]').count()) === 0)
     await noOverflow('Pools')
     await d.courier('CR-01', 'Feedback'); t.ck('MVP: Feedback is the simulation gate, no comments', /internal-simulation experiment/i.test(await d.main()) && (await page.locator('[data-comment]').count()) === 0)
@@ -41,12 +43,12 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 
       t.eq(`${id}: ${of(id, r => r.relationship_status !== null).length} real relationships in all, never counting a null status`, await page.locator('[data-pool-row][data-pool-status]').count(), of(id, r => r.relationship_status !== null).length)
     }
     await pools('CR-02')
-    t.ck('Samuel (CR-02): 1 invitation (DS-06) and 1 eligible opportunity (DS-19), his own list not Daniel\'s', (await group('invited').count()) === 1 && (await page.locator('[data-pool-row="DS-06"][data-pool-group="invited"]').count()) === 1 && (await page.locator('[data-pool-row="DS-19"][data-pool-group="eligible"]').count()) === 1)
+    t.ck('Samuel (CR-02): 1 invitation (DS-06); DS-19 is no longer an eligible opportunity (it does not offer Courier Delivery); his own list not Daniel\'s', (await group('invited').count()) === 1 && (await page.locator('[data-pool-row="DS-06"][data-pool-group="invited"]').count()) === 1 && (await page.locator('[data-pool-row="DS-19"][data-pool-group="SELLER_INELIGIBLE"]').count()) === 1 && (await page.locator('[data-pool-row="DS-19"][data-pool-group="eligible"]').count()) === 0)
 
     // ---- 3. Not available: outside coverage, verification, ineligible Sellers, no declared opportunity ----
     await pools('CR-01'); await openAll(); text = await d.main()
     t.eq('Daniel: outside-coverage heading matches the dataset', heading(text, 'Outside your coverage'), count('CR-01', 'OUTSIDE_COVERAGE'))
-    t.eq('Daniel: Seller-ineligible heading matches the dataset (a Draft and a Suspended Seller)', heading(text, 'Seller not accepting Couriers'), count('CR-01', 'SELLER_INELIGIBLE'))
+    t.eq('Daniel: Seller-ineligible heading is the dataset\'s (a Draft and a Suspended Seller) plus DS-16 (declared an opportunity, no Courier Delivery)', heading(text, 'Seller not accepting Couriers'), count('CR-01', 'SELLER_INELIGIBLE') + 1)
     t.ck('Daniel: DS-11 (Draft) and DS-23 (Suspended) are named as not accepting Couriers, not as pools', (await page.locator('[data-pool-row="DS-11"][data-pool-group="SELLER_INELIGIBLE"]').count()) === 1 && (await page.locator('[data-pool-row="DS-23"][data-pool-group="SELLER_INELIGIBLE"]').innerText()).includes('suspended'))
     t.ck('Daniel: DS-21 has no declared opportunity, listed separately', (await page.locator('[data-pool-row="DS-21"][data-pool-group="NO_OPPORTUNITY"]').count()) === 1)
     t.ck('a null relationship_status is never listed as a pool: DS-03 (outside coverage) has no status pill', (await page.locator('[data-pool-row="DS-03"] [data-status-pill]').count()) === 0 && (await page.locator('[data-pool-row="DS-03"][data-pool-group="OUTSIDE_COVERAGE"]').count()) === 1)
@@ -68,13 +70,16 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 
     await pools('CR-01'); text = await d.main()
     t.ck('simulation: the label and simulated clock are present on Pools', await page.getByRole('region', { name: 'Internal simulation' }).isVisible())
     t.ck('Daniel (busy, active delivery SIM-O-0138) cannot receive offers from his approved Sellers, and the page says why', (await page.locator('[data-can-receive="false"]').count()) === 6 && /Courier is busy right now/.test(text))
-    t.ck('simulated compensation appears for the eligible DS-16 (ETB 110, simulation only)', /simulated compensation ETB 110 \(simulation only\)/.test(await page.locator('[data-pool-row="DS-16"]').innerText()))
+    t.ck('simulated compensation appears on the DS-12 invitation (ETB 110, simulation only)', /simulated compensation ETB 110 \(simulation only\)/.test(await page.locator('[data-pool-row="DS-12"]').innerText()))
     await d.courier('CR-01', 'Active'); t.ck('Daniel\'s active delivery SIM-O-0138 is listed on his Active tab', (await page.locator('[data-order-row="SIM-O-0138"]').count()) === 1)
     await pools('CR-04'); t.ck('Yared (CR-04, unavailable): approved with DS-15 but cannot receive offers: unavailable', /Cannot receive offers now: Courier is unavailable/.test(await page.locator('[data-pool-row="DS-15"]').innerText()))
     await pools('CR-03'); t.ck('Mekdes (CR-03, available): can receive offers from both approved Sellers', (await page.locator('[data-can-receive="true"]').count()) === 2)
 
     // Apply / Withdraw
     await pools('CR-01')
+    t.eq('simulation: Daniel cannot apply to DS-16 yet: it does not offer Courier Delivery, so no Apply button exists', await page.getByRole('button', { name: /^Apply to/ }).count(), 0)
+    t.ck('and a direct Apply call is refused by the shared action layer', (await d.simAct({ type: 'APPLY', actor: { role: 'COURIER', id: 'CR-01' }, sellerId: 'DS-16' })).ok === false)
+    await d.setCourier('DS-16', true); await pools('CR-01')
     await page.getByRole('button', { name: 'Apply to Wollo Weave' }).or(page.getByRole('button', { name: /^Apply to/ })).first().click(); await d.settle(300)
     let r = await d.lastResult()
     t.ck('Daniel applies to DS-16: accepted with a plain note, the row is now an application', r.kind === 'ok' && /Application sent/.test(r.text) && (await page.locator('[data-pool-row="DS-16"][data-pool-group="applied"]').count()) === 1 && (await group('eligible').count()) === 0, r)
@@ -82,7 +87,7 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 
     await page.locator('[data-pool-row="DS-16"]').getByRole('button', { name: 'Withdraw application' }).click(); await d.settle(300)
     t.ck('Daniel withdraws it: back to an eligible opportunity (no membership)', (await page.locator('[data-pool-row="DS-16"][data-pool-group="eligible"]').count()) === 1 && (await group('applied').count()) === 1)
     await page.locator('[data-pool-row="DS-14"]').getByRole('button', { name: 'Withdraw application' }).click(); await d.settle(300)
-    t.ck('he can also withdraw the supplied application to DS-14: it returns to eligible', (await page.locator('[data-pool-row="DS-14"][data-pool-group="eligible"]').count()) === 1 && (await group('applied').count()) === 0)
+    t.ck('he can also withdraw the supplied application to DS-14: it returns to a Seller not accepting Couriers (DS-14 does not offer Courier Delivery)', (await page.locator('[data-pool-row="DS-14"][data-pool-group="SELLER_INELIGIBLE"]').count()) === 1 && (await group('applied').count()) === 0)
     await page.locator('[data-pool-row="DS-12"]').getByRole('button', { name: 'Accept invitation' }).click(); await d.settle(300)
     t.ck('Daniel accepts the DS-12 invitation: an approved pool, history gains a session event', (await page.locator('[data-pool-row="DS-12"][data-pool-group="approved"]').count()) === 1 && (await group('approved').count()) === 7)
     await page.locator('[data-pool-row="DS-12"] details summary').click(); await d.settle(150)
@@ -132,7 +137,11 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 
     t.ck('the private note text is not shown to the Seller', !/Relationship-specific status is private/.test(text) && (await page.locator('[data-private-note]').count()) === 0)
     await noOverflow('Seller Console Couriers')
     // a Seller with a suspended / Draft status has no pool
-    await d.consoleOrders('DS-11'); if (viewport.width <= 640) { await page.getByRole('button', { name: 'Open Seller Console navigation' }).click(); await d.settle(300); await page.locator('.seller-console-sidebar').getByRole('button', { name: /^Couriers/ }).first().click() } else await page.getByRole('button', { name: /^Couriers/ }).first().click()
-    await d.settle(400); t.ck('DS-11 (Draft): no Courier relationships, and it says the Seller is draft', (await page.locator('[data-no-pool]').count()) === 1 && /draft/i.test(await d.main()))
+    await d.consoleOrders('DS-11')
+    if (viewport.width <= 640) { await page.getByRole('button', { name: 'Open Seller Console navigation' }).click(); await d.settle(300) }
+    t.eq('DS-11 (Draft): there is no Couriers item in the Seller Console navigation (COURIER-FIX-01)', await page.locator('.seller-console-sidebar').getByRole('button', { name: /^Couriers/ }).count(), 0)
+    await page.locator('.seller-console-sidebar').getByRole('button', { name: /^Settings/ }).first().click(); await d.settle(400)
+    await page.getByRole('navigation', { name: 'Settings sections' }).getByRole('button', { name: /^Courier relationships/ }).click(); await d.settle(300); await page.getByRole('button', { name: 'Open Couriers' }).click(); await d.settle(400)
+    t.ck('direct access to Couriers for DS-11 (Draft) shows the gate: draft Seller, no relationships, no Invite or approve control', (await page.locator('[data-courier-off="SELLER_NOT_ACTIVE"]').count()) === 1 && /draft/i.test(await d.main()) && (await page.locator('[data-no-pool]').count()) === 1 && (await page.locator('[data-invite-candidates]').count()) === 0)
   })
 }

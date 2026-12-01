@@ -38,7 +38,7 @@ import { SimulationGate, usePrototypeMode } from '../prototype-mode'
 import { chargeText, effectiveCoverage, sellerMethods } from '../fulfilment'
 import { isLegacy } from '../marketplace/registry'
 import { SellerClaims, SellerOrders, useSellerActions } from '../simulation/surfaces'
-import { WORLD, useSimOrNull } from '../simulation/store'
+import { WORLD, useCourierDelivery, useSimOrNull } from '../simulation/store'
 import { sellerBrief, type SellerBrief } from '../simulation/brief'
 import { STATUS_LABEL as SIM_STATUS, type SimOrder } from '../simulation/orders'
 import { isoAt } from '../simulation/clock'
@@ -180,6 +180,7 @@ export default function SellerConsole({ demoTarget }: { demoTarget?: string }) {
   // labelled navigation beside the icon rail (index.css; spec §4).
   const drawer = useDrawer()
   const { simulation } = usePrototypeMode() // FE-001: Orders and Claims belong to the internal simulation
+  const courierDelivery = useCourierDelivery(sellerId) // COURIER-FIX-01: Courier navigation follows the Seller's effective Courier Delivery (null on legacy)
 
   const navigate = (key: NavKey) => {
     setActiveNav(key)
@@ -215,7 +216,7 @@ export default function SellerConsole({ demoTarget }: { demoTarget?: string }) {
         <nav className="flex flex-1 flex-col overflow-y-auto py-2">
           {PRIMARY_NAV.map(item => <SidebarItem key={item.key} label={item.label} labelHidden={!sidebarOpen && !drawer.open} icon={item.icon} active={activeNav === item.key} onClick={() => navigate(item.key)} badge={badges[item.key]} />)}
           <SidebarSeparator />
-          {SECONDARY_NAV.map(item => <SidebarItem key={item.key} label={item.label} labelHidden={!sidebarOpen && !drawer.open} icon={item.icon} active={activeNav === item.key} onClick={() => navigate(item.key)} />)}
+          {SECONDARY_NAV.filter(item => item.key !== 'couriers' || !courierDelivery || courierDelivery.verdict.eligible).map(item => <SidebarItem key={item.key} label={item.label} labelHidden={!sidebarOpen && !drawer.open} icon={item.icon} active={activeNav === item.key} onClick={() => navigate(item.key)} />)}
         </nav>
       </aside>
       {drawer.open && <div className="console-drawer-backdrop" aria-hidden="true" onClick={drawer.close} />}
@@ -236,7 +237,7 @@ export default function SellerConsole({ demoTarget }: { demoTarget?: string }) {
           {activeNav === 'reviews' && (isLegacy ? <ReviewsPanel sellerId={sellerId} at={at} /> : <SellerReviews sellerId={sellerId} />)}
           {activeNav === 'trust' && <TrustPanel sellerId={sellerId} at={at} />}
           {activeNav === 'store' && <StorePanel sellerId={sellerId} at={at} onOpenCouriers={() => navigate('couriers')} />}
-          {activeNav === 'couriers' && (isLegacy ? <CouriersPanel sellerId={sellerId} at={at} advanceTo={advanceTo} changes={courierChanges} onChange={changeCourier} /> : <SellerCouriers sellerId={sellerId} />)}
+          {activeNav === 'couriers' && (isLegacy ? <CouriersPanel sellerId={sellerId} at={at} advanceTo={advanceTo} changes={courierChanges} onChange={changeCourier} /> : <SellerCouriers sellerId={sellerId} onOpenSetup={() => navigate('setup')} />)}
           {activeNav === 'automation' && <AutomationPanel sellerId={sellerId} at={at} />}
           {activeNav === 'settings' && <SettingsPanel sellerId={sellerId} at={at} onNavigate={navigate} team={teamWith(sellerId, teamChanges)} onTeamChange={(staff, change) => setTeamChanges(changes => ({ ...changes, [staff]: { ...changes[staff], ...change } }))} />}
         </div>

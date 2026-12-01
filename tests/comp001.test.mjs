@@ -7,6 +7,8 @@ import { comp, ops, cat, dsProducts, lowOf, outOf, SESSION_KEY } from './comp-he
 const S01 = 'DS-01'
 const out1 = outOf(S01)[0], low1 = lowOf(S01)[0]
 const scene3 = cat.scenes.find(s => s.scene_id === 'DS-01-S03')
+// COMP-FIX-01: a Product with Variants has one stock editor per Variant row: its first row stands for the Product here.
+const rowKey = p => { const v = cat.variants.find(x => x.product_id === p.product_id); return v ? `${p.name}, ${v.variant_label}` : p.name }
 
 for (const viewport of [{ width: 390, height: 844 }, { width: 1440, height: 900 }]) {
   await suite('comp001', viewport, async (page, t) => {
@@ -44,7 +46,7 @@ for (const viewport of [{ width: 390, height: 844 }, { width: 1440, height: 900 
     t.ck('the read mark survives a tab change', await c.alert(outId).getAttribute('data-read') === 'true')
     // ---- 2. Each actionable alert opens its destination and Back returns to Alerts ----
     await c.click(page.locator(`[data-alert="product:out:${out1.product_id}"] button`).first())
-    t.ck('Out of stock opens the Product (Catalogue row with its stock stepper)', await page.getByRole('button', { name: `Increase ${out1.name} stock` }).count() === 1 && /Product/.test(await c.text()))
+    t.ck('Out of stock opens the Product (Catalogue row with its stock editor)', await page.getByRole('button', { name: `Update ${rowKey(out1)} stock` }).count() === 1 && /Product/.test(await c.text()))
     await c.backToAlerts()
     t.ck('Back to Alerts returns to Alerts', await c.alert(`product:out:${out1.product_id}`).count() === 1)
     await c.click(page.locator(`[data-alert="scene:private:DS-01-S03"] button`).first())
@@ -55,7 +57,7 @@ for (const viewport of [{ width: 390, height: 844 }, { width: 1440, height: 900 
     await c.backToAlerts()
     t.ck('Back to Alerts after the task returns to Alerts, and the opened alert is now read', await c.alert('task:DS-01-TM01-TASK1').count() === 1 && await c.alert('task:DS-01-TM01-TASK1').getAttribute('data-read') === 'true')
     await c.click(page.locator(`[data-alert="product:low:${low1.product_id}"] button`).first())
-    t.ck('a routine low-stock row opens its Product as well', await page.getByRole('button', { name: `Increase ${low1.name} stock` }).count() === 1)
+    t.ck('a routine low-stock row opens its Product as well', await page.getByRole('button', { name: `Update ${rowKey(low1)} stock` }).count() === 1)
     await c.backToAlerts()
 
     // ---- 3. Read, dismiss and restore are kept per Seller in the session ----
@@ -71,7 +73,7 @@ for (const viewport of [{ width: 390, height: 844 }, { width: 1440, height: 900 
 
     // ---- 4. Alerts follow the records: restocking clears the Scene and downgrades the Product ----
     await c.tab('Catalogue')
-    await page.getByRole('button', { name: `Increase ${out1.name} stock` }).click(); await t.settle(300)
+    await page.getByLabel(`${rowKey(out1)} quantity in stock`).fill('1'); await page.getByRole('button', { name: `Update ${rowKey(out1)} stock` }).click(); await t.settle(300) // COMP-FIX-01: absolute quantity, applied on Update
     await c.tab('Alerts')
     t.ck('after a restock to 1 the out-of-stock card and the Private-Scene card are gone', await c.alert(outId).count() === 0 && await c.alert('scene:private:DS-01-S03').count() === 0)
     t.ck('the restocked Product is now a routine low-stock row', await page.locator(`li[data-alert="product:low:${out1.product_id}"][data-priority="routine"]`).count() === 1)

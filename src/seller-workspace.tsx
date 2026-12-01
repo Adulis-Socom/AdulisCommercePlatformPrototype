@@ -2,9 +2,11 @@ import type { Generated } from './notifications/buyer'
 import { createContext, useContext, useEffect, useMemo, useReducer, type Dispatch, type ReactNode } from 'react'
 import { migrateTags, tagNumber, tagsFromProducts, type Tag, type TagState } from './scene-tags'
 import { DEFAULT_SNAPSHOT, MARKET, PRODUCTS, SELLERS, SHOPPABLE_POSTS, SURFACE_DEFAULTS, buyerVisibleSellers, sellerProductsAt, type Moment, type ProductId, type Santim, type SellerId } from './demo-data'
+import { BASE_EXTRAS } from './demo-data/base'
 import { setLiveOverlay, type AuthoredLive, type AuthoredProductLive, type AuthoredSceneLive, type ProductOverlay, type SellerOverlay } from './demo-data/live'
 import { findTaxonomy } from './demo-data/taxonomy'
 import { DATASET, datasetKey, isLegacy } from './marketplace/registry'
+import { OPERATIONS } from './marketplace/import'
 import { LOW_STOCK_AT } from './marketplace/alerts'
 import type { Knowledge } from './sections/console/chatbot-engine'
 import type { BotConfig } from './chatbot/config'
@@ -220,6 +222,8 @@ export function effectiveOverlay(state: WorkspaceState): { products: Record<stri
       published: p.status === 'published', name: p.name, description: p.description, price: prices.length ? Math.min(...prices) : null,
       stock, availability: stockState(stock), locallyMade: p.locallyMade, photos: p.photos,
       variants: p.options.length ? p.options.map(o => ({ name: o.name, options: o.values })) : undefined,
+      // COMP-FIX-01: a seeded Product's exact Variant rows follow the Seller's per-row stock; a row whose price was left blank keeps the dataset price.
+      rows: exactVariants(p)?.map(r => { const base = BASE_EXTRAS[p.id]?.rows?.find(b => b.label === r.label); return base && !p.variants.find(v => v.label === r.label)?.price.trim() ? { ...r, price: base.price } : r }),
       attributes: [...Object.entries(p.attributes).filter(([, v]) => v).map(([k, v]) => `${k}: ${v}`), ...p.customAttributes.filter(a => a.value).map(a => (a.name ? `${a.name}: ${a.value}` : a.value))],
     }
   }
@@ -415,7 +419,9 @@ export function defaultSetup(seller: SellerId): WsSetup {
   const cities = isLegacy ? [] : (s.sellerDelivery?.coverage ?? '').split(/[;,]/).map(c => c.trim()).filter(c => (COVERAGE_AREAS as readonly string[]).includes(c))
   return { storeName: s.name, handle: s.handle, about: '', contactPhone: '', ownerName: '', coverage: cities.length ? cities : s.area ? [s.area] : [],
     // FR-003: the marketplace form starts from the Seller's EFFECTIVE methods (what the Buyer is offered), not from literals. The legacy default is unchanged.
-    collection: { on: isLegacy || !!s.buyerCollection, place: s.buyerCollection?.place ?? s.area ?? '' }, sellerDelivery: { on: !isLegacy && !!s.sellerDelivery, fee: '' }, courier: false, blank: false }
+    collection: { on: isLegacy || !!s.buyerCollection, place: s.buyerCollection?.place ?? s.area ?? '' }, sellerDelivery: { on: !isLegacy && !!s.sellerDelivery, fee: '' },
+    // COURIER-FIX-01: the seeded Courier Delivery flag of the marketplace dataset (operations.simulation_courier_settings), so a restored sample keeps it; the live flag is SimState.courierOn.
+    courier: !isLegacy && (OPERATIONS.simulation_courier_settings as unknown as { seller_id: string; courier_delivery_enabled: boolean }[]).some(c => c.seller_id === seller && c.courier_delivery_enabled), blank: false }
 }
 export const blankSetup = (): WsSetup => ({ storeName: '', handle: '', about: '', contactPhone: '', ownerName: '', coverage: [], collection: { on: false, place: '' }, sellerDelivery: { on: false, fee: '' }, courier: false, blank: true })
 export interface ReadinessItem { key: 'profile' | 'seller' | 'coverage' | 'fulfilment' | 'catalogue'; title: string; done: boolean; problems: string[]; action: string }

@@ -42,6 +42,8 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 
 
     // ================= 1. Courier relationships: Seller decisions =================
     // 1a. The acting identity defaults to the Owner; a pending application can be rejected, and the rejected Courier can be invited again.
+    // COURIER-FIX-01: DS-14, DS-16 and the invite Seller (PAIR) do not offer Courier Delivery in the source, so they have no Couriers page until their Owner turns it on (the Store setup toggle, here the same action called directly).
+    await d.setCourier('DS-14', true)
     await sc('DS-14'); await scNav('Couriers')
     t.eq('the acting identity defaults to the Owner', await page.locator('#couriers-actor').inputValue(), owner('DS-14'))
     t.ck('DS-14 shows Daniel\'s pending application with Approve and Reject', (await row('CR-01', 'APPLIED').count()) === 1 && (await op('APPROVE', row('CR-01')).count()) === 1 && (await op('REJECT', row('CR-01')).count()) === 1)
@@ -61,6 +63,7 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 
     await noOverflow('Couriers page')
 
     // 1b. A Courier applies; the Seller approves; eligibility follows in both surfaces (simulation shows it).
+    await d.setCourier('DS-16', true)
     await d.courier('CR-01', 'Pools'); await page.getByRole('button', { name: /^Apply to/ }).first().click(); await d.settle(300)
     const target = (await page.locator('[data-pool-row][data-pool-group="applied"]').evaluateAll(l => l.map(x => x.getAttribute('data-pool-row')))).find(id => id !== 'DS-14')
     t.eq('Daniel applies to the one Seller that declared an opportunity (DS-16)', target, 'DS-16')
@@ -74,6 +77,7 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 
     t.eq('the Courier app\'s Pools row agrees with the Console about eligibility', await page.locator('[data-pool-row="DS-16"][data-pool-group="approved"] [data-can-receive]').getAttribute('data-can-receive'), consoleSays)
 
     // 1c. Invite, accept, suspend, reinstate, remove: eligibility changes the moment the status does.
+    await d.setCourier(PAIR, true)
     await sc(PAIR); await scNav('Couriers')
     t.ck('the invite list names a blocker for Bethel (verification) and Yared (coverage), none for Samuel', /Verification pending/.test(await page.locator('[data-candidate="CR-05"]').innerText()) && /Covers Bahir Dar/.test(await page.locator('[data-candidate="CR-04"]').innerText()) && /Can be invited/.test(await page.locator('[data-candidate="CR-02"]').innerText()))
     await op('INVITE', page.locator('[data-candidate="CR-05"]')).click(); await d.settle(250); t.ck('inviting an unverified Courier is refused with the reason', /only a VERIFIED Courier can be invited/.test(await result()), await result())
@@ -103,10 +107,13 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 
     await actAs(owner(PAIR)); await op('INVITE', page.locator('[data-candidate="CR-02"]')).click(); await d.settle(250)
     t.ck('back as the Owner, the same action succeeds', (await row('CR-02', 'INVITED').count()) === 1)
     for (const id of ['DS-11', 'DS-23']) {
-      await sc(id); await scNav('Couriers')
-      t.ck(`${id} (${cat.sellers.find(s => s.seller_id === id).lifecycle}) lists no relationships and its candidates carry Invite`, (await page.locator('[data-no-pool]').count()) === 1 && (await page.locator('[data-candidate]').count()) === 5)
-      await op('INVITE', page.locator('[data-candidate="CR-02"]')).click(); await d.settle(250)
-      t.ck(`${id}: inviting is refused because the Seller is ${cat.sellers.find(s => s.seller_id === id).lifecycle.toLowerCase()} (read-only)`, new RegExp(`${cat.sellers.find(s => s.seller_id === id).lifecycle.toLowerCase()}, so it is read-only`).test(await result()), await result())
+      // COURIER-FIX-01: a Draft or Suspended Seller is never eligible for Courier services: no Couriers navigation item, and a direct Invite is refused as read-only.
+      await sc(id)
+      if (phone) { await page.getByRole('button', { name: 'Open Seller Console navigation' }).click(); await d.settle(250) }
+      t.eq(`${id} (${cat.sellers.find(s => s.seller_id === id).lifecycle}) has no Couriers navigation item`, await page.locator('.seller-console-sidebar').getByRole('button', { name: /^Couriers/ }).count(), 0)
+      if (phone) { await page.getByRole('button', { name: 'Close Seller Console navigation' }).click(); await d.settle(250) }
+      const refused = await d.simAct({ type: 'SELLER_COURIER', actor: { role: 'SELLER', id }, member: owner(id), courierId: 'CR-02', op: 'INVITE' })
+      t.ck(`${id}: a direct Invite is refused because the Seller is ${cat.sellers.find(s => s.seller_id === id).lifecycle.toLowerCase()} (read-only)`, refused.ok === false && new RegExp(`${cat.sellers.find(s => s.seller_id === id).lifecycle.toLowerCase()}, so it is read-only`).test(refused.reason), refused)
     }
     await d.setMode(false)
 
@@ -198,7 +205,7 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 
       // The Seller Console's panels for a Seller with Orders and one without.
       for (const seller of ['DS-04', 'DS-11']) {
         await sc(seller)
-        for (const nav of ['Home', 'Store setup', 'Orders', 'Products', 'Content', 'Inbox', 'Claims', 'Insights', 'Reviews', 'Trust', 'Store', 'Couriers', 'Automation', 'Settings']) {
+        for (const nav of ['Home', 'Store setup', 'Orders', 'Products', 'Content', 'Inbox', 'Claims', 'Insights', 'Reviews', 'Trust', 'Store', 'Couriers', 'Automation', 'Settings'].filter(n => n !== 'Couriers' || seller !== 'DS-11')) { // COURIER-FIX-01: a Draft Seller has no Couriers navigation item
           await scNav(nav); const hits = legacyHits(await content()); if (hits.length) sweep.push(`${simulation ? 'SIM' : 'MVP'} Console ${seller} ${nav}: ${hits.slice(0, 4).join(' | ')}`)
         }
       }

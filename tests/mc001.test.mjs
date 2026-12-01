@@ -6,7 +6,9 @@ const path = require('path'); const fs = require('fs');
 const OUT = EVIDENCE; fs.mkdirSync(OUT, { recursive: true });
 const body = (page) => page.locator('body').innerText();
 const nav = (page) => page.locator('nav').last();
-const stockOf = async (page, name) => Number(await page.getByRole('listitem').filter({ hasText: name }).first().locator('[aria-live=polite]').innerText());
+const stockOf = async (page, name) => Number(await page.locator('[data-product-row]').filter({ hasText: name }).first().getAttribute('data-stock'));
+// COMP-FIX-01: type the absolute quantity, then press Update (nothing changes before that).
+const setStock = async (page, h, name, n) => { await page.getByLabel(`${name} quantity in stock`).fill(String(n)); await page.getByRole('button', { name: `Update ${name} stock` }).click(); await h.settle(200); };
 run({ width: 1440, height: 900 }, async (page, h) => {
   await h.open(); await h.section('Seller Companion');
   const tabs = (await nav(page).getByRole('button').allInnerTexts()).map(s => s.replace(/\s+/g, ' ').trim());
@@ -18,9 +20,11 @@ run({ width: 1440, height: 900 }, async (page, h) => {
   h.ck('no Order or payment wording in the Catalogue phone screen', hit.length === 0, hit);
   await h.shot(path.join(OUT, 'mc001-catalogue-1440.png'));
   const before = await stockOf(page, 'Linen Overshirt');
-  await page.getByRole('button', { name: 'Decrease Linen Overshirt stock' }).click(); await h.settle(200);
+  await page.getByLabel('Linen Overshirt quantity in stock').fill(String(before - 1)); await h.settle(150);
+  h.ck('typing a quantity changes nothing until Update', await stockOf(page, 'Linen Overshirt') === before);
+  await page.getByRole('button', { name: 'Update Linen Overshirt stock' }).click(); await h.settle(200);
   const after = await stockOf(page, 'Linen Overshirt');
-  h.ck('stock stepper changes the quantity', after === before - 1, { before, after });
+  h.ck('Update applies the absolute quantity', after === before - 1, { before, after });
   // the change reaches the Seller Console
   await h.section('Seller Console');
   await page.locator('.seller-console-sidebar').getByRole('button', { name: /^Products/ }).first().click(); await h.settle(500);
@@ -28,11 +32,10 @@ run({ width: 1440, height: 900 }, async (page, h) => {
   // back to Companion: stepper to zero -> Out of Stock
   await h.section('Seller Companion'); await nav(page).getByRole('button', { name: /Catalogue/ }).click(); await h.settle(300);
   h.ck('the change persisted across surfaces', await stockOf(page, 'Linen Overshirt') === after);
-  for (let i = 0; i < after; i++) await page.getByRole('button', { name: 'Decrease Linen Overshirt stock' }).click();
-  await h.settle(200);
+  await setStock(page, h, 'Linen Overshirt', 0);
   t = await body(page);
-  h.ck('at zero the Product shows Out of Stock and the decrease control is disabled', /Out of Stock/.test(t) && await page.getByRole('button', { name: 'Decrease Linen Overshirt stock' }).isDisabled());
-  await page.getByRole('button', { name: 'Increase Linen Overshirt stock' }).click(); await h.settle(200);
+  h.ck('at zero the Product shows Out of Stock', /Out of Stock/.test(t) && await stockOf(page, 'Linen Overshirt') === 0);
+  await setStock(page, h, 'Linen Overshirt', 1);
   h.ck('restock works', await stockOf(page, 'Linen Overshirt') === 1);
   // Inbox
   await nav(page).getByRole('button', { name: /Inbox/ }).click(); await h.settle(400);

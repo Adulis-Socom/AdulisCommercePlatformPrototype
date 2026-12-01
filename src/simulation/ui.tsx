@@ -4,6 +4,7 @@
 import { useState, type ReactNode } from 'react'
 import { Button } from '../components/ui/Button'
 import { useSim, WORLD } from './store'
+import { courierDelivery } from './courier-delivery'
 import { OrderFeedback } from './feedback-ui'
 import { OrderReview, ReviewChip } from './reviews-ui'
 import {
@@ -109,7 +110,7 @@ export function OrderDetail({ orderId, actor, onBack, backLabel = 'Back to Order
       </Section>
       {actor.role === 'SELLER' && o.mode === 'COURIER_DELIVERY' && offersOf(sim, o.id).length > 0 && (
         <Section title="Courier offers" hint="Pending offers go to Couriers who are not yet assigned. The first acceptance assigns the Order.">
-          <ul className="flex flex-col gap-1">{offersOf(sim, o.id).map(f => <li key={f.id} data-offer={f.id} data-offer-status={f.status} className="text-xs"><span className="font-mono">{f.id}</span> · {partyName(f.courierId)} · <span className="font-semibold">{f.status}</span> · offered {fmtAt(f.offeredAt)}{f.resolvedAt ? ` · resolved ${fmtAt(f.resolvedAt)}` : ''}</li>)}</ul>
+          <ul className="flex flex-col gap-1">{offersOf(sim, o.id).map(f => <li key={f.id} data-offer={f.id} data-offer-status={f.status} className="text-xs"><span className="font-mono">{f.id}</span> · {partyName(f.courierId)} · <span className="font-semibold">{f.status}</span> · offered {fmtAt(f.offeredAt)}{f.resolvedAt ? ` · resolved ${fmtAt(f.resolvedAt)}` : ''}{f.reason ? <span data-offer-reason> · {f.reason}</span> : null}</li>)}</ul>
         </Section>
       )}
       <OrderReview order={o} actor={actor} />
@@ -172,8 +173,10 @@ function OfferPanel({ order: o, actor }: { order: SimOrder; actor: Party }) {
   const { sim } = useSim()
   const { msg, run } = useRun()
   const fee = WORLD.settings[o.sellerId]?.fee
+  const off = courierDelivery(WORLD.sellers[o.sellerId], sim)
   return (
     <Section title="Offer to a Courier" hint={`Courier compensation (simulated, simulation only${fee ? `: ${etb(fee)}` : ''}). It is never a delivery charge in the current MVP.`}>
+      {!off.eligible && <p data-courier-off={off.code} role="status" className="mb-2 rounded-lg bg-warning-bg px-3 py-2 text-xs font-semibold leading-snug">Offers are paused: {off.reason}. This Order stays ready and waits; no Courier can be offered it or accept it until Courier Delivery is on again.</p>}
       <ul className="flex flex-col gap-2">
         {Object.values(WORLD.couriers).map(c => {
           const v = courierEligibility(WORLD, sim, o.id, c.id)
@@ -255,6 +258,8 @@ export function ScanPanel({ order, actor, editableOrder }: { order: SimOrder; ac
 /** The Seller's "new demonstration Order": the simulation's stand-in for a paid checkout (there is none in the MVP), so the preparation steps can be exercised. */
 export function NewOrderForm({ sellerId }: { sellerId: string }) {
   const { msg, run } = useRun()
+  const { sim } = useSim()
+  const courierOff = courierDelivery(WORLD.sellers[sellerId], sim)
   const products = Object.values(WORLD.products).filter(p => p.sellerId === sellerId && p.published && p.stock > 0 && !p.variants)
   const [buyerId, setBuyer] = useState('BY-02')
   const [mode, setMode] = useState(MODES[0])
@@ -264,7 +269,7 @@ export function NewOrderForm({ sellerId }: { sellerId: string }) {
     <Section title="Record a demonstration Order" hint="The simulation's stand-in for a paid checkout, so preparation and handoff can be exercised. It changes no stock and no Cart.">
       <div className="grid gap-2 sm:grid-cols-3">
         <div><label htmlFor="neworder-buyer" className="mb-1 block text-xs font-semibold text-text-secondary">Buyer</label><select id="neworder-buyer" value={buyerId} onChange={e => setBuyer(e.target.value)} className="block h-11 w-full rounded-lg border border-border bg-surface px-3 text-sm">{Object.values(WORLD.buyers).map(b => <option key={b.id} value={b.id}>{b.name} · {b.city} ({b.id})</option>)}</select></div>
-        <div><label htmlFor="neworder-mode" className="mb-1 block text-xs font-semibold text-text-secondary">Fulfilment</label><select id="neworder-mode" value={mode} onChange={e => setMode(e.target.value as typeof mode)} className="block h-11 w-full rounded-lg border border-border bg-surface px-3 text-sm">{MODES.map(m => <option key={m} value={m}>{MODE_LABEL[m]}</option>)}</select></div>
+        <div><label htmlFor="neworder-mode" className="mb-1 block text-xs font-semibold text-text-secondary">Fulfilment</label><select id="neworder-mode" value={mode} onChange={e => setMode(e.target.value as typeof mode)} className="block h-11 w-full rounded-lg border border-border bg-surface px-3 text-sm">{MODES.map(m => <option key={m} value={m} disabled={m === 'COURIER_DELIVERY' && !courierOff.eligible}>{MODE_LABEL[m]}{m === 'COURIER_DELIVERY' && !courierOff.eligible ? ' (not offered)' : ''}</option>)}</select></div>
         <div><label htmlFor="neworder-product" className="mb-1 block text-xs font-semibold text-text-secondary">Product</label><select id="neworder-product" value={productId} onChange={e => setProduct(e.target.value)} className="block h-11 w-full rounded-lg border border-border bg-surface px-3 text-sm">{products.map(p => <option key={p.id} value={p.id}>{p.name} · {etb(p.price)}</option>)}</select></div>
       </div>
       <Button variant="secondary" size="md" style={{ marginTop: 10 }} onClick={() => run({ type: 'CREATE_ORDER', actor, buyerId, mode, productId })}>Record demonstration Order</Button>
@@ -279,7 +284,9 @@ export function CourierOffers({ courierId, onOpen }: { courierId: string; onOpen
   const { msg, run } = useRun()
   const actor: Party = { role: 'COURIER', id: courierId }
   const offers = Object.values(sim.offers).filter(f => f.courierId === courierId && f.status === 'PENDING' && sim.orders[f.orderId]?.status === 'READY_FOR_DELIVERY')
-  if (!offers.length) return <p data-no-offers className="px-4 py-10 text-center text-sm text-text-muted">No offers for {WORLD.couriers[courierId].name} right now.</p>
+  const withdrawn = Object.values(sim.offers).filter(f => f.courierId === courierId && f.status === 'WITHDRAWN')
+  const withdrawnList = withdrawn.length > 0 && <li data-offers-withdrawn><div className="text-xs font-semibold text-text-secondary">Withdrawn offers</div><ul className="mt-1 flex flex-col gap-1">{withdrawn.map(f => <li key={f.id} data-offer={f.id} data-offer-status="WITHDRAWN" className="rounded-lg bg-surface-raised p-2 text-xs"><span className="font-mono font-semibold">{f.orderId}</span> · {partyName(f.sellerId)} · <span className="font-semibold">Withdrawn</span>{f.resolvedAt ? ` ${fmtAt(f.resolvedAt)}` : ''}<span data-offer-reason className="block text-text-muted">{f.reason}. It cannot be accepted.</span></li>)}</ul></li>
+  if (!offers.length) return withdrawnList ? <ul className="flex flex-col gap-3 p-4"><li><p data-no-offers className="py-4 text-center text-sm text-text-muted">No offers for {WORLD.couriers[courierId].name} right now.</p></li>{withdrawnList}</ul> : <p data-no-offers className="px-4 py-10 text-center text-sm text-text-muted">No offers for {WORLD.couriers[courierId].name} right now.</p>
   return (
     <ul className="flex flex-col gap-3 p-4">
       {offers.map(f => {
@@ -296,6 +303,7 @@ export function CourierOffers({ courierId, onOpen }: { courierId: string; onOpen
         )
       })}
       <li><Msg msg={msg} /></li>
+      {withdrawnList}
     </ul>
   )
 }

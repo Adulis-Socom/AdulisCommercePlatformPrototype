@@ -8,6 +8,9 @@ import type { OperationsCore } from '../marketplace/types.ts'
 import { SNAPSHOT, isoAt } from './clock.ts'
 import { relationshipAction, sellerCourierAction, type SellerCourierOp } from './relationships.ts'
 import { moderationAction } from './moderation.ts'
+import { courierDelivery } from './courier-delivery.ts'
+import { decide } from '../marketplace/permissions.ts'
+import type { Lifecycle } from '../marketplace/types.ts'
 import { commentAction, type SimComment } from './feedback.ts'
 import { GRANT_DELAY_MIN, issueGrant, reviewAction, type SimGrant, type SimRating, type SimReview } from './reviews.ts'
 export { SNAPSHOT, isoAt }
@@ -18,7 +21,7 @@ export type Stage = 'PICKUP' | 'DELIVERY' | 'RETURN'
 export type Role = 'SELLER' | 'BUYER' | 'COURIER' | 'OPERATOR'
 export interface Party { role: Role; id: string }
 export type Availability = 'AVAILABLE' | 'BUSY' | 'UNAVAILABLE'
-export type OfferStatus = 'PENDING' | 'ACCEPTED' | 'REJECTED' | 'EXPIRED'
+export type OfferStatus = 'PENDING' | 'ACCEPTED' | 'REJECTED' | 'EXPIRED' | 'WITHDRAWN'
 
 export const MODES: readonly Mode[] = ['BUYER_COLLECTION', 'COURIER_DELIVERY', 'SELLER_DELIVERY']
 export const MODE_LABEL: Record<Mode, string> = { BUYER_COLLECTION: 'Buyer Collection', COURIER_DELIVERY: 'Courier Delivery', SELLER_DELIVERY: 'Seller Delivery' }
@@ -54,13 +57,15 @@ export interface SimOrder {
 export interface SimLine { id: string; productId: string; variantId: string | null; variantLabel: string | null; name: string; quantity: number; unit: number; line: number; received: boolean }
 export interface SimEvent { orderId: string; index: number; state: Status; at: string; actor: string }
 export interface SimHandoff { id: string; orderId: string; stage: Stage; presenterId: string; scannerId: string; method: string; verifiedAt: string; result: string; credential: string }
-export interface SimOffer { id: string; orderId: string; sellerId: string; courierId: string; relationshipId: string; offeredAt: string; status: OfferStatus; resolvedAt: string | null }
+export interface SimOffer { id: string; orderId: string; sellerId: string; courierId: string; relationshipId: string; offeredAt: string; status: OfferStatus; resolvedAt: string | null; /** COURIER-FIX-01: why a WITHDRAWN offer was withdrawn. */ reason?: string }
 export interface SimCredential { token: string; orderId: string; stage: Stage; issue: number; presenterId: string; issuedAt: number; expiresAt: number; used: boolean }
 /** One entry of a relationship's history: a supplied relationship_event, or a session action. */
 export interface RelEvent { status: string; at: string; note: string; session: boolean }
 export interface SimState {
   /** Relationship status per `${courier}|${seller}` (null = no relationship), and the history per relationship_id (COURIER-002). */
   relStatus: Record<string, string | null>; relEvents: Record<string, RelEvent[]>
+  /** COURIER-FIX-01: whether each Seller's CURRENT fulfilment configuration includes Courier Delivery (seeded from simulation_courier_settings), and when its own action last set it (ISO). Read ONLY through courierDelivery(). */
+  courierOn: Record<string, boolean>; courierSet: Record<string, string>
   /** Shared Courier comments (COURIER-001) and the review chain grants -> reviews -> Product Quality ratings (SIM-003). */
   comments: Record<string, SimComment>; grants: Record<string, SimGrant>; reviews: Record<string, SimReview>; ratings: Record<string, SimRating>
   now: number; serial: number
@@ -74,7 +79,7 @@ export interface World {
   relationships: Record<string, { id: string; courierId: string; sellerId: string; status: string | null; canReceive: boolean | null; declared: boolean; note: string }> // key `${courier}|${seller}`; status is the seed's
   settings: Record<string, { enabled: boolean; approved: string[]; fee: number }>
   opportunities: Record<string, { compensation: number; terms: string }> // key `${courier}|${seller}`
-  sellers: Record<string, { id: string; name: string; lifecycle: string; city: string }>
+  sellers: Record<string, { id: string; name: string; lifecycle: string; city: string; fulfilment: string }>
   /** Seller team members (team_members): the identity a Seller Console action is checked against (DEMO-002, OB-12). */
   members: Record<string, { id: string; sellerId: string; name: string; roles: string[]; status: string }>
   products: Record<string, { id: string; sellerId: string; name: string; price: number; stock: number; published: boolean; variants: boolean }>
@@ -94,7 +99,7 @@ export function buildWorld(ops: OperationsCore, cat: { sellers: Row[]; products:
       declared: r.opportunity_state === 'ELIGIBLE_TO_APPLY' || (ops.opportunities as Row[]).some(o => o.relationship_id === r.relationship_id) }])),
     settings: Object.fromEntries((ops.simulation_courier_settings as Row[]).map(s => [s.seller_id, { enabled: !!s.courier_delivery_enabled, approved: s.approved_courier_ids, fee: s.example_fee_etb }])),
     opportunities: Object.fromEntries((ops.opportunities as Row[]).map(o => [`${o.courier_id}|${o.seller_id}`, { compensation: o.simulated_compensation_etb, terms: o.terms }])),
-    sellers: Object.fromEntries(cat.sellers.map(s => [s.seller_id, { id: s.seller_id, name: s.name, lifecycle: s.lifecycle, city: s.city }])),
+    sellers: Object.fromEntries(cat.sellers.map(s => [s.seller_id, { id: s.seller_id, name: s.name, lifecycle: s.lifecycle, city: s.city, fulfilment: s.fulfilment }])),
     members: Object.fromEntries((ops.team_members as Row[]).map(m => [m.member_id, { id: m.member_id, sellerId: m.seller_id, name: m.display_name, roles: m.roles, status: m.membership_status }])),
     products: Object.fromEntries(cat.products.map(p => [p.product_id, { id: p.product_id, sellerId: p.seller_id, name: p.name, price: p.current_etb, stock: p.stock, published: p.publication === 'PUBLISHED', variants: variantProducts.has(p.product_id) }])),
     buyers: Object.fromEntries((ops.buyers as Row[]).map(b => [b.buyer_id, { id: b.buyer_id, name: b.display_name, city: b.city, area: b.area }])),
@@ -120,6 +125,7 @@ export function seedState(ops: OperationsCore): SimState {
   for (const r of ops.delivery_offers as Row[]) offers[r.offer_id] = { id: r.offer_id, orderId: r.order_id, sellerId: r.seller_id, courierId: r.courier_id, relationshipId: r.relationship_id, offeredAt: r.offered_at, status: r.status, resolvedAt: r.resolved_at ?? null }
   const byRel = groupBy(ops.relationship_events as Row[], r => r.relationship_id)
   return {
+    courierOn: Object.fromEntries((ops.simulation_courier_settings as Row[]).map(c => [c.seller_id, !!c.courier_delivery_enabled])), courierSet: {},
     relStatus: Object.fromEntries((ops.relationships_and_eligibility as Row[]).map(r => [`${r.courier_id}|${r.seller_id}`, r.relationship_status ?? null])),
     relEvents: Object.fromEntries(Object.entries(byRel).map(([k, v]) => [k, v.sort((a, b) => a.event_index - b.event_index).map(e => ({ status: e.status, at: e.at, note: e.note, session: false }))])),
     comments: Object.fromEntries((ops.courier_comments as Row[]).map(c => [c.comment_id, { id: c.comment_id, courierId: c.courier_id, sellerId: c.seller_id, orderId: c.order_id, sentiment: c.sentiment, topic: c.topic, text: c.text, createdAt: c.created_at, visibility: c.visibility, moderation: c.moderation_state, seeded: true }])),
@@ -197,6 +203,8 @@ export function canReceiveOffers(w: World, s: SimState, courierId: string, selle
   if (status === 'SUSPENDED') return no('RELATIONSHIP_SUSPENDED', 'The relationship with this Seller is suspended')
   if (status === 'REMOVED') return no('RELATIONSHIP_REMOVED', 'The Courier was removed from this Seller\'s pool')
   if (status !== 'APPROVED') return no('NOT_POOL_MEMBER', 'Not an approved member of this Seller\'s Courier pool')
+  const el = courierDelivery(w.sellers[sellerId], s) // COURIER-FIX-01: an approved relationship is history, not eligibility
+  if (!el.eligible) return no(el.code, el.reason)
   if (c.verification !== 'VERIFIED') return no('NOT_VERIFIED', `Courier verification is ${c.verification}: only VERIFIED Couriers can receive offers`)
   const a = s.availability[courierId]
   if (a !== 'AVAILABLE') return no('UNAVAILABLE', `Courier is ${a === 'BUSY' ? 'busy' : 'unavailable'} right now`)
@@ -236,6 +244,7 @@ export type Action =
   | { type: 'ACCEPT_INVITATION'; actor: Party; sellerId: string }
   | { type: 'WITHDRAW'; actor: Party; sellerId: string }
   | { type: 'SELLER_COURIER'; actor: Party; member: string; courierId: string; op: SellerCourierOp }
+  | { type: 'SET_COURIER_DELIVERY'; actor: Party; member: string; enabled: boolean }
   | { type: 'MODERATE'; actor: Party; kind: 'COMMENT' | 'REVIEW'; id: string; decision: 'APPROVE' | 'HIDE' }
   | { type: 'COMMENT'; actor: Party; orderId: string; sentiment: string; topic: string; text: string }
   | { type: 'SUBMIT_REVIEW'; actor: Party; grantId: string; serviceStars: number; serviceText: string; ratings: { orderLineId: string; stars: number; text: string }[] }
@@ -260,9 +269,32 @@ function freeCourier(s: SimState, courierId: string | null, orderId: string): Si
   return { ...s, availability: { ...s.availability, [courierId]: 'AVAILABLE' } }
 }
 
+/**
+ * COURIER-FIX-01: a Seller turns Courier Delivery on or off (the Store setup toggle). Turning it OFF withdraws every PENDING offer of that Seller with a visible
+ * reason; relationships, history, comments and Orders are untouched, and a delivery already assigned to a Courier (active custody) continues to completion.
+ * Turning it ON changes no relationship (a rejected, suspended or removed Courier stays so; an application or invitation stays as it was) and revives no
+ * withdrawn offer: the Seller sends a new one. Owner or Admin only (seller.store:fulfilment_update).
+ */
+function setCourierDelivery(w: World, s: SimState, a: Extract<Action, { type: 'SET_COURIER_DELIVERY' }>): Result {
+  const seller = w.sellers[a.actor.id], member = w.members[a.member]
+  if (a.actor.role !== 'SELLER' || !seller) return fail('WRONG_PARTY', 'Only a Seller sets its own fulfilment')
+  if (typeof a.enabled !== 'boolean') return fail('BAD_VALUE', 'Courier Delivery is on or off')
+  if (!member) return fail('NO_MEMBER', 'Choose a team member to act as')
+  const verdict = decide({ id: member.id, sellerId: member.sellerId, roles: member.roles, status: member.status as never }, 'seller.store:fulfilment_update', { sellerId: seller.id, lifecycle: seller.lifecycle as Lifecycle, surface: 'CONSOLE', mode: 'MVP' })
+  if (!verdict.allowed) return fail(`DENIED_${verdict.code.toUpperCase()}`, verdict.message)
+  if ((s.courierOn[seller.id] === true) === a.enabled) return { ok: true, state: s, note: `Courier Delivery is already ${a.enabled ? 'on' : 'off'}` }
+  const at = isoAt(s.now)
+  let n: SimState = { ...s, courierOn: { ...s.courierOn, [seller.id]: a.enabled }, courierSet: { ...s.courierSet, [seller.id]: at } }
+  if (a.enabled) return { ok: true, state: n, note: 'Courier Delivery turned on. No Courier was approved or reinstated and no withdrawn offer returned: approve Couriers and send new offers.' }
+  const pending = Object.values(s.offers).filter(o => o.sellerId === seller.id && o.status === 'PENDING')
+  for (const o of pending) n = { ...n, offers: { ...n.offers, [o.id]: { ...o, status: 'WITHDRAWN', resolvedAt: at, reason: `${seller.name} turned off Courier Delivery` } } }
+  return { ok: true, state: n, note: `Courier Delivery turned off. ${pending.length} pending offer${pending.length === 1 ? '' : 's'} withdrawn. Deliveries already assigned to a Courier continue.` }
+}
+
 export function apply(w: World, s: SimState, a: Action): Result {
   if (a.type === 'APPLY' || a.type === 'ACCEPT_INVITATION' || a.type === 'WITHDRAW') return relationshipAction(w, s, a)
   if (a.type === 'SELLER_COURIER') return sellerCourierAction(w, s, a)
+  if (a.type === 'SET_COURIER_DELIVERY') return setCourierDelivery(w, s, a)
   if (a.type === 'MODERATE') return moderationAction(s, a)
   if (a.type === 'COMMENT') return commentAction(w, s, a)
   if (a.type === 'SUBMIT_REVIEW') return reviewAction(w, s, a, isoAt(s.now))
@@ -282,7 +314,7 @@ export function apply(w: World, s: SimState, a: Action): Result {
     if (seller.lifecycle !== 'ACTIVE') return fail('SELLER_NOT_ACTIVE', `${seller.name} is ${seller.lifecycle.toLowerCase()} and cannot receive Orders`)
     if (!buyer) return fail('NO_BUYER', 'Choose a Buyer')
     if (!p || p.sellerId !== sellerId || !p.published || p.stock < 1 || p.variants) return fail('NO_PRODUCT', 'Choose one of this Seller\'s published, in-stock Products without Variants')
-    if (a.mode === 'COURIER_DELIVERY' && !w.settings[sellerId]?.enabled) return fail('COURIER_NOT_ENABLED', 'Courier Delivery is not enabled for this Seller in the simulation')
+    if (a.mode === 'COURIER_DELIVERY') { const el = courierDelivery(seller, s); if (!el.eligible) return fail('COURIER_NOT_ENABLED', `Courier Delivery is not available: ${el.reason}`) }
     const id = `SIM-O-D${String(s.serial + 1).padStart(3, '0')}`
     const delivery = a.mode === 'BUYER_COLLECTION' ? 0 : a.mode === 'SELLER_DELIVERY' ? 80 : (w.settings[sellerId]?.fee ?? 110)
     const order: SimOrder = { id, buyerId: a.buyerId, sellerId, mode: a.mode, status: 'PAID', paidAt: isoAt(s.now), city: a.mode === 'BUYER_COLLECTION' ? null : buyer.city, merchandise: p.price, delivery, total: p.price + delivery, sceneId: null, assignedCourier: null, attemptReason: null, cancelReason: null, finalHandoffId: null, seeded: false }

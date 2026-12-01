@@ -7,6 +7,7 @@ import { CATALOGUE, OPERATIONS } from '../marketplace/import'
 import { usePrototypeMode } from '../prototype-mode'
 import { REPUTATION } from '../demo-data/reputation'
 import { buildFeed } from './feed'
+import { courierConfigured, courierDelivery, type CourierDelivery } from './courier-delivery'
 import { apply, buildWorld, seedState, type Action, type Result, type SimState, type World } from './orders'
 
 export const STORAGE_KEY = `${datasetKey('adulis.simulation.v1')}|simulation`
@@ -40,6 +41,8 @@ export function SimulationProvider({ children }: { children: ReactNode }) {
     }
     return result
   }, [])
+  // Development and tests only: a DIRECT call into the shared action layer (the same `act` every control uses), so a test can prove that an action is refused even when the UI hides its control.
+  if (import.meta.env.DEV && typeof window !== 'undefined') (window as unknown as { __ADULIS_SIM__?: unknown }).__ADULIS_SIM__ = { act, state: () => live.current.state }
   const reset = useCallback(() => {
     try { sessionStorage.removeItem(STORAGE_KEY) } catch { /* nothing stored */ }
     const next = { log: [] as Action[], state: seed() }
@@ -64,4 +67,20 @@ export function useSimOrNull(): SimState | null {
   if (isLegacy) return null
   // eslint-disable-next-line react-hooks/rules-of-hooks
   return useSim().sim
+}
+
+/**
+ * COURIER-FIX-01: the authoritative Courier Delivery eligibility of a Seller (courier-delivery.ts), or null on the legacy dataset (which keeps its own Courier
+ * fixtures). `act` runs the Seller's own SET_COURIER_DELIVERY through the shared action layer. isLegacy is a module constant, so the hook order never changes.
+ */
+export function useCourierDelivery(sellerId: string): { verdict: CourierDelivery; configured: boolean; act: SimContext['act'] } | null {
+  if (isLegacy) return null
+  // eslint-disable-next-line react-hooks/rules-of-hooks
+  const { sim, act } = useSim()
+  return { verdict: courierDelivery(WORLD.sellers[sellerId], sim), configured: courierConfigured(sim, sellerId), act }
+}
+/** The Seller's Owner (or first team member): the identity the Store setup acts as when it changes Courier Delivery. */
+export const ownerOf = (sellerId: string): string => {
+  const team = Object.values(WORLD.members).filter(m => m.sellerId === sellerId)
+  return (team.find(m => m.status === 'OWNER_RELATIONSHIP') ?? team[0])?.id ?? ''
 }

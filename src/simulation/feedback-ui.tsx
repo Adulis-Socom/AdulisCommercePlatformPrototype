@@ -4,10 +4,11 @@
 import { useState, type HTMLAttributes, type ReactNode } from 'react'
 import { Button } from '../components/ui/Button'
 import { SimulationGate, usePrototypeMode } from '../prototype-mode'
-import { useSim, WORLD } from './store'
+import { WORLD, useCourierDelivery, useSim } from './store'
 import { canReceiveOffers, ordersOfCourier, type Party, type SimOrder } from './orders'
 import { GROUP_LABEL, OP_LABEL, STATUS_LABEL, historyOf, inviteCandidates, opsFor, poolsOf, privateNote, visibleRelationships, type PoolGroup, type PoolStatus, type SellerCourierOp } from './relationships'
 import { EXPERIMENT_LABEL, MAX_TEXT, SENTIMENTS, SENTIMENT_LABEL, TOPICS, TOPIC_LABEL, commentableOrders, commentsFor, isHidden, isPending, servedSellers, summary, type SimComment } from './feedback'
+import { courierDelivery } from './courier-delivery'
 import { Page } from '../sections/console/kit'
 import { Msg, Section, etb, fmtAt, partyName, useRun } from './ui'
 
@@ -56,12 +57,14 @@ export function CourierPools({ courierId }: { courierId: string }) {
               <ul className="flex flex-col gap-2">{rows.map(r => {
                 const s = WORLD.sellers[r.sellerId], offers = canReceiveOffers(WORLD, sim, courierId, r.sellerId), comp = WORLD.opportunities[`${courierId}|${r.sellerId}`]?.compensation
                 const note = privateNote(WORLD, viewer, courierId, r.sellerId)
+                const off = courierDelivery(s, sim) // COURIER-FIX-01: a relationship is history; this Seller's current Courier Delivery decides what is possible now
                 return (
                   <li key={r.sellerId} data-pool-row={r.sellerId} data-pool-group={g.key} data-pool-status={r.status} className="rounded-lg bg-surface-raised p-2.5 text-xs">
                     <div className="flex flex-wrap items-center gap-2"><span className="text-sm font-semibold">{s.name}</span><span className="font-mono text-text-muted">{r.sellerId}</span><Pill tone={STATUS_TONE[r.status!]} data-status-pill>{STATUS_LABEL[r.status!]}</Pill></div>
                     <div className="mt-0.5 text-text-muted">{s.city}{simulation && comp ? ` · simulated compensation ${etb(comp)} (simulation only)` : ''}</div>
                     {r.status === 'APPROVED' && simulation && <div data-can-receive={offers.ok} className="mt-1">{offers.ok ? 'Can receive this Seller\'s offers now.' : `Cannot receive offers now: ${offers.reason}.`}</div>}
-                    {r.status === 'INVITED' && <div className="mt-1.5"><Button variant="primary" size="sm" onClick={() => run({ type: 'ACCEPT_INVITATION', actor, sellerId: r.sellerId })}>Accept invitation</Button></div>}
+                    {!off.eligible && <div data-seller-courier-off={off.code} className="mt-1 rounded bg-warning-bg px-2 py-1 text-[11px] font-semibold">On hold: {off.reason}. The relationship and its history are kept.</div>}
+                    {r.status === 'INVITED' && <div className="mt-1.5"><Button variant="primary" size="sm" disabled={!off.eligible} onClick={() => run({ type: 'ACCEPT_INVITATION', actor, sellerId: r.sellerId })}>Accept invitation</Button></div>}
                     {r.status === 'APPLIED' && <div className="mt-1.5"><Button variant="secondary" size="sm" onClick={() => run({ type: 'WITHDRAW', actor, sellerId: r.sellerId })}>Withdraw application</Button></div>}
                     <details className="mt-1.5"><summary className="cursor-pointer font-semibold text-brand-text">Relationship history</summary><History courierId={courierId} sellerId={r.sellerId} /></details>
                     {note && <p data-private-note className="mt-1.5 rounded bg-surface p-1.5 text-[11px] text-text-secondary"><span className="font-semibold">Private relationship note</span> (visible to you only, not to other Sellers or Buyers): {note}</p>}
@@ -189,8 +192,10 @@ export function OrderFeedback({ order: o, actor }: { order: SimOrder; actor: Par
 const SELLER_GROUPS: { label: string; statuses: PoolStatus[] }[] = [
   { label: 'Approved', statuses: ['APPROVED'] }, { label: 'Applications', statuses: ['APPLIED'] }, { label: 'Invitations', statuses: ['INVITED'] }, { label: 'Suspended, removed or rejected', statuses: ['SUSPENDED', 'REMOVED', 'REJECTED'] },
 ]
-export function SellerCouriers({ sellerId }: { sellerId: string }) {
+export function SellerCouriers({ sellerId, onOpenSetup }: { sellerId: string; onOpenSetup?: () => void }) {
   const { sim } = useSim()
+  // COURIER-FIX-01: while the Seller does not offer Courier Delivery now (direct access included) it can only read its history and close or restrict; the shared action layer enforces the same.
+  const off = useCourierDelivery(sellerId)!.verdict
   const { simulation } = usePrototypeMode()
   const { msg, run } = useRun()
   const viewer = { role: 'SELLER' as const, id: sellerId }
@@ -206,6 +211,13 @@ export function SellerCouriers({ sellerId }: { sellerId: string }) {
     <div data-seller-couriers={sellerId}>
       <Page title="Couriers" subtitle={`Private Courier relationships for ${seller.name} only. No other Seller's relationships appear here. Approving, rejecting, inviting, suspending and removing a Courier are session actions for the Owner or an Admin.`}>
       <div className="grid gap-4">
+        {!off.eligible && (
+          <div role="status" data-courier-off={off.code} className="rounded-2xl border border-warning bg-warning-bg p-4 text-sm">
+            <div className="font-semibold">Courier services are not available</div>
+            <p className="mt-1 text-xs leading-relaxed text-text-secondary">{off.reason}. Existing relationships, comments and deliveries are kept below, read-only: you cannot approve, invite or reinstate a Courier, and no offer can be sent, until Courier Delivery is on. Re-enabling it does not approve or reinstate anyone and does not bring withdrawn offers back.</p>
+            {onOpenSetup && off.code === 'COURIER_DELIVERY_OFF' && <div className="mt-2"><Button variant="secondary" size="sm" onClick={onOpenSetup}>Open Store setup</Button></div>}
+          </div>
+        )}
         <div className="rounded-2xl border border-border bg-surface p-4">
           <label htmlFor="couriers-actor" className="text-xs font-semibold text-text-secondary">Acting as (prototype)</label>
           <select id="couriers-actor" data-couriers-actor value={member} onChange={e => setMember(e.target.value)} className="mt-1 block h-11 w-full rounded-lg border border-border bg-surface px-3 text-sm">{team.map(m => <option key={m.id} value={m.id}>{m.name} · {m.roles.join(' + ').replace(/_/g, ' ').toLowerCase()} · {m.status === 'OWNER_RELATIONSHIP' ? 'owner' : m.status.toLowerCase()}</option>)}</select>
@@ -224,19 +236,19 @@ export function SellerCouriers({ sellerId }: { sellerId: string }) {
                     <div className="flex flex-wrap items-center gap-2"><span className="font-semibold">{c.name}</span><span className="font-mono text-xs text-text-muted">{c.id}</span><Pill tone={STATUS_TONE[r.status!]}>{STATUS_LABEL[r.status!]}</Pill></div>
                     <div className="text-xs text-text-muted">{c.vehicle} · {c.verification === 'VERIFIED' ? 'Verified' : `Verification ${c.verification.toLowerCase()}`} · covers {c.cities.join(', ')}{last ? ` · ${STATUS_LABEL[last.status as PoolStatus] ?? last.status} ${fmtAt(last.at)}` : ''}</div>
                     {r.status === 'APPROVED' && simulation && <div data-can-receive={offers.ok} className="text-xs text-text-secondary">{offers.ok ? 'Can receive an offer now.' : `Cannot receive an offer now: ${offers.reason}.`}</div>}
-                    <div className="mt-1.5 flex flex-wrap gap-2">{opsFor(r.status).map(op => <Button key={op} variant={op === 'APPROVE' || op === 'REINSTATE' ? 'primary' : 'secondary'} size="sm" data-courier-op={op} onClick={() => act(r.courierId, op)}>{OP_LABEL[op]}</Button>)}</div>
+                    <div className="mt-1.5 flex flex-wrap gap-2">{opsFor(r.status, off.eligible).map(op => <Button key={op} variant={op === 'APPROVE' || op === 'REINSTATE' ? 'primary' : 'secondary'} size="sm" data-courier-op={op} onClick={() => act(r.courierId, op)}>{OP_LABEL[op]}</Button>)}</div>
                   </li>
                 )
               })}</ul>
             </section>
           )
         })}
-        <section data-invite-candidates className="rounded-2xl border border-border bg-surface p-4"><h2 className="font-display text-lg font-semibold">Invite a Courier · {candidates.length}</h2>
+        {off.eligible && <section data-invite-candidates className="rounded-2xl border border-border bg-surface p-4"><h2 className="font-display text-lg font-semibold">Invite a Courier · {candidates.length}</h2>
           <p className="mt-1 text-xs text-text-muted">Couriers {seller.name} does not work with now. Only a VERIFIED Courier who covers {seller.city} can be invited. The Courier accepts in their app.</p>
           <ul className="mt-2 divide-y divide-border">{candidates.map(k => { const c = WORLD.couriers[k.courierId]; return (
             <li key={k.courierId} data-candidate={k.courierId} className="flex flex-wrap items-center gap-2 py-2.5 text-sm"><span className="font-semibold">{c.name}</span><span className="font-mono text-xs text-text-muted">{c.id}</span><span className="text-xs text-text-muted">{k.status ? `${STATUS_LABEL[k.status]} · ` : ''}{k.blocker ?? 'Can be invited'}</span><span className="flex-1" /><Button variant="secondary" size="sm" data-courier-op="INVITE" onClick={() => act(k.courierId, 'INVITE')}>Invite</Button></li>
           ) })}</ul>
-        </section>
+        </section>}
         <section className="rounded-2xl border border-border bg-surface p-4" data-seller-feedback>
           <h2 className="font-display text-lg font-semibold">Shared Courier feedback</h2>
           {!simulation ? <p className="mt-2 text-sm text-text-muted">Shared Courier feedback comes from simulated Orders, so it is part of the internal simulation. There is none in the current MVP.</p> : (

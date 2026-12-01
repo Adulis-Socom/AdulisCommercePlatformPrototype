@@ -74,15 +74,17 @@ const act = (s, sid, who, courier, op) => run(s, { type: 'SELLER_COURIER', actor
   const applied = Object.entries(seed.relStatus).find(([, v]) => v === 'APPLIED')[0].split('|')
   const [apc, aps] = applied
   ck('the one pending application is CR-01 to DS-14', apc === 'CR-01' && aps === 'DS-14')
-  const r = act(seed, aps, owner(aps), apc, 'APPROVE')
+  ck('approving is refused while DS-14 does not offer Courier Delivery (COURIER-FIX-01), though the application stays pending', code(act(seed, aps, owner(aps), apc, 'APPROVE')) === 'COURIER_DELIVERY_OFF' && statusOf(seed, apc, aps) === 'APPLIED')
+  const on = apply(W, seed, { type: 'SET_COURIER_DELIVERY', actor: S(aps), member: owner(aps), enabled: true }).state // DS-14 turns Courier Delivery on, as its Owner would
+  const r = act(on, aps, owner(aps), apc, 'APPROVE')
   ck('the Owner approves an application: APPLIED to APPROVED, recorded as a session action, offered nothing else', ok(r) && statusOf(r.state, apc, aps) === 'APPROVED' && historyOf(W, r.state, apc, aps).at(-1).session === true && historyOf(W, r.state, apc, aps).at(-1).status === 'APPROVED')
   ck('the seed is never mutated by a Seller decision', statusOf(seed, apc, aps) === 'APPLIED')
-  const j = act(seed, aps, owner(aps), apc, 'REJECT')
+  const j = act(on, aps, owner(aps), apc, 'REJECT')
   ck('rejecting gives REJECTED, and the Courier can be invited again afterwards', ok(j) && statusOf(j.state, apc, aps) === 'REJECTED' && opsFor('REJECTED').join() === 'INVITE' && ok(act(j.state, aps, owner(aps), apc, 'INVITE')) && statusOf(act(j.state, aps, owner(aps), apc, 'INVITE').state, apc, aps) === 'INVITED')
   ck('approving a pair that has no pending application is refused (NOT_APPLIED)', code(act(seed, 'DS-01', owner('DS-01'), 'CR-02', 'APPROVE')) === 'NOT_APPLIED')
 
   // eligibility follows the state at once: Samuel (CR-02, verified, available) and an ACTIVE Addis Ababa Seller he has no relationship with.
-  const pair = ['DS-01', ...Object.keys(W.sellers)].find(sid => W.sellers[sid].lifecycle === 'ACTIVE' && W.sellers[sid].city === 'Addis Ababa' && statusOf(seed, 'CR-02', sid) === null)
+  const pair = ['DS-01', ...Object.keys(W.sellers)].find(sid => W.sellers[sid].lifecycle === 'ACTIVE' && seed.courierOn[sid] && W.sellers[sid].city === 'Addis Ababa' && statusOf(seed, 'CR-02', sid) === null)
   const o = owner(pair)
   ck('before any decision the Courier is not an approved pool member', canReceiveOffers(W, seed, 'CR-02', pair).code === 'NOT_POOL_MEMBER')
   let s = act(seed, pair, o, 'CR-02', 'INVITE'); ck('INVITE: no relationship becomes INVITED (still cannot receive offers)', ok(s) && statusOf(s.state, 'CR-02', pair) === 'INVITED' && !canReceiveOffers(W, s.state, 'CR-02', pair).ok)

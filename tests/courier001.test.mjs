@@ -80,8 +80,11 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 
     t.ck('DS-06 (author of the pending CC-009) sees it flagged pending, plus the 11 visible ones', (await page.locator('[data-feedback-courier="CR-01"] [data-comment]').count()) === 12 && (await page.locator('[data-feedback-courier="CR-01"] [data-comment="CC-009"] [data-pending]').count()) === 1 && /1 pending moderation, not counted/.test(await page.locator('[data-feedback-courier="CR-01"] [data-comment-summary]').innerText()))
     await sellerCouriers('DS-08')
     t.ck('another Seller served by Daniel (DS-08) does not see the pending CC-009', (await page.locator('[data-comment="CC-009"]').count()) === 0 && (await page.locator('[data-feedback-courier="CR-01"] [data-comment]').count()) === 11)
-    await sellerCouriers('DS-16')
-    t.ck('DS-16 has never been served by a Courier: no feedback, and it says so', (await page.locator('[data-no-served]').count()) === 1 && (await page.locator('[data-comment]').count()) === 0)
+    // COURIER-FIX-01: DS-16 offers no Courier Delivery, so it has no Couriers page at all (the navigation item is absent); it was never served by a Courier either.
+    await d.consoleOrders('DS-16')
+    if (viewport.width <= 640) { await page.getByRole('button', { name: 'Open Seller Console navigation' }).click(); await d.settle(300) }
+    t.ck('DS-16 (no Courier Delivery, never served by a Courier): no Couriers navigation item, so no feedback page', (await page.locator('.seller-console-sidebar').getByRole('button', { name: /^Couriers/ }).count()) === 0 && (await page.locator('[data-comment]').count()) === 0)
+    if (viewport.width <= 640) { await page.getByRole('button', { name: 'Close Seller Console navigation' }).click(); await d.settle(250) }
     t.ck('every Seller seeing a Courier has an Order that Courier served (the eligibility rule)', served('CR-01', 'DS-17') && !served('CR-01', 'DS-16'))
     await sellerCouriers('DS-01')
     t.ck('the Seller Console Couriers page keeps the relationship status (private) apart from the feedback section', (await page.locator('[data-seller-pool-row]').count()) === 2 && (await page.locator('[data-seller-feedback]').count()) === 1)

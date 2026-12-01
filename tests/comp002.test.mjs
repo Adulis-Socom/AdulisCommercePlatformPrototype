@@ -90,16 +90,17 @@ for (const viewport of [{ width: 390, height: 844 }, { width: 1440, height: 900 
     await c.tab('Inbox'); await expectNotPermitted('Inventory: no general Inbox access (seller.inbox:read)', 'role', 'seller.inbox:read')
     await c.tab('Catalogue')
     const prod = noVariants(S01)
-    const stockOf = async () => Number((await page.locator('li', { hasText: prod.name }).first().locator('[aria-live="polite"]').innerText()).trim())
+    const stockOf = async () => Number(await page.locator('[data-product-row]', { hasText: prod.name }).first().getAttribute('data-stock'))
+    const bump = async () => { const cur = await stockOf(); await page.getByLabel(`${prod.name} quantity in stock`).fill(String(cur + 1)); await page.getByRole('button', { name: `Update ${prod.name} stock` }).click(); await t.settle(300) } // COMP-FIX-01: absolute quantity, applied on Update
     const before = await stockOf()
-    await page.getByRole('button', { name: `Increase ${prod.name} stock` }).click(); await t.settle(300)
+    await bump()
     t.ck('Inventory can change stock', (await stockOf()) === before + 1 && await page.locator('[data-stock-refused]').count() === 0, { before, now: await stockOf() })
     // Campaign Manager
     await c.actAs(campaign.member_id)
     await c.tab('Catalogue')
-    t.ck('Campaign Manager can see the Catalogue', await page.getByRole('button', { name: `Increase ${prod.name} stock` }).count() === 1)
+    t.ck('Campaign Manager can see the Catalogue', await page.getByRole('button', { name: `Update ${prod.name} stock` }).count() === 1)
     const cmBefore = await stockOf()
-    await page.getByRole('button', { name: `Increase ${prod.name} stock` }).click(); await t.settle(300)
+    await bump()
     t.ck('Campaign Manager cannot change stock: refused, naming seller.inventory:write, stock unchanged', (await stockOf()) === cmBefore && /seller\.inventory:write/.test(await page.locator('[data-stock-refused]').innerText()))
     // Invited member
     await c.actAs(invited.member_id)
@@ -109,7 +110,7 @@ for (const viewport of [{ width: 390, height: 844 }, { width: 1440, height: 900 
     await c.actAs(admin.member_id)
     await c.tab('Catalogue')
     const adBefore = await stockOf()
-    await page.getByRole('button', { name: `Increase ${prod.name} stock` }).click(); await t.settle(300)
+    await bump()
     t.ck('an Admin can change stock', (await stockOf()) === adBefore + 1)
     await c.actAs(owner.member_id)
 

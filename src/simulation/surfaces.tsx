@@ -7,6 +7,7 @@ import { Button } from '../components/ui/Button'
 import { Page, Card } from '../sections/console/kit'
 import { PhoneFrame, BottomNav, IconMap, IconTruck, IconHistory, IconUser, IconUsers, IconClipboard } from '../sections/ShellHelpers'
 import { useSim, WORLD } from './store'
+import { courierDelivery } from './courier-delivery'
 import {
   MODE_LABEL, STATUS_LABEL, isOpen, ordersOfCourier, ordersOfSeller, pendingOffers, sortNewest, type Availability, type Party, type SimOrder, type SimState, type Status,
 } from './orders'
@@ -23,6 +24,7 @@ export function sellerNextStep(sim: SimState, o: SimOrder): string | null {
     case 'DELIVERY_FAILED': return o.mode === 'COURIER_DELIVERY' ? 'Delivery failed: take the goods back (scan the return code)' : null
     case 'READY_FOR_DELIVERY':
       if (o.mode === 'SELLER_DELIVERY') return 'Ready: start Seller Delivery'
+      if (!courierDelivery(WORLD.sellers[o.sellerId], sim).eligible) return 'Ready, but Courier Delivery is off: turn it on in Store setup to offer this Order to a Courier'
       return pendingOffers(sim, o.id).length ? null : 'Ready: offer it to an eligible Courier'
     case 'OUT_FOR_DELIVERY': return o.mode === 'SELLER_DELIVERY' ? 'Out for delivery: present the final code to the Buyer' : null
     default: return null

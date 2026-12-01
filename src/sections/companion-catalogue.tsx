@@ -1,17 +1,56 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { currentPrice, type Moment, type ProductId, type SellerId } from '../demo-data'
 import { LIVE_PRODUCTS as PRODUCTS, LIVE_SELLERS as SELLERS } from '../demo-data/live'
-import { formatBirr, linkableProducts, productStock, stockState, useWorkspace } from '../seller-workspace'
+import { MAX_STOCK, formatBirr, linkableProducts, parseCount, productStock, stockState, useWorkspace } from '../seller-workspace'
 import { fromSeed } from './console/ProductAuthoring'
 import { priceLabel, taxonomyOf } from './buyer-authored'
 import { NotPermitted, useActing } from './companion-team'
 import { PERMISSION, type Decision } from '../marketplace/permissions'
+import { checkQuantity, describeStockChange } from '../inventory'
+import { Button } from '../components/ui/Button'
 
 /**
- * MC-001: the Seller Companion's lightweight catalogue (current MVP). Every Product the Seller can sell with its stock state and a
- * quick stock stepper, over the same workspace the Seller Console, Scenes, Stories and the Buyer read. Options, photos and
- * publishing stay in the Seller Console. A Product with Variants has stock per Variant, so it is not edited here.
+ * MC-001: the Seller Companion's lightweight catalogue (current MVP). Every Product the Seller can sell with its stock state and a stock editor, over the
+ * same workspace the Seller Console, Scenes, Stories and the Buyer read. Options, photos and publishing stay in the Seller Console.
+ * COMP-FIX-01 (FR-029): the Seller types the ABSOLUTE quantity and presses Update. Typing changes nothing; Update validates (whole number, 0 to MAX_STOCK,
+ * no clamping) and writes the one workspace override, which every other surface reads. A Product with Variants has one editor per Variant row.
  */
+function StockEditor({ label, current, disabled, onUpdate }: { label: string; current: number; disabled?: boolean; onUpdate: (next: number) => string | null }) {
+  const [draft, setDraft] = useState(String(current))
+  const [error, setError] = useState('')
+  const [done, setDone] = useState('')
+  // The stored quantity moved (this Update, or another surface): the draft restarts from it.
+  useEffect(() => { setDraft(String(current)) }, [current])
+  const pending = draft.trim() !== String(current)
+  const submit = (event: { preventDefault: () => void }) => {
+    event.preventDefault()
+    setDone('')
+    const check = checkQuantity(draft, MAX_STOCK)
+    if (!check.ok) { setError(check.message); return }
+    setError('')
+    const refused = onUpdate(check.value)
+    if (refused) { setError(refused); return }
+    setDone(describeStockChange(label, current, check.value))
+    setDraft(String(check.value))
+  }
+  return (
+    <form onSubmit={submit} noValidate data-stock-editor className="mt-2">
+      <div className="flex items-center justify-between gap-2">
+        <label className="text-xs text-text-muted">{current} in stock</label>
+        <span className="flex items-center gap-2">
+          <input type="text" inputMode="numeric" autoComplete="off" aria-label={`${label} quantity in stock`} aria-invalid={!!error} data-stock-input value={draft} disabled={disabled}
+            onChange={e => { setDraft(e.target.value); setError(''); setDone('') }}
+            className="h-10 w-20 rounded-lg border border-border bg-surface px-2 text-center text-sm font-semibold" />
+          <Button type="submit" variant="secondary" size="sm" disabled={disabled} aria-label={`Update ${label} stock`} data-stock-update>Update</Button>
+        </span>
+      </div>
+      {pending && !error && <p data-stock-draft className="mt-1 text-right text-[11px] text-text-muted">Not saved until you press Update.</p>}
+      {error && <p role="alert" data-stock-error className="mt-1 text-xs text-danger">{error}</p>}
+      {done && !error && <p role="status" data-stock-updated className="mt-1 text-xs text-success">{done}</p>}
+    </form>
+  )
+}
+
 export function CatalogueTab({ sellerId, at, only }: { sellerId: SellerId; at: Moment; only?: string }) {
   const { state, dispatch } = useWorkspace()
   // COMP-002: what the acting team member may do. Viewing needs seller.products:read, a stock change seller.inventory:write; a refusal names the missing permission.
@@ -19,14 +58,21 @@ export function CatalogueTab({ sellerId, at, only }: { sellerId: SellerId; at: M
   const [refused, setRefused] = useState<Decision | null>(null)
   const viewing = acting.can(PERMISSION.viewProducts)
   const rows = linkableProducts(state, sellerId, at, true).filter(row => !only || row.id === only)
-  const setStock = (id: string, next: number) => {
+  /** Writes the quantity of one Product (variantKey null) or of one Variant row; returns a refusal sentence, or null when it was applied. */
+  const setStock = (id: string, variantKey: string | null, next: number): string | null => {
     const decision = acting.can(PERMISSION.writeStock)
     setRefused(decision.allowed ? null : decision)
-    if (!decision.allowed) return
-    const seeded = id in PRODUCTS
-    const base = seeded ? fromSeed(id as ProductId, sellerId, state, at) : state.products[id]
-    if (!base || base.variants.length) return
-    dispatch({ type: 'product', item: { ...base, stock: String(Math.max(0, next)), updated: Date.now() } })
+    if (!decision.allowed) return 'You do not have permission to change stock. Nothing was changed.'
+    const base = id in PRODUCTS ? fromSeed(id as ProductId, sellerId, state, at) : state.products[id]
+    if (!base) return 'This Product is no longer in your catalogue. Nothing was changed.'
+    if (variantKey === null) {
+      if (base.variants.length) return 'This Product has Variants: update a Variant row. Nothing was changed.'
+      dispatch({ type: 'product', item: { ...base, stock: String(next), updated: Date.now() } })
+    } else {
+      if (!base.variants.some(v => v.key === variantKey)) return 'That Variant no longer exists. Nothing was changed.'
+      dispatch({ type: 'product', item: { ...base, variants: base.variants.map(v => (v.key === variantKey ? { ...v, stock: String(next) } : v)), updated: Date.now() } })
+    }
+    return null
   }
   if (!viewing.allowed) return <div className="p-4"><NotPermitted decision={viewing} subject="Catalogue" /></div>
   return (
@@ -37,28 +83,32 @@ export function CatalogueTab({ sellerId, at, only }: { sellerId: SellerId; at: M
       <ul aria-label="Products" className="flex flex-col gap-2">
         {rows.map(row => {
           const authored = state.products[row.id]
-          const hasVariants = !!authored?.variants.length
+          const product = authored ?? (row.id in PRODUCTS ? fromSeed(row.id as ProductId, sellerId, state, at) : undefined)
+          const variants = product?.variants ?? []
           const price = authored && !authored.seeded ? priceLabel(authored) : formatBirr(currentPrice(row.id as ProductId))
           const label = stockState(row.stock)
           const tone = label === 'Out of Stock' ? 'bg-danger-bg text-danger' : label === 'Low Stock' ? 'bg-warning-bg text-warning' : 'bg-success-bg text-success'
           return (
-            <li key={row.id} className="rounded-xl border border-border bg-surface p-3">
+            <li key={row.id} data-product-row={row.id} data-stock={row.stock} className="rounded-xl border border-border bg-surface p-3">
               <div className="flex items-start justify-between gap-2"><div className="min-w-0"><div className="truncate text-sm font-semibold text-text-primary">{row.name}</div><div className="text-xs text-text-secondary">{price}{authored && taxonomyOf(authored) && ` · ${taxonomyOf(authored)!.label}`}</div></div><span className={`flex-shrink-0 rounded-full px-2 py-0.5 text-[10px] font-semibold ${tone}`}>{label}</span></div>
-              <div className="mt-2 flex items-center justify-between">
-                <span className="text-xs text-text-muted">{hasVariants ? `${productStock(authored)} in stock across options` : `${row.stock} in stock`}</span>
-                {hasVariants
-                  ? <span className="text-[11px] text-text-muted">Edit options in Seller Console</span>
-                  : <span className="flex items-center rounded-lg border border-border">
-                      <button onClick={() => setStock(row.id, row.stock - 1)} disabled={row.stock <= 0} aria-label={`Decrease ${row.name} stock`} className="h-10 w-10 text-lg disabled:opacity-40">−</button>
-                      <span aria-live="polite" className="w-9 text-center text-sm font-semibold">{row.stock}</span>
-                      <button onClick={() => setStock(row.id, row.stock + 1)} aria-label={`Increase ${row.name} stock`} className="h-10 w-10 text-lg">+</button>
-                    </span>}
-              </div>
+              {variants.length === 0
+                ? <StockEditor label={row.name} current={row.stock} onUpdate={next => setStock(row.id, null, next)} />
+                : <>
+                    <p className="mt-2 text-xs text-text-muted">{productStock(product!)} in stock across {variants.length} Variants. Each Variant has its own quantity.</p>
+                    <ul aria-label={`${row.name} Variants`} className="mt-1 flex flex-col divide-y divide-border">
+                      {variants.map(v => (
+                        <li key={v.key} data-variant-row={v.label} className="py-1.5">
+                          <div className="text-sm font-semibold text-text-primary">Variant: {v.label}</div>
+                          <StockEditor label={`${row.name}, ${v.label}`} current={parseCount(v.stock) ?? 0} onUpdate={next => setStock(row.id, v.key, next)} />
+                        </li>
+                      ))}
+                    </ul>
+                  </>}
             </li>
           )
         })}
       </ul>
-      <p className="mt-4 text-center text-xs leading-relaxed text-text-muted">A stock change here reaches your Scenes, Stories and Buyers straight away. Photos, options and publishing stay in the Seller Console.</p>
+      <p className="mt-4 text-center text-xs leading-relaxed text-text-muted">A stock change applies when you press Update, then reaches your Scenes, Stories and Buyers straight away. Photos, options and publishing stay in the Seller Console.</p>
     </div>
   )
 }

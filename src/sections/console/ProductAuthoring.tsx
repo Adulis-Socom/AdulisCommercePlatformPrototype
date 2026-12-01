@@ -27,7 +27,12 @@ export function fromSeed(id: ProductId, seller: SellerId, state: WorkspaceState,
   const o = state.products[id]
   if (o) return o
   const seed = PRODUCTS[id]
-  return { id, seller, seeded: true, status: seed.publication === 'Draft' ? 'draft' : 'published', name: seed.name, description: seed.description ?? '', category: liveProductDetails(id)?.category ?? null, attributes: {}, customAttributes: seed.attributes.map(a => ({ name: '', value: a })), options: [], variants: [], price: String(seed.price / 100), stock: String(seed.stock), photos: [], fulfilment: offered(state, seller, at), locallyMade: seed.locallyMade, updated: 0 }
+  // COMP-FIX-01: a marketplace Product with exact Variants starts from its dataset rows (one option "Variant", the source labels), so Variant stock is edited per row.
+  // The row price stays blank: the dataset price of each row is kept until the Seller enters one (see effectiveOverlay).
+  const rows = liveProductDetails(id)?.rows ?? []
+  const options = rows.length ? [{ name: 'Variant', values: rows.map(r => r.label) }] : []
+  const variants = rows.map(r => ({ key: JSON.stringify([r.label]), label: r.label, values: [r.label], price: '', stock: String(r.stock) }))
+  return { id, seller, seeded: true,status: seed.publication === 'Draft' ? 'draft' : 'published', name: seed.name, description: seed.description ?? '', category: liveProductDetails(id)?.category ?? null, attributes: {}, customAttributes: seed.attributes.map(a => ({ name: '', value: a })), options, variants, price: String(seed.price / 100), stock: String(seed.stock), photos: [], fulfilment: offered(state, seller, at), locallyMade: seed.locallyMade, updated: 0 }
 }
 
 /** How many combinations the usable options make. */

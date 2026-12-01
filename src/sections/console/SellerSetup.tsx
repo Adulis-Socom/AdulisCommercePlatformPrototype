@@ -4,11 +4,20 @@ import { Textarea, TextInput } from '../../components/ui/Input'
 import { SELLERS, type Moment, type SellerId } from '../../demo-data'
 import { COVERAGE_AREAS, blankSetup, defaultSetup, linkableProducts, readiness, useWorkspace, type WsSetup } from '../../seller-workspace'
 import { Card, Check, Notice, Page } from './kit'
+import { ownerOf, useCourierDelivery } from '../../simulation/store'
 
 /** SC-001: Seller onboarding and readiness. Store profile, Seller information, service coverage, fulfilment, catalogue readiness. */
 export default function SellerSetup({ sellerId, at, onNavigate }: { sellerId: SellerId; at: Moment; onNavigate: (key: 'products') => void }) {
   const { state, dispatch } = useWorkspace()
-  const saved = state.setup[sellerId] ?? defaultSetup(sellerId)
+  // COURIER-FIX-01: Courier Delivery is read from, and written to, the shared simulation state (the one flag courierDelivery() decides on); null on legacy.
+  const cd = useCourierDelivery(sellerId)
+  const stored = state.setup[sellerId] ?? defaultSetup(sellerId)
+  const saved = cd ? { ...stored, courier: cd.configured } : stored
+  const syncCourier = (want: boolean): { courier: boolean; note: string } => {
+    if (!cd || cd.configured === want) return { courier: want, note: '' }
+    const r = cd.act({ type: 'SET_COURIER_DELIVERY', actor: { role: 'SELLER', id: sellerId }, member: ownerOf(sellerId), enabled: want })
+    return r.ok ? { courier: want, note: ` ${r.note}` } : { courier: cd.configured, note: ` Courier Delivery was not changed: ${r.reason}` }
+  }
   const [form, setForm] = useState<WsSetup>(saved)
   const [attempted, setAttempted] = useState(false)
   const [banner, setBanner] = useState('')
@@ -23,11 +32,13 @@ export default function SellerSetup({ sellerId, at, onNavigate }: { sellerId: Se
 
   const save = () => {
     setAttempted(true)
-    dispatch({ type: 'setup', seller: sellerId, setup: { ...form, blank: false } })
+    const sync = syncCourier(form.courier)
+    dispatch({ type: 'setup', seller: sellerId, setup: { ...form, courier: sync.courier, blank: false } })
+    if (sync.courier !== form.courier) set({ courier: sync.courier })
     const remaining = items.filter(i => !i.done)
-    setBanner(remaining.length ? `Saved. ${remaining.length} of ${items.length} items still need attention.` : 'Saved. Your store is ready to publish.')
+    setBanner((remaining.length ? `Saved. ${remaining.length} of ${items.length} items still need attention.` : 'Saved. Your store is ready to publish.') + sync.note)
   }
-  const reset = (setup: WsSetup, message: string) => { setForm(setup); dispatch({ type: 'setup', seller: sellerId, setup }); setAttempted(false); setBanner(message) }
+  const reset = (setup: WsSetup, message: string) => { const sync = syncCourier(setup.courier); const next = { ...setup, courier: sync.courier }; setForm(next); dispatch({ type: 'setup', seller: sellerId, setup: next }); setAttempted(false); setBanner(message + sync.note) }
   const jump = (key: string) => { const el = document.getElementById(`setup-${key}`); el?.scrollIntoView({ block: 'start' }); el?.focus() }
   const err = (key: string) => problems(key).length > 0 && <ul className="mt-2 list-disc pl-5 text-xs text-danger" role="alert">{problems(key).map(p => <li key={p}>{p}</li>)}</ul>
 

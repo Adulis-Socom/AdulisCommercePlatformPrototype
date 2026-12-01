@@ -4,6 +4,7 @@ import { readFileSync } from 'node:fs'
 const read = f => JSON.parse(readFileSync(new URL(`../src/marketplace/data/${f}.json`, import.meta.url), 'utf8'))
 export const cat = read('catalogue'), ops = read('operations')
 export const sellerName = id => cat.sellers.find(s => s.seller_id === id).name
+export const ownerOf = id => ops.team_members.find(m => m.seller_id === id && m.membership_status === 'OWNER_RELATIONSHIP').member_id
 export const SIM_KEY = 'adulis.simulation.v1:marketplace|simulation'
 export const WS_KEY = 'adulis.seller-workspace.v1:marketplace'
 
@@ -58,6 +59,9 @@ export function drivers(page, t, viewport) {
   }
   const advance = async m => { await page.getByRole('button', { name: `Advance simulated time by ${m} minutes` }).first().click(); await settle(250) }
   const simState = () => page.evaluate(k => sessionStorage.getItem(k), SIM_KEY)
+  // COURIER-FIX-01: a DIRECT call into the shared action layer (dev hook), and the Seller's own Courier Delivery change through it (as its Owner).
+  const simAct = async action => { const r = await page.evaluate(a => window.__ADULIS_SIM__.act(a), action); await settle(250); return r }
+  const setCourier = (seller, enabled) => simAct({ type: 'SET_COURIER_DELIVERY', actor: { role: 'SELLER', id: seller }, member: ownerOf(seller), enabled })
   const wsState = () => page.evaluate(k => sessionStorage.getItem(k), WS_KEY)
   const newOrder = async ({ buyer = 'BY-02', mode = 'BUYER_COLLECTION' } = {}) => {
     await page.locator('#neworder-buyer').selectOption(buyer); await page.locator('#neworder-mode').selectOption(mode)
@@ -75,5 +79,5 @@ export function drivers(page, t, viewport) {
   // The Courier app's Pools and Feedback tabs: list rows by data-pool-group, and the count in each section heading.
   const pools = group => page.locator(`[data-pool-row][data-pool-group="${group}"]`)
   const noOverflow = async label => ({ label, ok: await page.evaluate(() => { const m = document.querySelector('main.app-main'); return m.scrollWidth <= m.clientWidth + 1 }) })
-  return { phone, main, settle, finishDelivery0138, pools, noOverflow, click, setMode, consoleOrders, companion, buyerOrders, courier, row, openOrder, detailText, status, token, lastResult, act, scan, advance, simState, wsState, newOrder }
+  return { simAct, setCourier, phone, main, settle, finishDelivery0138, pools, noOverflow, click, setMode, consoleOrders, companion, buyerOrders, courier, row, openOrder, detailText, status, token, lastResult, act, scan, advance, simState, wsState, newOrder }
 }

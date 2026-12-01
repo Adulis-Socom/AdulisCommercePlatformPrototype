@@ -15,6 +15,8 @@ export interface ProductOverlay {
   price: Santim | null
   stock: number; availability: Availability; locallyMade: boolean
   variants?: readonly VariantGroup[]; attributes?: readonly string[]; photos: readonly string[]
+  /** COMP-FIX-01: the exact Variant rows once the Seller changed a seeded Product that has them (stock per row); absent = the dataset rows. */
+  rows?: AuthoredProductLive['rows']
 }
 export interface SellerOverlay { name?: string; handle?: string; bio?: string; area?: string; collectionPlace?: string }
 
@@ -41,7 +43,15 @@ export const LIVE_POST_IDS: ShoppablePostId[] = [...SHOPPABLE_POST_IDS]
 /** Authored Scene ids only, newest edit first: they lead For You. */
 export const authoredPostIds = (): ShoppablePostId[] => Object.keys(authored.scenes).sort((a, b) => authored.scenes[b].revision - authored.scenes[a].revision) as ShoppablePostId[]
 // The marketplace dataset's seeded Products carry a taxonomy id and exact Variant rows too (BASE_EXTRAS); legacy has none.
-export const liveProductDetails = (id: string): AuthoredProductLive | undefined => authored.products[id] ?? BASE_EXTRAS[id]
+const detailsCache = new Map<string, AuthoredProductLive>()
+export const liveProductDetails = (id: string): AuthoredProductLive | undefined => {
+  if (authored.products[id]) return authored.products[id]
+  const base = BASE_EXTRAS[id], rows = products[id]?.rows
+  if (!base || !rows) return base
+  let merged = detailsCache.get(id)
+  if (!merged) { merged = { ...base, rows }; detailsCache.set(id, merged) }
+  return merged
+}
 export const liveSceneMedia = (id: string) => authored.scenes[id]
 
 let products: Readonly<Record<string, ProductOverlay>> = {}
@@ -52,7 +62,7 @@ const sellerCache = new Map<string, SellerRecord>()
 /** Called by the workspace provider whenever its state changes. */
 export function setLiveOverlay(p: Readonly<Record<string, ProductOverlay>>, s: Readonly<Record<string, SellerOverlay>>, a: AuthoredLive = NONE) {
   if (p === products && s === sellers && a === authored) return
-  products = p; sellers = s; authored = a; productCache.clear(); sellerCache.clear(); postCache.clear()
+  products = p; sellers = s; authored = a; productCache.clear(); sellerCache.clear(); postCache.clear(); detailsCache.clear()
   LIVE_PRODUCT_IDS.length = 0; LIVE_PRODUCT_IDS.push(...PRODUCT_IDS, ...(Object.keys(a.products) as ProductId[]))
   LIVE_POST_IDS.length = 0; LIVE_POST_IDS.push(...SHOPPABLE_POST_IDS, ...(Object.keys(a.scenes) as ShoppablePostId[]))
 }

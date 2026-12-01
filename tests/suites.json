@@ -65,5 +65,7 @@
   "buyerfix05.test.mjs": { "runs": 2, "dataset": "marketplace" },
   "buyerfix06.test.mjs": { "runs": 2, "dataset": "marketplace" },
   "buyerfix07.test.mjs": { "runs": 2, "dataset": "marketplace" },
-  "buyerfix08.test.mjs": { "runs": 2, "dataset": "marketplace" }
+  "buyerfix08.test.mjs": { "runs": 2, "dataset": "marketplace" },
+  "compfix01.test.mjs": { "runs": 2, "dataset": "marketplace" },
+  "courierfix01.test.mjs": { "runs": 2, "dataset": "marketplace" }
 }

@@ -2,6 +2,7 @@
 // A null relationship_status is NOT a pool membership: it is classified as an opportunity, an outside-coverage pair, a verification requirement or an
 // ineligible Seller. Relationship status changes (Apply, Accept invitation, Withdraw) are session actions folded over the seed; the seed is never mutated.
 import { isoAt } from './clock.ts'
+import { courierDelivery } from './courier-delivery.ts'
 import { decide } from '../marketplace/permissions.ts'
 import type { Lifecycle } from '../marketplace/types.ts'
 import type { Action, Party, Result, SimState, World } from './orders.ts'
@@ -32,6 +33,8 @@ export function classify(w: World, s: SimState, courierId: string, sellerId: str
   if (sl.lifecycle !== 'ACTIVE') return { group: 'SELLER_INELIGIBLE', status: null, detail: `${sl.name} is ${sl.lifecycle.toLowerCase()}: it cannot take Couriers` }
   if (!c.cities.includes(sl.city)) return { group: 'OUTSIDE_COVERAGE', status: null, detail: `${sl.name} is in ${sl.city}; you cover ${c.cities.join(', ')}` }
   if (c.verification !== 'VERIFIED') return { group: 'VERIFICATION_REQUIRED', status: null, detail: `Verification is ${c.verification.toLowerCase()}: only VERIFIED Couriers can apply or accept` }
+  const el = courierDelivery(sl, s) // COURIER-FIX-01: an opportunity for a Seller that no longer (or never) offers Courier Delivery is not an opportunity
+  if (rel?.declared && !el.eligible) return { group: 'SELLER_INELIGIBLE', status: null, detail: el.reason }
   return rel?.declared ? { group: 'ELIGIBLE', status: null, detail: `Eligible to apply in ${sl.city}` } : { group: 'NO_OPPORTUNITY', status: null, detail: `${sl.name} has not declared a Courier opportunity` }
 }
 export const canApply = (w: World, s: SimState, courierId: string, sellerId: string) => classify(w, s, courierId, sellerId).group === 'ELIGIBLE'
@@ -80,6 +83,8 @@ export function relationshipAction(w: World, s: SimState, a: RelAction): Result 
   }
   if (a.type === 'ACCEPT_INVITATION') {
     if (cl.status !== 'INVITED') return fail('NOT_INVITED', `${name} has not invited you`)
+    const off = courierDelivery(w.sellers[a.sellerId], s) // COURIER-FIX-01: an invitation does not outlive Courier Delivery being off (APPLY is covered by classify: only ELIGIBLE applies)
+    if (!off.eligible) return fail(off.code, `${off.reason}: you cannot accept the invitation now. The invitation and the history are kept.`)
     if (w.couriers[courierId].verification !== 'VERIFIED') return fail('NOT_VERIFIED', `Verification is ${w.couriers[courierId].verification.toLowerCase()}: only VERIFIED Couriers can accept an invitation`)
     if (w.sellers[a.sellerId].lifecycle !== 'ACTIVE') return fail('SELLER_INELIGIBLE', `${name} is ${w.sellers[a.sellerId].lifecycle.toLowerCase()} and cannot take Couriers`)
     return { ok: true, state: set(w, s, courierId, a.sellerId, 'APPROVED', 'APPROVED', 'Session action: invitation accepted (simulation)'), note: `Invitation accepted: you are an approved Courier for ${name}.` }
@@ -102,8 +107,12 @@ export const OP_PERMISSION: Record<SellerCourierOp, string> = {
 export const OP_LABEL: Record<SellerCourierOp, string> = { APPROVE: 'Approve', REJECT: 'Reject', INVITE: 'Invite', SUSPEND: 'Suspend', REINSTATE: 'Reinstate', REMOVE: 'Remove' }
 type SellerAction = Extract<Action, { type: 'SELLER_COURIER' }>
 /** Which operations make sense for a relationship status (the Seller Console offers exactly these). A null status can only be invited. */
-export const opsFor = (status: PoolStatus | null): SellerCourierOp[] =>
-  status === 'APPLIED' ? ['APPROVE', 'REJECT'] : status === 'APPROVED' ? ['SUSPEND', 'REMOVE'] : status === 'SUSPENDED' ? ['REINSTATE', 'REMOVE'] : status === null || status === 'REJECTED' || status === 'REMOVED' ? ['INVITE'] : []
+export const opsFor = (status: PoolStatus | null, eligible = true): SellerCourierOp[] => {
+  const all: SellerCourierOp[] = status === 'APPLIED' ? ['APPROVE', 'REJECT'] : status === 'APPROVED' ? ['SUSPEND', 'REMOVE'] : status === 'SUSPENDED' ? ['REINSTATE', 'REMOVE'] : status === null || status === 'REJECTED' || status === 'REMOVED' ? ['INVITE'] : []
+  // COURIER-FIX-01: while Courier Delivery is off a Seller may only close or restrict (reject, suspend, remove); it never admits (approve, invite, reinstate).
+  return eligible ? all : all.filter(op => !ADMITTING.includes(op))
+}
+const ADMITTING: readonly SellerCourierOp[] = ['APPROVE', 'INVITE', 'REINSTATE']
 
 export function sellerCourierAction(w: World, s: SimState, a: SellerAction): Result {
   const sellerId = a.actor.id, seller = w.sellers[sellerId], courier = w.couriers[a.courierId], member = w.members[a.member]
@@ -113,6 +122,8 @@ export function sellerCourierAction(w: World, s: SimState, a: SellerAction): Res
   const verdict = decide({ id: member.id, sellerId: member.sellerId, roles: member.roles, status: member.status as never }, OP_PERMISSION[a.op], { sellerId, lifecycle: seller.lifecycle as Lifecycle, surface: 'CONSOLE', mode: 'MVP' })
   if (!verdict.allowed) return fail(`DENIED_${verdict.code.toUpperCase()}`, verdict.message)
   const status = statusOf(s, a.courierId, sellerId), who = courier.name
+  const off = courierDelivery(seller, s)
+  if (!off.eligible && ADMITTING.includes(a.op)) return fail(off.code, `${off.reason}: you cannot ${OP_LABEL[a.op].toLowerCase()} a Courier now. Existing relationships and history are kept.`)
   const verified = courier.verification === 'VERIFIED'
   const go = (to: PoolStatus, text: string, ev = to as string): Result => ({ ok: true, state: set(w, s, a.courierId, sellerId, to, ev, `Session action: ${text} (simulation)`), note: text })
   if (a.op === 'APPROVE' || a.op === 'REJECT') {
@@ -138,9 +149,9 @@ export function sellerCourierAction(w: World, s: SimState, a: SellerAction): Res
 
 /** The Couriers a Seller does not currently work with (no status, rejected or removed), each with whether an invitation would be accepted and why not. */
 export function inviteCandidates(w: World, s: SimState, sellerId: string) {
-  const seller = w.sellers[sellerId]
+  const seller = w.sellers[sellerId], off = courierDelivery(seller, s)
   return Object.values(w.couriers).filter(c => { const st = statusOf(s, c.id, sellerId); return st === null || st === 'REJECTED' || st === 'REMOVED' }).map(c => ({
     courierId: c.id, status: statusOf(s, c.id, sellerId),
-    blocker: c.verification !== 'VERIFIED' ? `Verification ${c.verification.toLowerCase()}` : !c.cities.includes(seller.city) ? `Covers ${c.cities.join(', ')}, not ${seller.city}` : null,
+    blocker: !off.eligible ? off.reason : c.verification !== 'VERIFIED' ? `Verification ${c.verification.toLowerCase()}` : !c.cities.includes(seller.city) ? `Covers ${c.cities.join(', ')}, not ${seller.city}` : null,
   }))
 }

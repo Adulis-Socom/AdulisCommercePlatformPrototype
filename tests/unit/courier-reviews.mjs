@@ -13,19 +13,25 @@ const json = f => JSON.parse(readFileSync(new URL(`../../${f}`, import.meta.url)
 const cat = json('src/marketplace/data/catalogue.json'), ops = json('src/marketplace/data/operations.json')
 const W = buildWorld(ops, cat), seed = seedState(ops)
 const D = id => ({ role: 'COURIER', id }), S = id => ({ role: 'SELLER', id }), B = id => ({ role: 'BUYER', id })
+// COURIER-FIX-01: DS-14, DS-16 and DS-19 declared Courier opportunities but do not offer Courier Delivery (COURIER_ELIGIBILITY_AUDIT.md); these tests turn it on first, as their Owner would.
+const ownerOf = id => ops.team_members.find(m => m.seller_id === id && m.membership_status === 'OWNER_RELATIONSHIP').member_id
+const turnOn = (s, id) => apply(W, s, { type: 'SET_COURIER_DELIVERY', actor: S(id), member: ownerOf(id), enabled: true }).state
 const ok = r => r.ok === true, code = r => (r.ok ? 'OK' : r.code)
 
 // ================= COURIER-002: relationships =================
 const rows = ops.relationships_and_eligibility
 const expectedGroup = { RELATIONSHIP_EXISTS: 'RELATIONSHIP', INVITATION: 'RELATIONSHIP', ELIGIBLE_TO_APPLY: 'ELIGIBLE', OUTSIDE_COVERAGE: 'OUTSIDE_COVERAGE', VERIFICATION_REQUIRED: 'VERIFICATION_REQUIRED', SELLER_INELIGIBLE: 'SELLER_INELIGIBLE', NO_DECLARED_OPPORTUNITY: 'NO_OPPORTUNITY' }
 ck('the world carries all 115 relationship rows and 37 events', Object.keys(W.relationships).length === 115 && Object.values(seed.relEvents).flat().length === 37)
-ck('classification reproduces opportunity_state for all 115 rows at seed', rows.every(r => classify(W, seed, r.courier_id, r.seller_id).group === expectedGroup[r.opportunity_state]), rows.filter(r => classify(W, seed, r.courier_id, r.seller_id).group !== expectedGroup[r.opportunity_state]).map(r => r.relationship_id))
-ck('canApply reproduces can_apply for all 115 rows (exactly 2 true)', rows.every(r => canApply(W, seed, r.courier_id, r.seller_id) === r.can_apply) && rows.filter(r => r.can_apply).length === 2)
+// COURIER-FIX-01: two rows (CR-01 x DS-16, CR-02 x DS-19) say ELIGIBLE_TO_APPLY for Sellers that do not offer Courier Delivery: their EFFECTIVE group is SELLER_INELIGIBLE, the source row is untouched.
+const corrected = ['CR-01-DS-16', 'CR-02-DS-19']
+ck('classification reproduces opportunity_state for 113 of the 115 rows at seed; the 2 contradictory ELIGIBLE_TO_APPLY rows are effectively SELLER_INELIGIBLE', rows.filter(r => !corrected.includes(r.relationship_id)).every(r => classify(W, seed, r.courier_id, r.seller_id).group === expectedGroup[r.opportunity_state]) && corrected.every(id => { const r = rows.find(x => x.relationship_id === id); return r.opportunity_state === 'ELIGIBLE_TO_APPLY' && classify(W, seed, r.courier_id, r.seller_id).group === 'SELLER_INELIGIBLE' }), rows.filter(r => classify(W, seed, r.courier_id, r.seller_id).group !== expectedGroup[r.opportunity_state]).map(r => r.relationship_id))
+ck('canApply reproduces can_apply except the 2 rows whose Seller does not offer Courier Delivery (source has 2 true, effective 0)', rows.every(r => canApply(W, seed, r.courier_id, r.seller_id) === (r.can_apply && !corrected.includes(r.relationship_id))) && rows.filter(r => r.can_apply).length === 2 && rows.filter(r => canApply(W, seed, r.courier_id, r.seller_id)).length === 0)
 ck('a null relationship_status is never a pool relationship (96 pairs), the 19 with a status are', rows.filter(r => r.relationship_status === null).every(r => classify(W, seed, r.courier_id, r.seller_id).group !== 'RELATIONSHIP') && rows.filter(r => r.relationship_status !== null).length === 19)
 {
   const p = poolsOf(W, seed, 'CR-01')
   ck('Daniel: 6 approved, 1 invited, 1 applied, 1 rejected, 1 suspended, 1 removed relationships', ['APPROVED', 'INVITED', 'APPLIED', 'REJECTED', 'SUSPENDED', 'REMOVED'].map(st => p.byStatus(st).length).join() === '6,1,1,1,1,1')
-  ck('Daniel: 1 eligible to apply (DS-16), Draft and Suspended Sellers are ineligible, no verification restriction', p.byGroup('ELIGIBLE').map(r => r.sellerId).join() === 'DS-16' && p.byGroup('SELLER_INELIGIBLE').length === 2 && p.byGroup('VERIFICATION_REQUIRED').length === 0)
+  ck('Daniel: none eligible to apply (DS-16 does not offer Courier Delivery), Draft, Suspended and non-Courier Sellers are ineligible, no verification restriction', p.byGroup('ELIGIBLE').length === 0 && p.byGroup('SELLER_INELIGIBLE').map(r => r.sellerId).sort().join() === 'DS-11,DS-16,DS-23' && p.byGroup('VERIFICATION_REQUIRED').length === 0)
+  ck('once DS-16 turns Courier Delivery on, Daniel is eligible to apply there again', classify(W, turnOn(seed, 'DS-16'), 'CR-01', 'DS-16').group === 'ELIGIBLE')
   const b = poolsOf(W, seed, 'CR-05')
   ck('Bethel (PENDING): no relationship at all, verification required for the in-coverage Sellers, none eligible', b.rows.filter(r => r.group === 'RELATIONSHIP').length === 0 && b.byGroup('VERIFICATION_REQUIRED').length === 11 && b.byGroup('ELIGIBLE').length === 0)
 }
@@ -33,7 +39,8 @@ ck('relationship history is the supplied events in order (CR-01 x DS-19: applied
 // actions
 const run = (s, a) => apply(W, s, a)
 {
-  let r = run(seed, { type: 'APPLY', actor: D('CR-01'), sellerId: 'DS-16' })
+  ck('applying to DS-16 is refused while it does not offer Courier Delivery', code(run(seed, { type: 'APPLY', actor: D('CR-01'), sellerId: 'DS-16' })) === 'SELLER_INELIGIBLE')
+  let r = run(turnOn(seed, 'DS-16'), { type: 'APPLY', actor: D('CR-01'), sellerId: 'DS-16' })
   ck('Daniel applies to DS-16 (can_apply): APPLIED, event recorded as a session action', ok(r) && classify(W, r.state, 'CR-01', 'DS-16').status === 'APPLIED' && historyOf(W, r.state, 'CR-01', 'DS-16').at(-1).session)
   ck('the seed is never mutated by an action', seed.relStatus['CR-01|DS-16'] === null && !(seed.relEvents['CR-01-DS-16'] ?? []).length)
   ck('an application is not pool membership: APPLIED cannot receive offers', canReceiveOffers(W, r.state, 'CR-01', 'DS-16').code === 'NOT_POOL_MEMBER')
@@ -42,7 +49,7 @@ const run = (s, a) => apply(W, s, a)
   ck('withdrawing returns the pair to eligible-to-apply (no membership) and may apply again', ok(w) && classify(W, w.state, 'CR-01', 'DS-16').group === 'ELIGIBLE' && ok(run(w.state, { type: 'APPLY', actor: D('CR-01'), sellerId: 'DS-16' })))
   ck('withdraw needs a pending application (an INVITED or APPROVED pair is refused)', code(run(seed, { type: 'WITHDRAW', actor: D('CR-01'), sellerId: 'DS-12' })) === 'NOT_APPLIED' && code(run(seed, { type: 'WITHDRAW', actor: D('CR-01'), sellerId: 'DS-01' })) === 'NOT_APPLIED')
   const wd = run(seed, { type: 'WITHDRAW', actor: D('CR-01'), sellerId: 'DS-14' })
-  ck('Daniel withdraws his supplied application to DS-14 (declared opportunity, so eligible again)', ok(wd) && classify(W, wd.state, 'CR-01', 'DS-14').group === 'ELIGIBLE')
+  ck('Daniel can withdraw his supplied application to DS-14 even though DS-14 does not offer Courier Delivery; the pair is then ineligible until DS-14 turns it on', ok(wd) && classify(W, wd.state, 'CR-01', 'DS-14').group === 'SELLER_INELIGIBLE' && classify(W, turnOn(wd.state, 'DS-14'), 'CR-01', 'DS-14').group === 'ELIGIBLE')
   const a = run(seed, { type: 'ACCEPT_INVITATION', actor: D('CR-02'), sellerId: 'DS-06' })
   ck('Samuel accepts the DS-06 invitation: APPROVED and now eligible for DS-06 offers (he is available and verified)', ok(a) && classify(W, a.state, 'CR-02', 'DS-06').status === 'APPROVED' && canReceiveOffers(W, a.state, 'CR-02', 'DS-06').ok)
   ck('accepting without an invitation is refused (NOT_INVITED)', code(run(seed, { type: 'ACCEPT_INVITATION', actor: D('CR-01'), sellerId: 'DS-14' })) === 'NOT_INVITED')

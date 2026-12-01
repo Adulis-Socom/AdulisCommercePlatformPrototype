@@ -21,7 +21,8 @@ import type { Moment } from '../demo-data/index.ts'
 import { LIVE_POSTS, LIVE_PRODUCTS, LIVE_SELLERS, authoredPostIds } from '../demo-data/live.ts'
 import { COLLECTION_BY_ID, collectionMembers, isNewSeller } from '../editorial/collections.ts'
 import { orderedCollections, seedSignals } from '../discovery/rank.ts'
-import { OPERATIONS } from '../marketplace/import.ts'
+import { CATALOGUE, OPERATIONS } from '../marketplace/import.ts'
+import { courierDelivery } from '../simulation/courier-delivery.ts'
 import { rankNearby } from '../marketplace/geography.ts'
 import { MODE_LABEL, STATUS_LABEL, ordersOfBuyer } from '../simulation/orders.ts'
 import type { SimState } from '../simulation/orders.ts'
@@ -165,6 +166,14 @@ function fixtures(input: NotificationInput): BuyerNotification[] {
     const events = ordersOfBuyer(sim, buyer).flatMap(o => (sim.events[o.id] ?? []).filter(e => reached(e.at, sim.now)).map(e => ({ o, e })))
       .sort((a, b) => b.e.at.localeCompare(a.e.at) || b.e.index - a.e.index || a.o.id.localeCompare(b.o.id)).slice(0, 6)
     for (const { o, e } of events) add({ id: `order:${o.id}:${e.index}`, type: 'orders', at: e.at, title: `Order ${o.id}: ${STATUS_LABEL[e.state]}`, detail: `${sellerName(o.sellerId)} · ${MODE_LABEL[o.mode]} (simulation)`, target: { kind: 'order', id: o.id } })
+    // COURIER-FIX-01: a Courier Delivery Order still waiting for a Courier while its Seller does not offer Courier Delivery now is on hold: say so (one stable id per Order, so no duplicate on rerender).
+    // A Courier-operational event for an Order already in Courier custody, or for history, is never rewritten: only the waiting Order changes.
+    for (const o of ordersOfBuyer(sim, buyer)) {
+      const seller = (CATALOGUE.sellers as unknown as { seller_id: string; name: string; lifecycle: string; fulfilment: string }[]).find(s => s.seller_id === o.sellerId)
+      if (o.mode !== 'COURIER_DELIVERY' || o.status !== 'READY_FOR_DELIVERY' || o.assignedCourier || !seller) continue
+      const el = courierDelivery({ id: seller.seller_id, name: seller.name, lifecycle: seller.lifecycle, fulfilment: seller.fulfilment }, sim)
+      if (!el.eligible) add({ id: `order-hold:${o.id}`, type: 'orders', at: (sim.events[o.id] ?? []).at(-1)?.at ?? isoAt(sim.now), title: `Order ${o.id}: delivery on hold`, detail: `${seller.name} is not offering Courier Delivery right now (simulation)`, target: { kind: 'order', id: o.id } })
+    }
     for (const c of OPERATIONS.claims as unknown as { claim_id: string; order_id: string; buyer_id: string; outcome: string; basis: string; decided_at: string }[]) {
       if (c.buyer_id === buyer && reached(c.decided_at, sim.now)) add({ id: `claim:${c.claim_id}`, type: 'claims', at: c.decided_at, title: `Claim ${c.claim_id} decided`, detail: `Order ${c.order_id} · ${c.outcome.toLowerCase().replace(/_/g, ' ')} (simulation)`, target: { kind: 'order', id: c.order_id } })
     }
