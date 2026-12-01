@@ -9,8 +9,9 @@ import { formatPhone, maskPhone, normalizePhone, phoneOwner, phonesOf } from '..
 import { BuyerCtx, useBuyer } from '../buyer-context'
 import { DATASET, isLegacy } from '../marketplace/registry'
 import { INDEX } from '../marketplace/import'
-import { useSim } from '../simulation/store'
-import { isOpen, ordersOfBuyer, sortNewest } from '../simulation/orders'
+import { useSim, useSimOrNull } from '../simulation/store'
+import { isOpen, ordersOfBuyer, sortNewest, type SimState } from '../simulation/orders'
+import { buyAgain as resolveBuyAgain, purchasedProducts, reviewState, type CurrentOffer, type PurchaseGroup, type PurchaseRecord } from '../simulation/purchases'
 import { OrderDetail as SimOrderDetail, OrderRows, SimBar } from '../simulation/ui'
 import { cartFulfilment, describeMethods, sellerMethods, type CartFulfilment } from '../fulfilment'
 import { MAX_COLLECTION_NAME, add as addToCollection, applyLegacySaves, clean as cleanName, create as createCollection, ensureDefault, isSaved as savedIn, normalize as normalizeCollections, remove as removeCollection, removeItem, rename as renameCollection, split as splitCollection, unsave, type BuyerCollection } from '../buyer-collections'
@@ -854,8 +855,27 @@ function BuyerApp({ demoTarget, buyerId, resume, onSwitchAccount }: { demoTarget
   const [feedEpoch, setFeedEpoch] = useState(0)
   const feedSnapshot = useRef<{ key: string; signals: DiscoverySignals | null } | null>(null)
   if (!feedSnapshot.current || feedSnapshot.current.key !== `${feedEpoch}|${signedIn}`) feedSnapshot.current = { key: `${feedEpoch}|${signedIn}`, signals: discoverySignals }
-  // Maya's Purchased Products (PR-006), derived from her completed Orders; a guest has none.
-  const purchased = signedIn ? purchasedProductsAt(BUYER, at) : []
+  // Maya's Purchased Products (PR-006), derived from her completed Orders; a guest has none. FR-025: on the marketplace dataset they are derived from the
+  // active Buyer's completed, received Order lines in the internal simulation (src/simulation/purchases.ts), so an Order that completes there appears here.
+  const purchased = signedIn && isLegacy ? purchasedProductsAt(BUYER, at) : []
+  const simState = useSimOrNull()
+  const purchases = useMemo(() => (signedIn && simState ? purchasedProducts(simState, BUYER) : []), [signedIn, simState, BUYER])
+  // What Buy Again finds today: the live records (Seller status, publication, stock, the exact Variant's price and stock, discounts), never the old Order's.
+  const currentOffer = (g: PurchaseGroup): CurrentOffer | null => {
+    const id = g.product as ProductId
+    if (!(id in PRODUCTS)) return null
+    const row = g.variantLabel ? liveVariantRow(id, [g.variantLabel]) : null
+    return { listed: isBuyerVisibleAt(id, at), optionListed: !g.variantLabel || (PRODUCTS[id].variants.length > 0 && !!row), stock: row ? row.stock : PRODUCTS[id].stock, unit: (row?.price ?? currentPrice(id)) / 100 }
+  }
+  // Buy Again only opens the Product (as it is today, the bought Variant preselected where it is still offered): the Cart changes only through Add to Cart.
+  const buyAgainGroup = (g: PurchaseGroup) => {
+    const [last] = g.records
+    openProduct(g.product as ProductId)
+    setBuyingAgain({ order: last.orderId as OrderId, bought: last.completedAt as Timestamp, line: { product: g.product as ProductId, options: g.variantLabel ? [g.variantLabel] : [], quantity: last.quantity } as unknown as ProductPurchase['line'] })
+  }
+  // Write Review / View Order open the Order where the simulation lets the Buyer review it; Back returns to Purchased Products.
+  const [purchasedFrom, setPurchasedFrom] = useState<Screen>('feed')
+  const openPurchasedOrder = (order: string) => { setPurchasedFrom(gateFrom); setNotifiedOrder(order); setActiveTab('orders'); setGateFrom('purchased-products'); setScreen('orders') }
   // Buy Again opens the Product as it is now, at today's price and availability, on the variant bought last time where
   // the Product still offers it. The Buyer chooses the variant, quantity and fulfilment: nothing is ordered or paid.
   const buyAgain = (entry: PurchasedProduct) => { openProduct(entry.product); setBuyingAgain(entry.purchases[0]) }
@@ -904,7 +924,11 @@ function BuyerApp({ demoTarget, buyerId, resume, onSwitchAccount }: { demoTarget
   // Orders and Purchased Products open from the You tab or from Help as well as from the tab bar; Back returns to where they were opened.
   const openGated = (to: Screen, from: Screen) => { setGateFrom(from); setActiveTab(to === 'orders' ? 'orders' : 'you'); setScreen(to) }
   // FR-022: Back pops to where the screen was opened (a settings parent keeps its place in the history), never a fresh forward move.
-  const leaveGate = () => { if (gateFrom === 'feed') return goTab('home'); setActiveTab('you'); goBack(gateFrom) }
+  const leaveGate = () => {
+    if (gateFrom === 'purchased-products') { setGateFrom(purchasedFrom); setActiveTab('you'); return jump('purchased-products') } // no history entry: the Orders root cleared it, and Back from here goes to where Purchased Products was opened
+    if (gateFrom === 'feed') return goTab('home')
+    setActiveTab('you'); goBack(gateFrom)
+  }
   const addToCart = (line: CartLine) => {
     const exact = liveVariantRow(line.product, line.options)
     const cap = Math.max(1, exact ? exact.stock : PRODUCTS[line.product].stock)
@@ -1152,7 +1176,7 @@ function BuyerApp({ demoTarget, buyerId, resume, onSwitchAccount }: { demoTarget
         {shown === 'notifications' && <Notifications at={at} onBack={() => goBack(notificationsFrom)} onOrder={openOrder} feed={feed} onOpen={openNotification} choices={notificationChoices} simulation={simulation} onSettings={() => setScreen('notification-settings')} />}
         {shown === 'you' && (
           <YouProfile
-            at={at} name={displayName} area={savedArea} follows={follows} collections={collections} purchased={purchased.length}
+            at={at} name={displayName} area={savedArea} follows={follows} collections={collections} purchased={isLegacy ? purchased.length : simulation ? purchases.length : null}
             onSeller={openSeller} onMenu={() => setScreen('settings')} onAccount={chooseAccount}
             onPurchased={() => openGated('purchased-products', 'you')} onOrders={() => openGated('orders', 'you')}
             onFollowing={() => setScreen('following-list')}
@@ -1163,7 +1187,18 @@ function BuyerApp({ demoTarget, buyerId, resume, onSwitchAccount }: { demoTarget
         )}
         {shown === 'settings' && <GeneralSettings onBack={() => goBack('you')} onOpen={next => { setDeleteFrom('settings'); setGateFrom('settings'); setScreen(next) }} onSignOut={signOut} />}
         {shown === 'following-list' && <FollowingList at={at} follows={follows} onBack={() => setScreen('you')} onSeller={openSeller} onUnfollow={seller => follow(seller, { screen: 'following-list' })} />}
-        {shown === 'purchased-products' && (
+        {shown === 'purchased-products' && !isLegacy && simState && (
+          <DatasetPurchasedProducts
+            sim={simState}
+            groups={purchases}
+            offerOf={currentOffer}
+            onBack={() => goBack(gateFrom === 'feed' ? 'you' : gateFrom)}
+            onProduct={id => openProduct(id as ProductId)}
+            onBuyAgain={buyAgainGroup}
+            onOrder={openPurchasedOrder}
+          />
+        )}
+        {shown === 'purchased-products' && isLegacy && (
           <PurchasedProducts
             at={at}
             entries={purchased}
@@ -1512,7 +1547,9 @@ function AccountSelect({ value, onChange, label }: { value: string; onChange: (v
  * account menu (PR-006). The marketplace dataset adds the prototype's account selector.
  */
 function YouProfile({ at, name, area, follows, collections, purchased, onSeller, onMenu, onAccount, onPurchased, onOrders, onFollowing, onCollection, onChats, onNotifications }: {
-  at: Moment; name: string; area: string | null; follows: readonly SellerId[]; collections: readonly BuyerCollection[]; purchased: number
+  at: Moment; name: string; area: string | null; follows: readonly SellerId[]; collections: readonly BuyerCollection[]
+  /** How many Products the Buyer bought, or null in the Current MVP, which has no purchases to count. */
+  purchased: number | null
   onSeller: (id: SellerId) => void; onMenu: () => void; onAccount: (value: string) => void; onPurchased: () => void; onOrders: () => void
   onFollowing: () => void; onCollection: (id: string) => void; onChats: () => void; onNotifications: () => void
 }) {
@@ -1551,7 +1588,7 @@ function YouProfile({ at, name, area, follows, collections, purchased, onSeller,
         <SectionLabel>Purchases</SectionLabel>
         <div className="flex flex-col gap-2">
           <MenuRow label="Orders" detail="Your Seller Orders" onClick={onOrders} />
-          <MenuRow label="Purchased Products" detail={`Buy again · ${count(purchased, 'Product')}`} onClick={onPurchased} />
+          <MenuRow label="Purchased Products" detail={purchased === null ? 'Buy again' : `Buy again · ${count(purchased, 'Product')}`} onClick={onPurchased} />
         </div>
         <SectionLabel>Messages</SectionLabel>
         <div className="flex flex-col gap-2">
@@ -1735,6 +1772,92 @@ function PurchasedProducts({ at, entries, purchasable, availabilityOf, entitleme
         )}
       </div>
     </>
+  )
+}
+
+const REVIEW_NOTE: Record<ReturnType<typeof reviewState>, string | null> = {
+  NONE: null, NOT_YET: 'Review opens soon (simulated time)', WRITE_NOW: 'Review open', RATED: 'You reviewed this Product', HELD: 'Your review is held by moderation', ORDER_REVIEWED: 'Order reviewed; this Product was not rated',
+}
+
+/**
+ * Purchased Products on the marketplace dataset (FR-025, internal simulation only): the Products on the active Buyer's COMPLETED, RECEIVED Order lines, grouped by
+ * Product and Variant with every purchase kept (expand a group to see each one: Order reference, date, Variant, quantity, price paid, Seller, review status).
+ * Cancelled, returned, failed, open and unreceived lines are not here. Buy Again shows today's price and availability (and says when the price changed or the
+ * Product is unavailable) and only opens the Product; it never touches the Cart.
+ */
+function DatasetPurchasedProducts({ sim, groups, offerOf, onBack, onProduct, onBuyAgain, onOrder }: {
+  sim: SimState; groups: readonly PurchaseGroup[]; offerOf: (g: PurchaseGroup) => CurrentOffer | null
+  onBack: () => void; onProduct: (id: string) => void; onBuyAgain: (g: PurchaseGroup) => void; onOrder: (orderId: string) => void
+}) {
+  const [open, setOpen] = useState<string | null>(null)
+  return (
+    <>
+      <Header title="Purchased Products" onBack={onBack} />
+      <SimBar />
+      <div className="min-w-0 flex-1 overflow-y-auto overflow-x-hidden p-4" data-sim-surface="buyer-purchased">
+        <p className="text-sm leading-relaxed text-text-secondary">Products from your completed Orders, newest first. Buying again uses today's price and availability.</p>
+        <p className="mt-1 text-xs text-text-muted">Cancelled, returned and still-open Orders, and anything not received, are not listed. Everything here is simulated: nothing was charged.</p>
+        {groups.length === 0 ? (
+          <div data-purchased-empty className="mt-6 rounded-2xl bg-surface-raised px-5 py-8 text-center">
+            <div className="text-sm font-semibold text-text-primary">No purchased Products yet</div>
+            <p className="mt-1 text-xs text-text-muted">A Product appears here once an Order for this account is completed in the simulation.</p>
+          </div>
+        ) : (
+          <ul aria-label="Purchased Products" className="mt-4 flex flex-col gap-3">
+            {groups.map(g => {
+              const [last] = g.records, id = g.product as ProductId
+              const now = resolveBuyAgain(g, offerOf(g))
+              const listed = now.state !== 'NOT_LISTED'
+              const shown = open === g.key
+              const reviewOpen = g.records.some(r => reviewState(sim, r) === 'WRITE_NOW')
+              const label = `${g.name}${g.variantLabel ? ` (${g.variantLabel})` : ''}`
+              const details = (
+                <>
+                  <Placeholder label={g.name} photo={id in PRODUCTS ? livePhoto(id) : undefined} className="h-20 w-20 flex-shrink-0 rounded-lg" />
+                  <span className="min-w-0 flex-1 py-0.5">
+                    <span className="block break-words text-sm font-semibold">{g.name}</span>
+                    <span className="block text-xs text-text-muted">{g.variantLabel ? `${g.variantLabel} · ` : ''}{SELLERS[g.seller as SellerId]?.name ?? g.seller}</span>
+                    <span data-purchase-summary className="mt-1 block text-xs text-text-secondary">{g.records.length > 1 ? `Bought ${g.records.length} times, last on ${formatDate(last.completedAt)}` : `Bought ${formatDate(last.completedAt)}`} · {g.quantity} unit{g.quantity === 1 ? '' : 's'} · ETB {g.paid.toLocaleString('en-US')} paid</span>
+                    {reviewOpen && <span data-review-chip="open" className="mt-1 inline-block rounded-full bg-brand-muted px-2 py-0.5 text-[10px] font-semibold text-brand-dark">Review open</span>}
+                  </span>
+                </>
+              )
+              return (
+                <li key={g.key} data-purchase-group={g.key} data-buy-again={now.state} className="min-w-0 rounded-xl bg-surface-raised p-2">
+                  {listed ? <button onClick={() => onProduct(g.product)} className="flex w-full min-w-0 gap-3 text-left">{details}</button> : <div className="flex min-w-0 gap-3">{details}</div>}
+                  <p data-buy-again-note role="status" className={`mt-2 break-words text-xs ${now.state === 'AVAILABLE' ? 'text-text-secondary' : 'font-semibold text-warning'}`}>{now.note}</p>
+                  <div className="mt-2 flex flex-wrap justify-end gap-2">
+                    <Button size="sm" variant="tertiary" aria-expanded={shown} aria-label={`Purchases of ${label}`} onClick={() => setOpen(shown ? null : g.key)}>{shown ? 'Hide purchases' : `Purchases (${g.records.length})`}</Button>
+                    {now.can && <Button size="sm" aria-label={`Buy Again: ${label}`} onClick={() => onBuyAgain(g)}>Buy Again</Button>}
+                  </div>
+                  {shown && (
+                    <ul data-purchase-records className="mt-2 flex flex-col gap-2">
+                      {g.records.map(r => <PurchaseRow key={r.lineId} record={r} state={reviewState(sim, r)} seller={SELLERS[r.seller as SellerId]?.name ?? r.seller} onOrder={onOrder} />)}
+                    </ul>
+                  )}
+                </li>
+              )
+            })}
+          </ul>
+        )}
+      </div>
+    </>
+  )
+}
+
+function PurchaseRow({ record: r, state, seller, onOrder }: { record: PurchaseRecord; state: ReturnType<typeof reviewState>; seller: string; onOrder: (orderId: string) => void }) {
+  const note = REVIEW_NOTE[state]
+  return (
+    <li data-purchase-record={r.lineId} data-review-state={state} className="min-w-0 rounded-lg bg-surface p-2 text-xs">
+      <div className="flex flex-wrap items-baseline justify-between gap-x-2"><span className="font-mono font-semibold">{r.orderId}</span><span className="text-text-muted">{formatDate(r.completedAt)}</span></div>
+      <div className="mt-1 break-words text-text-secondary">{r.variantLabel ? `${r.variantLabel} · ` : ''}Quantity {r.quantity} · ETB {r.unit.toLocaleString('en-US')} each</div>
+      <div className="text-text-secondary">Paid ETB {r.line.toLocaleString('en-US')} · {seller}</div>
+      {note && <div data-review-note className="mt-1 text-text-muted">{note}</div>}
+      <div className="mt-1 flex flex-wrap justify-end gap-2">
+        <Button size="sm" variant="tertiary" aria-label={`View Order ${r.orderId}`} onClick={() => onOrder(r.orderId)}>View Order</Button>
+        {state === 'WRITE_NOW' && <Button size="sm" aria-label={`Write Review: ${r.name} (${r.orderId})`} onClick={() => onOrder(r.orderId)}>Write Review</Button>}
+      </div>
+    </li>
   )
 }
 
@@ -3263,7 +3386,7 @@ function SellerProducts({ products, onProduct }: { products: readonly ProductId[
   return (
     <>
       <div className="mb-3 flex items-end justify-between"><span className="text-xs text-text-muted">{products.length} product{products.length === 1 ? '' : 's'}</span><span className="text-xs font-semibold text-text-muted">Available first</span></div>
-      <div className="grid grid-cols-2 gap-3">
+      <div data-card-grid="seller-products" className="grid grid-cols-2 gap-3">
         {sorted.map(id => PRODUCTS[id].availability === 'Out of Stock'
           ? <div key={id} className="opacity-60"><ProductCard id={id} name={PRODUCTS[id].name} price={availabilityText(id)} onClick={() => onProduct(id)} /></div>
           : <ProductCard id={id} key={id} name={PRODUCTS[id].name} price={<InlinePrice productId={id} />} onClick={() => onProduct(id)} />)}
@@ -3582,7 +3705,7 @@ function Saved({ collections, cartCount, onCart, onCollection, onNew, onProduct,
           )
         })}
         <SectionLabel>Recently saved</SectionLabel>
-        <div className="grid grid-cols-2 gap-2">
+        <div data-card-grid="recent" className="grid grid-cols-2 gap-2">
           {recentProduct && <ProductCard id={recentProduct} name={PRODUCTS[recentProduct].name} price={PRODUCTS[recentProduct].availability === 'Out of Stock' ? availabilityText(recentProduct) : <InlinePrice productId={recentProduct} />} onClick={() => onProduct(recentProduct)} />}
           {recentPost && <PostTile id={recentPost} title={SHOPPABLE_POSTS[recentPost].title} onClick={() => onPost(recentPost)} label="Scene" />}
         </div>
@@ -3595,7 +3718,8 @@ function Collection({ collection, onBack, onMore, onRemove, onProduct, onPost }:
   const [show, setShow] = useState<'all' | 'products' | 'posts'>('all')
   const { products, posts, unavailable } = collectionContents(collection)
   const total = products.length + posts.length
-  const remove = (key: string, name: string) => <button onClick={() => onRemove(key)} aria-label={`Remove ${name} from ${collection.name}`} className="mt-1 text-xs text-danger">Remove</button>
+  // FR-026: Remove is a block under its card, as wide as the card (it used to sit inline beside the shrunken tile).
+  const remove = (key: string, name: string) => <button onClick={() => onRemove(key)} data-card-remove aria-label={`Remove ${name} from ${collection.name}`} className="mt-1 block min-h-9 w-full rounded-lg text-left text-xs text-danger">Remove</button>
   return (
     <>
       <Header title={collection.name} onBack={onBack} trailing={<IconButton label="Collection options" onClick={onMore}>•••</IconButton>} />
@@ -3609,15 +3733,15 @@ function Collection({ collection, onBack, onMore, onRemove, onProduct, onPost }:
         {total === 0 && <p role="status" className="mt-6 rounded-xl bg-surface-raised p-4 text-sm text-text-secondary">Nothing saved here yet. Save a Product or Scene, then choose this Collection.</p>}
         {show !== 'posts' && products.length > 0 && <>
           <SectionLabel>Products</SectionLabel>
-          <div className="grid grid-cols-2 gap-2">{products.map(id => productGone(id)
-            ? <div key={id} className="rounded-xl bg-surface-raised p-3"><div role="status" className="text-xs text-text-muted">Saved Product · no longer available</div>{remove(`product:${id}`, 'unavailable Product')}</div>
-            : <div key={id}><ProductCard id={id} name={PRODUCTS[id].name} price={PRODUCTS[id].availability === 'Out of Stock' ? availabilityText(id) : <InlinePrice productId={id} />} onClick={() => onProduct(id)} />{remove(`product:${id}`, PRODUCTS[id].name)}</div>)}</div>
+          <div data-card-grid="products" className="grid grid-cols-2 gap-2">{products.map(id => productGone(id)
+            ? <div key={id} data-card="unavailable" className="min-w-0 rounded-xl bg-surface-raised p-3"><div role="status" className="text-xs text-text-muted">Saved Product · no longer available</div>{remove(`product:${id}`, 'unavailable Product')}</div>
+            : <div key={id} className="min-w-0"><ProductCard id={id} name={PRODUCTS[id].name} price={PRODUCTS[id].availability === 'Out of Stock' ? availabilityText(id) : <InlinePrice productId={id} />} onClick={() => onProduct(id)} />{remove(`product:${id}`, PRODUCTS[id].name)}</div>)}</div>
         </>}
         {show !== 'products' && posts.length > 0 && <>
           <SectionLabel>Scenes</SectionLabel>
-          <div className="grid grid-cols-2 gap-2">{posts.map(id => postGone(id)
-            ? <div key={id} className="rounded-xl bg-surface-raised p-3"><div role="status" className="text-xs text-text-muted">Saved Scene · no longer available</div>{remove(`post:${id}`, 'unavailable Scene')}</div>
-            : <div key={id}><PostTile id={id} title={SHOPPABLE_POSTS[id].title} onClick={() => onPost(id)} label={`${SHOPPABLE_POSTS[id].tags.length} product${SHOPPABLE_POSTS[id].tags.length === 1 ? '' : 's'}`} />{remove(`post:${id}`, SHOPPABLE_POSTS[id].title)}</div>)}</div>
+          <div data-card-grid="scenes" className="grid grid-cols-2 gap-2">{posts.map(id => postGone(id)
+            ? <div key={id} data-card="unavailable" className="min-w-0 rounded-xl bg-surface-raised p-3"><div role="status" className="text-xs text-text-muted">Saved Scene · no longer available</div>{remove(`post:${id}`, 'unavailable Scene')}</div>
+            : <div key={id} className="min-w-0"><PostTile id={id} title={SHOPPABLE_POSTS[id].title} onClick={() => onPost(id)} label={`${SHOPPABLE_POSTS[id].tags.length} product${SHOPPABLE_POSTS[id].tags.length === 1 ? '' : 's'}`} />{remove(`post:${id}`, SHOPPABLE_POSTS[id].title)}</div>)}</div>
         </>}
         {total > 0 && ((show === 'products' && products.length === 0) || (show === 'posts' && posts.length === 0)) && <p role="status" className="mt-6 text-sm text-text-muted">No {show === 'products' ? 'Products' : 'Scenes'} in this Collection.</p>}
         {unavailable > 0 && <div className="mt-5 rounded-xl border border-warning/30 bg-warning-bg p-3"><div className="text-sm font-semibold text-warning">{unavailable} saved Product{unavailable === 1 ? ' is' : 's are'} unavailable</div><div className="mt-1 text-xs text-text-secondary">It remains in this Collection so you can find it again if it returns.</div></div>}
@@ -4915,12 +5039,14 @@ function SellerRow({ sellerId, at, onClick }: { sellerId: SellerId; at: Moment; 
   return <button onClick={onClick} className="flex w-full items-center gap-3 rounded-xl bg-surface-raised p-3 text-left"><span className="flex h-11 w-11 items-center justify-center rounded-xl bg-brand-muted font-bold text-brand-dark">{initials(seller.name)}</span><span className="flex-1"><span className="block text-sm font-semibold">{seller.name}</span><span className="text-xs text-text-muted">{seller.category} · {trustLabel(trustAt(sellerId, at))}</span></span><span className="text-xs font-semibold text-brand-text">View</span></button>
 }
 
+// FR-026: a card is a `button`, and a button as a grid item (or inside a grid item) shrinks to its content unless it is told to fill: the card fills its cell
+// (`block w-full min-w-0`) and its tile keeps a 4:5 ratio, so cells, tiles and controls beneath them always share one width.
 function ProductCard({ id, name, price, onClick }: { id?: ProductId; name: string; price: ReactNode; onClick: () => void }) {
-  return <button onClick={onClick} className="overflow-hidden rounded-xl bg-surface text-left"><Placeholder label={name} photo={id ? livePhoto(id) : undefined} className="h-44 w-full rounded-xl text-2xl" /><span className="mt-2 block text-xs font-semibold leading-snug">{name}</span><span className="mt-1 block text-xs font-bold text-brand-text">{price}</span></button>
+  return <button onClick={onClick} data-card="product" className="block w-full min-w-0 overflow-hidden rounded-xl bg-surface text-left"><Placeholder label={name} photo={id ? livePhoto(id) : undefined} className="aspect-[4/5] w-full rounded-xl text-2xl" /><span className="mt-2 block break-words text-xs font-semibold leading-snug">{name}</span><span className="mt-1 block text-xs font-bold text-brand-text">{price}</span></button>
 }
 
 function PostTile({ id, title, label, onClick }: { id?: ShoppablePostId; title: string; label: string; onClick: () => void }) {
-  return <button onClick={onClick} className="relative overflow-hidden rounded-xl text-left"><Placeholder label={`Scene: ${title}`} initialsOf={title} photo={id ? liveScenePhoto(id) : undefined} className="h-52 w-full text-2xl" /><span className="absolute bottom-2 left-2 rounded-full bg-black/60 px-2 py-1 text-[10px] font-semibold text-white"><TagIcon /> <span className="ml-1">{label}</span></span></button>
+  return <button onClick={onClick} data-card="scene" className="relative block w-full min-w-0 overflow-hidden rounded-xl text-left"><Placeholder label={`Scene: ${title}`} initialsOf={title} photo={id ? liveScenePhoto(id) : undefined} className="aspect-[4/5] w-full text-2xl" /><span className="absolute bottom-2 left-2 max-w-[calc(100%-1rem)] truncate whitespace-nowrap rounded-full bg-black/60 px-2 py-1 text-[10px] font-semibold text-white"><TagIcon /> <span className="ml-1">{label}</span></span></button>
 }
 
 function InfoBlock({ title, children }: { title: string; children: ReactNode }) {
