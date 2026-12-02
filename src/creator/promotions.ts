@@ -1,0 +1,116 @@
+// CRE-MOBILE-01 (Batch 29E): the Creator's Promotion management actions (pin, unpin, pin order, withdraw, republish after revalidation, archive) and the
+// reads Creator mode shows. Pure: no React, no storage, no wall clock. Every rule is enforced HERE; the screens only offer controls. The canonical state
+// and the eligibility reasons are `promotionStatus` / `eligibilityReasons` (rules.ts), so Creator mode, the later public surfaces (29G) and the Operator
+// (29I) agree. Authoring (create, edit, schedule, Seller requests) is Batch 29F (PROM-001..003): add its actions here. Sources: ADU-PROM-01 p.6 (pins
+// only order the profile; owner withdraws, unpins or archives; no automatic restoration), p.12 (publish | schedule | withdraw | pin are owner commands with
+// an explicit failure reason), ADU-CRE-01 p.3 (approved and not suspended for publishing). Prototype assumptions: CPD-042..046.
+import { isoAt } from '../simulation/clock.ts'
+import { applyAdmission, creatorOf, type AdmissionAction, type AdmissionResult, type AdmissionState } from './admission.ts'
+import { creatorCan, eligibilityReasons, promotionStatus, type PromotionStatus, type World } from './rules.ts'
+import type { Promotion, PromotionRevision } from './types.ts'
+
+export type PromotionAction =
+  | { type: 'PIN'; account: string; promotion_id: string }
+  | { type: 'UNPIN'; account: string; promotion_id: string }
+  /** Move a pinned Promotion one place earlier in the profile order. */
+  | { type: 'PIN_UP'; account: string; promotion_id: string }
+  | { type: 'WITHDRAW'; account: string; promotion_id: string }
+  /** Explicit revalidation of a Private Promotion: it returns only when every current check passes (no automatic restoration, CPD-014). */
+  | { type: 'REPUBLISH'; account: string; promotion_id: string }
+  | { type: 'ARCHIVE'; account: string; promotion_id: string }
+export type CreatorAction = AdmissionAction | PromotionAction
+const PROMOTION_ACTIONS: readonly string[] = ['PIN', 'UNPIN', 'PIN_UP', 'WITHDRAW', 'REPUBLISH', 'ARCHIVE']
+
+// ---------- reads ----------
+export const promotionsOf = (s: AdmissionState, creatorId: string) => s.promotions.filter(p => p.creator_id === creatorId)
+/** The revision a list shows: the current published one, else the draft. */
+export const revisionOf = (s: AdmissionState, p: Promotion): PromotionRevision | undefined =>
+  s.revisions.find(r => r.promotion_id === p.promotion_id && r.revision_no === (p.current_revision ?? p.draft_revision))
+/** THE canonical state, owner-visible reasons and public flag of a Promotion now (rules.ts `promotionStatus`), with Creator state read from this store. */
+export function statusOf(s: AdmissionState, w: World, p: Promotion): PromotionStatus {
+  const creator = s.creators.find(c => c.creator_id === p.creator_id)!
+  return promotionStatus(w, { promotion: p, creator, revisions: s.revisions.filter(r => r.promotion_id === p.promotion_id), consents: s.consents.filter(c => c.promotion_id === p.promotion_id) }, s.now)
+}
+/** Pinned Promotions in profile order (rank 1 first). Pins only order the owner's profile; they never raise discovery entitlement (ADU-PROM-01 p.6). */
+export const pinned = (s: AdmissionState, creatorId: string) => promotionsOf(s, creatorId).filter(p => p.pin_rank !== null).sort((a, b) => a.pin_rank! - b.pin_rank!)
+/** The public profile order: pinned eligible Promotions first, then the other ACTIVE ones, newest start first (ADU-CRE-01 p.7). */
+export function profileOrder(s: AdmissionState, w: World, creatorId: string): Promotion[] {
+  const live = promotionsOf(s, creatorId).filter(p => statusOf(s, w, p).public)
+  return [...live.filter(p => p.pin_rank !== null).sort((a, b) => a.pin_rank! - b.pin_rank!), ...live.filter(p => p.pin_rank === null).sort((a, b) => Date.parse(b.start_at) - Date.parse(a.start_at))]
+}
+
+const PINNABLE = ['ACTIVE', 'SCHEDULED', 'PRIVATE']
+const WITHDRAWABLE = ['ACTIVE', 'SCHEDULED', 'PRIVATE']
+/** Re-number pins 1..n in their current order (after an unpin or an archive), so ranks stay contiguous. */
+const compact = (list: Promotion[], creatorId: string): Promotion[] => {
+  const order = list.filter(p => p.creator_id === creatorId && p.pin_rank !== null).sort((a, b) => a.pin_rank! - b.pin_rank!).map(p => p.promotion_id)
+  return list.map(p => (p.creator_id === creatorId && p.pin_rank !== null ? { ...p, pin_rank: order.indexOf(p.promotion_id) + 1 } : p))
+}
+
+export function applyPromotion(s: AdmissionState, a: PromotionAction, w: World): AdmissionResult {
+  const no = (code: string, message: string): AdmissionResult => ({ ok: false, code, message, state: s })
+  const creator = creatorOf(s, a.account)
+  const promo = s.promotions.find(p => p.promotion_id === a.promotion_id)
+  if (!promo) return no('UNKNOWN_PROMOTION', 'Unknown Promotion.')
+  // Ownership first: another Account (a Seller's team member, another Creator) can never manage this Promotion, whatever its context.
+  if (!creator || promo.creator_id !== creator.creator_id) return no('NOT_OWNER', 'Only the Creator who owns this Promotion can change it.')
+  const gate = creatorCan(a.account, creator, 'PUBLISH_PROMOTION')
+  if (!gate.allowed) return no(gate.code, gate.code === 'CREATOR_SUSPENDED' ? 'Your Creator profile is suspended: Promotions are read-only and hidden from Buyers.' : gate.code === 'CREATOR_CLOSED' ? 'This Creator profile is closed.' : 'Only an approved Creator can manage published Promotions.')
+  const status = statusOf(s, w, promo)
+  const at = isoAt(s.now + 1)
+  const yes = (message: string, promotions: Promotion[], extra: Partial<AdmissionState> = {}): AdmissionResult => ({ ok: true, code: 'OK', message, state: { ...s, ...extra, promotions, now: s.now + 1 } })
+  const set = (patch: Partial<Promotion>) => s.promotions.map(p => (p === promo ? { ...p, ...patch } : p))
+  const title = revisionOf(s, promo)?.title ?? promo.promotion_id
+
+  if (a.type === 'PIN') {
+    if (promo.pin_rank !== null) return no('ALREADY_PINNED', `"${title}" is already pinned (position ${promo.pin_rank}).`)
+    // CPD-042: only a published, not expired, restricted or archived Promotion can hold a pin; it shows on the profile while it is eligible.
+    if (!PINNABLE.includes(status.state)) return no('NOT_PINNABLE', `A ${status.state.toLowerCase().replace('_', ' ')} Promotion cannot be pinned.`)
+    const rank = pinned(s, creator.creator_id).length + 1
+    return yes(`Pinned at position ${rank}. Pins only order your profile; they do not change discovery.`, set({ pin_rank: rank }))
+  }
+  if (a.type === 'UNPIN') {
+    if (promo.pin_rank === null) return no('NOT_PINNED', `"${title}" is not pinned.`)
+    return yes('Unpinned.', compact(set({ pin_rank: null }), creator.creator_id))
+  }
+  if (a.type === 'PIN_UP') {
+    if (promo.pin_rank === null) return no('NOT_PINNED', `"${title}" is not pinned.`)
+    if (promo.pin_rank === 1) return no('ALREADY_FIRST', `"${title}" is already first.`)
+    const before = pinned(s, creator.creator_id).find(p => p.pin_rank === promo.pin_rank! - 1)!
+    return yes(`Moved to position ${promo.pin_rank - 1}.`, s.promotions.map(p => (p === promo ? { ...p, pin_rank: p.pin_rank! - 1 } : p === before ? { ...p, pin_rank: p.pin_rank! + 1 } : p)))
+  }
+  if (a.type === 'WITHDRAW') {
+    if (promo.withdrawn_at) return no('ALREADY_WITHDRAWN', `"${title}" is already withdrawn.`)
+    if (!WITHDRAWABLE.includes(status.state)) return no('NOT_WITHDRAWABLE', `A ${status.state.toLowerCase().replace('_', ' ')} Promotion has nothing public to withdraw.`)
+    // ADU-PROM-01 p.6: owner withdrawal makes it Private at once; the published revision and its evidence stay; the pin is kept (owner-managed).
+    return yes(`"${title}" is withdrawn: it is Private and hidden from Buyers.`, set({ state: 'PRIVATE', private_reason: 'OWNER_WITHDRAWN', withdrawn_at: at, state_changed_at: at }))
+  }
+  if (a.type === 'REPUBLISH') {
+    if (status.state !== 'PRIVATE') return no('NOT_PRIVATE', `Only a Private Promotion can be revalidated; this one is ${status.state.toLowerCase().replace('_', ' ')}.`)
+    const rev = s.revisions.find(r => r.promotion_id === promo.promotion_id && r.revision_no === promo.current_revision && r.status === 'PUBLISHED')!
+    const creatorRec = s.creators.find(c => c.creator_id === promo.creator_id)!
+    const reasons = eligibilityReasons(w, { promotion: promo, creator: creatorRec, revisions: [rev], consents: s.consents.filter(c => c.promotion_id === promo.promotion_id) }, rev)
+    if (reasons.length) return no('NOT_ELIGIBLE', `Still not eligible: ${reasons.map(r => REASON_LABEL[r] ?? r).join('; ')}.`)
+    // The record leaves the sticky PRIVATE state; promotionStatus then derives SCHEDULED or ACTIVE from the time window.
+    return yes(`"${title}" passed every current check and is published again.`, set({ state: 'ACTIVE', private_reason: null, withdrawn_at: null, state_changed_at: at }))
+  }
+  // ARCHIVE
+  if (status.state === 'ARCHIVED') return no('ALREADY_ARCHIVED', `"${title}" is already archived.`)
+  // CPD-044: a moderation restriction cannot be self-restored or hidden by the owner; it stays visible to the owner as Restricted.
+  if (status.state === 'RESTRICTED') return no('RESTRICTED', 'A Restricted Promotion is under Adulis moderation and cannot be archived.')
+  // CPD-045: archiving a Promotion waiting for a Seller withdraws the open request (the Seller no longer has anything to decide). Archive is final in the prototype.
+  const consents = s.consents.map(c => (c.promotion_id === promo.promotion_id && c.status === 'REQUESTED' ? { ...c, status: 'WITHDRAWN' as const, decided_at: at, reason: 'Creator archived the Promotion' } : c))
+  return yes(`"${title}" is archived: it is no longer public and leaves your profile.`, compact(set({ state: 'ARCHIVED', archived_at: at, pin_rank: null, state_changed_at: at }), creator.creator_id), { consents })
+}
+
+/** The one action entry point of the Creator store: admission (admission.ts) or Promotion management (above). */
+export const applyCreator = (s: AdmissionState, a: CreatorAction, w: World): AdmissionResult =>
+  PROMOTION_ACTIONS.includes(a.type) ? applyPromotion(s, a as PromotionAction, w) : applyAdmission(s, a as AdmissionAction)
+
+/** Owner-facing wording of the canonical Private reasons (ADU-PROM-01 p.7). */
+export const REASON_LABEL: Record<string, string> = {
+  TARGET_OUT_OF_STOCK: 'a tagged Product is out of stock', TARGET_UNAVAILABLE: 'a tagged Product is no longer published', SCENE_PRIVATE: 'a tagged Scene is Private',
+  SELLER_INELIGIBLE: 'the Seller is not active', CONSENT_INVALID: 'no Seller approval covers this revision', MEDIA_UNAVAILABLE: 'Promotion photos are not ready',
+  CREATOR_INELIGIBLE: 'your Creator profile is not approved', MARKET_INACTIVE: 'the Market is not active', OWNER_WITHDRAWN: 'you withdrew it',
+  REVALIDATION_REQUIRED: 'it needs your explicit revalidation to return',
+}

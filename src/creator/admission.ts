@@ -4,16 +4,20 @@
 // prototype assumptions are CPD-035..041 / FDA-131..137. Suspension, appeals and reports are Batch 29I (CRE-OPS-01): add their actions here.
 import { isoAt } from '../simulation/clock.ts'
 import { approvalProblems, creatorCan, identityConflicts, meetsThreshold, policyAt } from './rules.ts'
-import type { AdmissionPolicy, Application, CreatorFixtures, CreatorProfile, CreatorState, ModerationCase, Operator, Provider, SocialLink } from './types.ts'
+import type { AdmissionPolicy, Application, Consent, CreatorFixtures, CreatorProfile, CreatorState, ModerationCase, Operator, Promotion, PromotionRevision, Provider, SocialLink } from './types.ts'
 
 export const CREATOR_MARKET = 'Ethiopia'
 export interface AdmissionState {
   /** FDA-135: the Creator clock, minutes after the dataset snapshot; every accepted change advances it one minute, so versions and decisions are ordered. */
   now: number
   policies: AdmissionPolicy[]; creators: CreatorProfile[]; links: SocialLink[]; applications: Application[]; cases: ModerationCase[]; operators: Operator[]
+  /** CRE-MOBILE-01: the Promotion records Creator mode manages (promotions.ts); 29F adds authoring over the same lists. */
+  promotions: Promotion[]; revisions: PromotionRevision[]; consents: Consent[]
 }
-export const seedAdmission = (fx: CreatorFixtures): AdmissionState =>
-  ({ now: 0, policies: fx.admission_policies, creators: fx.creators, links: fx.social_links, applications: fx.applications, cases: fx.moderation_cases, operators: fx.operators })
+export const seedAdmission = (fx: CreatorFixtures): AdmissionState => ({
+  now: 0, policies: fx.admission_policies, creators: fx.creators, links: fx.social_links, applications: fx.applications, cases: fx.moderation_cases, operators: fx.operators,
+  promotions: fx.promotions, revisions: fx.promotion_revisions, consents: fx.consents,
+})
 
 export type Decision = 'APPROVE' | 'REQUEST_INFO' | 'REJECT'
 export type AdmissionAction =
@@ -145,13 +149,18 @@ export function applyAdmission(s: AdmissionState, a: AdmissionAction): Admission
     // ADU-CRE-01 p.5: owner closure removes the public identity and revokes links; evidence and decisions stay on record.
     return yes('Creator profile closed. Your Buyer account is not affected.', { creators: put(s.creators, c => c === creator, { state: 'CLOSED', state_changed_at: at }), links: put(s.links, l => l.creator_id === creator.creator_id && l.status !== 'REVOKED', { status: 'REVOKED', last_checked_at: at }) })
   }
-  if (!gate.allowed || !EDITABLE.includes(creator.state)) return blocked()
+  // CRE-MOBILE-01 (CPD-041 extended, CPD-043): an APPROVED Creator keeps managing the profile from Creator mode: bio, connected identities. Suspended
+  // and closed profiles stay read-only (creatorCan refuses PUBLIC_PROFILE), and an approved Creator never resubmits.
+  const approvedEdit = creator.state === 'APPROVED' && (a.type === 'EDIT_PROFILE' || a.type === 'LINK' || a.type === 'UNLINK') && creatorCan(a.account, creator, 'PUBLIC_PROFILE').allowed
+  if (!approvedEdit && (!gate.allowed || !EDITABLE.includes(creator.state))) return blocked()
 
   if (a.type === 'EDIT_PROFILE') {
     const name = a.display_name.trim()
     if (!name) return no('NAME_REQUIRED', 'Enter the name Buyers will see.')
     if (name.length > 60 || a.bio.length > 280) return no('TOO_LONG', 'Name up to 60 and bio up to 280 characters.')
-    return yes('Draft saved.', { creators: put(s.creators, c => c === creator, { display_name: name, bio: a.bio.trim() }) })
+    // A public identity change on an approved profile needs review (step-up proposed, ADU-CRE-01 p.3); the prototype has no such review, so it is refused.
+    if (approvedEdit && name !== creator.display_name) return no('NAME_CHANGE_REVIEW', 'Your approved Creator name changes only through Adulis review. You can edit your bio.')
+    return yes(approvedEdit ? 'Profile saved.' : 'Draft saved.', { creators: put(s.creators, c => c === creator, { display_name: name, bio: a.bio.trim() }) })
   }
   if (a.type === 'LINK') {
     const policy = currentPolicy(s)
@@ -183,6 +192,8 @@ export function applyAdmission(s: AdmissionState, a: AdmissionAction): Admission
   if (a.type === 'UNLINK') {
     const link = s.links.find(l => l.link_id === a.link_id && l.account_id === a.account && l.status !== 'REVOKED')
     if (!link) return no('UNKNOWN_LINK', 'That identity is not connected to this Account.')
+    // ADU-CRE-01 p.5: an approved profile without any verified identity would need re-review; the prototype keeps the last one instead (CPD-043).
+    if (approvedEdit && link.status === 'VERIFIED' && !s.links.some(l => l !== link && l.creator_id === creator.creator_id && l.status === 'VERIFIED')) return no('LAST_VERIFIED_IDENTITY', 'An approved Creator keeps at least one verified identity. Connect another one first, or close the Creator profile.')
     return yes(`${PROVIDER_LABEL[link.provider]} disconnected.`, { links: put(s.links, l => l === link, { status: 'REVOKED', last_checked_at: at }) })
   }
   // SUBMIT

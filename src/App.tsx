@@ -7,6 +7,7 @@ import SellerStorefront from './sections/SellerStorefront'
 import MobileBuyer, { PublicBuyer } from './sections/MobileBuyer'
 import MobileSellerCompanion from './sections/MobileSellerCompanion'
 import MobileCourier from './sections/MobileCourier'
+import MobileCreator from './sections/creator-mode'
 import SellerConsole from './sections/SellerConsole'
 import OperatorConsole from './sections/OperatorConsole'
 import DemoFlows, { FLOW_DEFINITIONS, type FlowId } from './sections/DemoFlows'
@@ -35,6 +36,8 @@ export type SectionKey =
   | '11-system-states'
   /** WEB-PARITY-01: the public browser Buyer (the Mobile Buyer app without its phone). Not a sidebar entry: the Storefront's Adulis logo and its address open it. */
   | '12-web-app'
+  /** CRE-MOBILE-01: the prototype testing entry for Creator mode as any Creator Account (no sidebar entry: the Prototype Guide and the Master Demo open it). */
+  | '13-creator'
 
 const SECTIONS: { key: SectionKey; label: string; short: string }[] = [
   { key: '00-guide',           label: '00 — Prototype Guide',           short: '00' },
@@ -63,9 +66,10 @@ function SectionContent({ active, onNavigate, demoTarget, onStartFlow, link, onH
     case '07-courier':          return <MobileCourier demoTarget={demoTarget} />
     case '08-seller-console':   return <SellerConsole demoTarget={demoTarget} />
     case '09-operator-console': return <OperatorConsole demoTarget={demoTarget} />
-    case '10-demo-flows':       return <DemoFlows onStart={onStartFlow} />
+    case '10-demo-flows':       return <DemoFlows onStart={onStartFlow} onNavigate={onNavigate} />
     case '11-system-states':    return <SystemStates />
     case '12-web-app':          return <PublicBuyer link={link} onNavigate={onWebNavigate} />
+    case '13-creator':          return <MobileCreator onNavigate={onNavigate} />
   }
 }
 

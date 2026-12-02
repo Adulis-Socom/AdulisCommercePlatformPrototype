@@ -34,6 +34,8 @@ import { EditProfileSheet, ProfileMenu, ProfileTab } from './companion-profile'
 import { useCompanionSession } from '../companion-session'
 import { getSelectedSeller, setSelectedSeller } from '../selected-seller'
 import { teamOf } from '../marketplace/seller-ops'
+import { INDEX } from '../marketplace/import'
+import { CreatorPhone, useCreatorModeAvailable } from './creator-mode'
 import { PERMISSION, type Decision } from '../marketplace/permissions'
 import type { Alert } from '../marketplace/alerts'
 
@@ -128,16 +130,19 @@ export default function MobileSellerCompanion({ demoTarget, onNavigate }: { demo
   const initialSeller = storySeller ?? (picked && picked in SELLERS ? picked : SURFACE_DEFAULTS.seller)
   const [sellerId, setSellerId] = useState<SellerId>(initialSeller)
   const chooseSeller = (id: SellerId) => { setSelectedSeller(id); setSellerId(id) }
+  // CRE-MOBILE-01: the acting member's own ordinary Account in Creator mode, in the same phone; switching back returns to Seller mode (independent permissions).
+  const [creatorAccount, setCreatorAccount] = useState<string | null>(null)
+  if (creatorAccount) return <CreatorPhone account={creatorAccount} label={`06 — MOBILE APP · CREATOR MODE · ${creatorAccount}`} switches={[{ key: 'seller', label: `Seller mode · ${SELLERS[sellerId].name}`, go: () => setCreatorAccount(null) }]} />
   return (
     <PhoneFrame label={`06 — SELLER COMPANION · ${SELLERS[sellerId].name.toUpperCase()}`} clock={formatClockShort(at.at)}>
       {/* Keyed by Seller: switching starts again from the selected Seller's records, on its Alerts. */}
-      <SellerCompanionApp key={sellerId} sellerId={sellerId} at={at} advanceTo={advanceTo} demoTarget={sellerId === initialSeller ? demoTarget : undefined} onSwitchSeller={chooseSeller} onNavigate={onNavigate} />
+      <SellerCompanionApp key={sellerId} sellerId={sellerId} at={at} advanceTo={advanceTo} demoTarget={sellerId === initialSeller ? demoTarget : undefined} onSwitchSeller={chooseSeller} onNavigate={onNavigate} onCreatorMode={setCreatorAccount} />
     </PhoneFrame>
   )
 }
 
-function SellerCompanionApp({ sellerId, at, advanceTo, demoTarget, onSwitchSeller, onNavigate }: {
-  sellerId: SellerId; at: Moment; advanceTo: (event: Moment | string) => void; demoTarget?: string; onSwitchSeller: (id: SellerId) => void; onNavigate?: (section: string) => void
+function SellerCompanionApp({ sellerId, at, advanceTo, demoTarget, onSwitchSeller, onNavigate, onCreatorMode }: {
+  sellerId: SellerId; at: Moment; advanceTo: (event: Moment | string) => void; demoTarget?: string; onSwitchSeller: (id: SellerId) => void; onNavigate?: (section: string) => void; onCreatorMode?: (account: string) => void
 }) {
   const initialTab: TabKey = demoTarget === 'inbox' ? 'inbox' : demoTarget === 'order' || demoTarget === 'collection-qr' ? 'orders' : 'alerts'
   const initialScreen: Screen = demoTarget === 'order'
@@ -185,6 +190,9 @@ function SellerCompanionApp({ sellerId, at, advanceTo, demoTarget, onSwitchSelle
   const storeOpen = session.storeOpen[sellerId] ?? teamOf(sellerId)?.lifecycle === 'ACTIVE'
   // The Console and the Storefront open on this Seller (the selected Seller is shared), and Back from them keeps it.
   const toSurface = (section: string) => { setSelectedSeller(sellerId); onNavigate?.(section) }
+  // The acting member's ordinary Account: Creator mode is offered only when THAT Account holds an approved (or suspended) Creator profile.
+  const memberAccount = acting.member ? INDEX.member.get(acting.member.id)?.account_id : undefined
+  const creatorMode = useCreatorModeAvailable(memberAccount)
 
   const selectTab = (tab: TabKey) => {
     setActiveTab(tab)
@@ -297,7 +305,7 @@ function SellerCompanionApp({ sellerId, at, advanceTo, demoTarget, onSwitchSelle
           </div>
         </>
       )}
-      {profileSheet === 'menu' && <ProfileMenu sellerId={sellerId} acting={acting} onClose={() => setProfileSheet(null)} onEdit={() => setProfileSheet('edit')} onSwitchSeller={() => setSwitcherOpen(true)} onConsole={() => toSurface('08-seller-console')} onStorefront={() => toSurface('04-storefront')} onTeam={() => selectTab('team')} />}
+      {profileSheet === 'menu' && <ProfileMenu sellerId={sellerId} acting={acting} onClose={() => setProfileSheet(null)} onEdit={() => setProfileSheet('edit')} onSwitchSeller={() => setSwitcherOpen(true)} onConsole={() => toSurface('08-seller-console')} onStorefront={() => toSurface('04-storefront')} onTeam={() => selectTab('team')} onCreatorMode={creatorMode && memberAccount && onCreatorMode ? () => onCreatorMode(memberAccount) : undefined} />}
       {profileSheet === 'edit' && <EditProfileSheet sellerId={sellerId} onClose={() => setProfileSheet(null)} />}
       {switcherOpen && <SellerSwitcher current={sellerId} onClose={() => setSwitcherOpen(false)} onSelect={id => { setSwitcherOpen(false); if (id !== sellerId) onSwitchSeller(id) }} />}
     </div>

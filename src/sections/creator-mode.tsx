@@ -1,0 +1,440 @@
+// CRE-MOBILE-01 (Batch 29E): Creator mode, the fourth ordinary Mobile App acting context (ADU-CRE-01 p.3, p.6). The SAME ordinary Account switches into
+// it from its existing account experience (Buyer You tab, Seller Companion profile menu); there is no second login. Offered only to an Account whose
+// Creator profile is APPROVED, or SUSPENDED (read-only, with a notice). Four tabs: Home, Promotions, Analytics, You. No Creator Console, inbox, DMs,
+// comments, Stories, entertainment posts, Reels or follower-growth tools; no Orders, payment, revenue or commission content (Creator mode shows in the
+// current MVP, FDA-131). Every control calls the shared action layer (admission.ts, promotions.ts) through the Creator store; nothing is decided here.
+// Marketplace dataset only (the legacy dataset has no Creator data).
+import { useState, type ReactNode } from 'react'
+import { Button } from '../components/ui/Button'
+import { Textarea } from '../components/ui/Input'
+import { useCreators } from '../creator/store'
+import { creatorOf, linksOf, currentPolicy, PROVIDER_LABEL } from '../creator/admission'
+import { pinned, profileOrder, promotionsOf, revisionOf, statusOf, REASON_LABEL, type CreatorAction } from '../creator/promotions'
+import { creatorCan } from '../creator/rules'
+import { CREATOR_DATA, creatorImageUrl } from '../creator/data'
+import { PROMOTION_STATES, type CreatorProfile, type Promotion, type PromotionState, type Provider } from '../creator/types'
+import { isoAt } from '../simulation/clock'
+import { INDEX, OPERATIONS } from '../marketplace/import'
+import { setSelectedSeller } from '../selected-seller'
+import { companionActions } from '../companion-session'
+import { initials } from '../demo-data'
+import { BottomNav, IconChart, IconGrid, IconHome, IconUser, PhoneFrame, Pic } from './ShellHelpers'
+import { CreatorBadge, STATE_LABEL, SimulatedAuthorization, Result } from './creator-application'
+
+type Tab = 'home' | 'promotions' | 'analytics' | 'you'
+export interface ModeSwitch { key: 'buyer' | 'seller'; label: string; go: () => void }
+type Msg = { ok: boolean; text: string } | null
+
+export const PROMOTION_STATE_LABEL: Record<PromotionState, string> = { DRAFT: 'Draft', PENDING_SELLER: 'Waiting for Seller', SCHEDULED: 'Scheduled', ACTIVE: 'Active', PRIVATE: 'Private', EXPIRED: 'Expired', RESTRICTED: 'Restricted', ARCHIVED: 'Archived' }
+const STATE_TONE: Record<PromotionState, string> = { DRAFT: 'bg-surface-raised text-text-secondary', PENDING_SELLER: 'bg-info-bg text-info', SCHEDULED: 'bg-info-bg text-info', ACTIVE: 'bg-success-bg text-success', PRIVATE: 'bg-warning-bg text-warning', EXPIRED: 'bg-surface-raised text-text-muted', RESTRICTED: 'bg-danger-bg text-danger', ARCHIVED: 'bg-surface-raised text-text-muted' }
+const CONSENT_LABEL: Record<string, string> = { OFFICIAL_PARTNERSHIP: 'Official partnership', INDEPENDENT_RECOMMENDATION: 'Independent recommendation', SELF_PROMOTION: 'Self-promotion' }
+const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
+/** Market-local (Africa/Addis_Ababa, +03:00) dates exactly as recorded; the prototype never reads the device clock or time zone. */
+const day = (iso: string) => `${Number(iso.slice(8, 10))} ${MONTHS[Number(iso.slice(5, 7)) - 1]} ${iso.slice(0, 4)}`
+const dayTime = (iso: string) => `${day(iso)}, ${iso.slice(11, 16)} EAT`
+const fmt = (n: number) => n.toLocaleString('en-US')
+const sellerName = (id: string) => INDEX.seller.get(id)?.name ?? id
+
+/** The Creator profile that may enter Creator mode: APPROVED, or SUSPENDED (read-only). Pre-approval and closed profiles get the application only. */
+export const modeCreator = (creators: readonly CreatorProfile[], account: string | undefined) => {
+  const c = account ? creators.find(x => x.account_id === account) : undefined
+  return c && (c.state === 'APPROVED' || c.state === 'SUSPENDED') ? c : undefined
+}
+/** Whether this ordinary Account is offered Creator mode (false on the legacy dataset). */
+export function useCreatorModeAvailable(account: string | undefined): boolean {
+  const store = useCreators()
+  return !!store && !!modeCreator(store.state.creators, account)
+}
+
+/** The phone in Creator mode, for whichever surface the Account switched from. */
+export function CreatorPhone({ account, label, switches, toolbar }: { account: string; label: string; switches: ModeSwitch[]; toolbar?: ReactNode }) {
+  const store = useCreators()
+  return (
+    <PhoneFrame label={label} clock={isoAt(store?.state.now ?? 0).slice(11, 16)} toolbar={toolbar}>
+      <CreatorApp account={account} switches={switches} />
+    </PhoneFrame>
+  )
+}
+
+export function CreatorApp({ account, switches }: { account: string; switches: ModeSwitch[] }) {
+  const store = useCreators()
+  const [tab, setTab] = useState<Tab>('home')
+  if (!store) return null
+  const creator = modeCreator(store.state.creators, account)
+  if (!creator) {
+    // Closed from the You tab (or never eligible): no Creator mode, only the way back to the other modes of the same Account.
+    const c = creatorOf(store.state, account)
+    return (
+      <div className="flex flex-1 flex-col justify-center gap-3 p-6 text-center" data-creator-mode="unavailable">
+        <h2 className="font-display text-xl font-semibold">Creator mode is not available</h2>
+        <p className="text-sm leading-relaxed text-text-secondary">{c ? `This Account's Creator profile is ${STATE_LABEL[c.state].toLowerCase()}. Creator mode opens only for an approved Creator profile; the application lives in the Buyer You tab.` : 'This Account has no Creator profile. Apply from the Buyer You tab.'}</p>
+        {switches.map(m => <Button key={m.key} variant="secondary" onClick={m.go} data-mode-switch={m.key}>Switch to {m.label}</Button>)}
+      </div>
+    )
+  }
+  const suspended = creator.state === 'SUSPENDED'
+  const titles: Record<Tab, string> = { home: 'Home', promotions: 'Promotions', analytics: 'Analytics', you: 'You' }
+  return (
+    <div className="relative flex flex-1 flex-col overflow-hidden" data-creator-mode={creator.state} data-creator-id={creator.creator_id} data-creator-tab={tab}>
+      <header className="flex h-14 flex-shrink-0 items-center justify-between gap-2 border-b border-border px-4">
+        <h1 className="font-display text-xl font-semibold">{titles[tab]}</h1>
+        <span className="truncate rounded-full bg-brand-muted px-2.5 py-1 text-[11px] font-semibold text-brand-dark">Creator mode · {creator.handle}</span>
+      </header>
+      <div className="flex-1 overflow-y-auto p-4">
+        {suspended && <p role="status" data-creator-suspended className="mb-4 rounded-xl bg-danger-bg p-3 text-xs leading-relaxed text-text-primary">Your Creator profile is suspended. Your Promotions and public profile are hidden from Buyers and you can't change them. Your Buyer and Seller accounts are not affected.</p>}
+        {tab === 'home' && <HomeTab creator={creator} onTab={setTab} />}
+        {tab === 'promotions' && <PromotionsTab account={account} creator={creator} />}
+        {tab === 'analytics' && <AnalyticsTab creator={creator} />}
+        {tab === 'you' && <YouTab account={account} creator={creator} switches={switches} />}
+      </div>
+      <BottomNav
+        items={[
+          { key: 'home', label: 'Home', icon: <IconHome size={22} /> },
+          { key: 'promotions', label: 'Promotions', icon: <IconGrid size={22} /> },
+          { key: 'analytics', label: 'Analytics', icon: <IconChart size={22} /> },
+          { key: 'you', label: 'You', icon: <IconUser size={22} /> },
+        ]}
+        active={tab}
+        onSelect={key => setTab(key as Tab)}
+      />
+    </div>
+  )
+}
+
+function Label({ children }: { children: ReactNode }) {
+  return <h2 className="mb-2 mt-6 text-xs font-semibold uppercase tracking-wider text-text-muted first:mt-0">{children}</h2>
+}
+function Portrait({ creator, size }: { creator: CreatorProfile; size: 'sm' | 'lg' }) {
+  // No Creator portraits exist yet (CRE-DATA-01): the labelled initials placeholder; never a Seller photo.
+  return (
+    <span data-creator-portrait={creatorImageUrl(creator.portrait_asset_id) ? 'photo' : 'placeholder'} className={`flex flex-shrink-0 items-center justify-center rounded-full bg-brand-muted font-display font-bold text-brand-dark ${size === 'lg' ? 'h-20 w-20 text-2xl' : 'h-14 w-14 text-lg'}`}>
+      <Pic src={creatorImageUrl(creator.portrait_asset_id) ?? undefined} alt={`${creator.display_name}, portrait`}><span role="img" aria-label={`${creator.display_name}: portrait not supplied yet`}>{initials(creator.display_name)}</span></Pic>
+    </span>
+  )
+}
+function SyntheticNote() {
+  return <p data-synthetic className="mt-2 rounded-lg bg-warning-bg p-2 text-[11px] leading-snug text-text-primary">{CREATOR_DATA?.analytics.label}. Counts are actions, not unique people, and never sales.</p>
+}
+
+/** Totals of the synthetic baseline over every week of the dataset, for one Creator's Promotions (non-financial counts only). */
+function totalsFor(creatorId: string, promotionIds: readonly string[]) {
+  const a = CREATOR_DATA!.analytics
+  const rows = a.promotion_weekly.filter(w => promotionIds.includes(w.promotion_id))
+  const sum = (k: 'detail_views' | 'product_clicks' | 'scene_clicks' | 'seller_arrivals' | 'phone_taps' | 'website_taps' | 'social_taps' | 'address_taps') => rows.reduce((n, r) => n + r[k], 0)
+  return {
+    profile_visits: a.creator_weekly.filter(w => w.creator_id === creatorId).reduce((n, w) => n + w.profile_visits, 0),
+    detail_views: sum('detail_views'), product_clicks: sum('product_clicks'), scene_clicks: sum('scene_clicks'), seller_arrivals: sum('seller_arrivals'),
+    external_taps: sum('phone_taps') + sum('website_taps') + sum('social_taps') + sum('address_taps'),
+  }
+}
+const METRICS = [
+  ['profile_visits', 'Profile visits'], ['detail_views', 'Promotion detail views'], ['product_clicks', 'Product clicks'], ['scene_clicks', 'Scene clicks'],
+  ['seller_arrivals', 'Validated Seller arrivals'], ['external_taps', 'External contact taps'],
+] as const
+
+// ---------- Home ----------
+function HomeTab({ creator, onTab }: { creator: CreatorProfile; onTab: (t: Tab) => void }) {
+  const { state, world } = useCreators()!
+  const promos = promotionsOf(state, creator.creator_id)
+  const status = new Map(promos.map(p => [p.promotion_id, statusOf(state, world, p)]))
+  const title = (p: Promotion) => revisionOf(state, p)?.title ?? p.promotion_id
+  const pending = state.consents.filter(c => c.creator_id === creator.creator_id && c.status === 'REQUESTED')
+  const scheduled = promos.filter(p => status.get(p.promotion_id)!.state === 'SCHEDULED').sort((a, b) => Date.parse(a.start_at) - Date.parse(b.start_at))
+  const issues = [
+    ...promos.filter(p => { const s = status.get(p.promotion_id)!; return s.state === 'RESTRICTED' || (s.state === 'PRIVATE' && !s.reasons.includes('OWNER_WITHDRAWN')) })
+      .map(p => { const s = status.get(p.promotion_id)!; return { key: p.promotion_id, text: `${title(p)}: ${s.state === 'RESTRICTED' ? 'restricted by Adulis moderation' : s.reasons.map(r => REASON_LABEL[r] ?? r).join('; ')}` } }),
+    ...linksOf(state, creator.creator_id).filter(l => l.status === 'REAUTH_REQUIRED').map(l => ({ key: l.link_id, text: `${PROVIDER_LABEL[l.provider]} ${l.handle}: authorize again to keep it verified` })),
+  ]
+  const totals = totalsFor(creator.creator_id, promos.map(p => p.promotion_id))
+  return (
+    <div data-creator-home>
+      <div className="flex items-center gap-3">
+        <Portrait creator={creator} size="sm" />
+        <div className="min-w-0">
+          <div className="break-words font-display text-xl font-semibold">{creator.display_name}</div>
+          <div className="text-sm text-text-muted">{creator.handle} · {creator.market}</div>
+        </div>
+      </div>
+      <Label>Verification and status</Label>
+      <div data-creator-status={creator.state} className="rounded-xl bg-surface-raised p-3 text-sm">
+        <div className="flex items-center justify-between gap-2"><span className="font-semibold">Creator profile</span><span className="rounded-full bg-surface px-2.5 py-1 text-xs font-semibold">{STATE_LABEL[creator.state]}</span></div>
+        {creator.approved_at && <p className="mt-1 text-xs text-text-muted">Approved {day(creator.approved_at)} under {creator.policy_version}</p>}
+      </div>
+      {creatorCan(creator.account_id, creator, 'SHOW_BADGE').allowed && <div className="mt-2"><CreatorBadge /></div>}
+
+      <Label>Promotions</Label>
+      <div className="grid grid-cols-4 gap-1.5" data-promotion-summary>
+        {PROMOTION_STATES.map(s => (
+          <button key={s} type="button" onClick={() => onTab('promotions')} data-summary={s} className="min-h-14 rounded-xl bg-surface-raised px-1.5 py-2 text-center">
+            <span className="block font-display text-lg font-semibold">{promos.filter(p => status.get(p.promotion_id)!.state === s).length}</span>
+            <span className="block text-[10px] leading-tight text-text-muted">{PROMOTION_STATE_LABEL[s]}</span>
+          </button>
+        ))}
+      </div>
+
+      <Label>Pending Seller decisions</Label>
+      <ul data-pending-decisions className="flex flex-col gap-2">
+        {pending.length === 0 && <li className="text-sm text-text-muted">No requests waiting for a Seller.</li>}
+        {pending.map(c => {
+          const own = world.ownerAccounts(c.seller_id).includes(creator.account_id)
+          const p = promos.find(x => x.promotion_id === c.promotion_id)
+          return (
+            <li key={c.consent_id} data-pending={c.promotion_id} className="rounded-xl bg-surface-raised p-3 text-sm">
+              <span className="block font-semibold">{p ? title(p) : c.promotion_id}</span>
+              <span className="block text-xs text-text-muted">Waiting for {sellerName(c.seller_id)} · {CONSENT_LABEL[c.type]} · requested {day(c.requested_at)}</span>
+              {own && <span className="mt-1 block text-xs text-text-secondary" data-own-seller>You own this Seller. Decide it in Seller mode as its Owner, never from Creator mode.</span>}
+            </li>
+          )
+        })}
+      </ul>
+
+      <Label>Upcoming scheduled publications</Label>
+      <ul data-upcoming className="flex flex-col gap-2">
+        {scheduled.length === 0 && <li className="text-sm text-text-muted">Nothing scheduled.</li>}
+        {scheduled.map(p => <li key={p.promotion_id} data-upcoming-item={p.promotion_id} className="rounded-xl bg-surface-raised p-3 text-sm"><span className="block font-semibold">{title(p)}</span><span className="block text-xs text-text-muted">Starts {dayTime(p.start_at)}{p.expires_at ? ` · ends ${dayTime(p.expires_at)}` : ' · permanent'}</span></li>)}
+      </ul>
+
+      <Label>Action required</Label>
+      <ul data-issues className="flex flex-col gap-2">
+        {issues.length === 0 && <li className="text-sm text-text-muted">Nothing needs your attention.</li>}
+        {issues.map(i => <li key={i.key} data-issue={i.key} className="rounded-xl border border-warning bg-warning-bg p-3 text-xs leading-relaxed text-text-primary">{i.text}</li>)}
+      </ul>
+
+      <Label>Referral performance · all {CREATOR_DATA!.analytics.weeks.length} weeks</Label>
+      <dl data-referral-summary className="grid grid-cols-2 gap-2">
+        {METRICS.map(([k, label]) => <div key={k} className="rounded-xl bg-surface-raised p-3"><dt className="text-[10px] font-semibold uppercase tracking-wider text-text-muted">{label}</dt><dd className="font-display text-lg font-semibold" data-metric={k}>{fmt(totals[k])}</dd></div>)}
+      </dl>
+      <SyntheticNote />
+    </div>
+  )
+}
+
+// ---------- Promotions ----------
+function PromotionsTab({ account, creator }: { account: string; creator: CreatorProfile }) {
+  const store = useCreators()!
+  const { state, world } = store
+  const [filter, setFilter] = useState<PromotionState | 'ALL'>('ALL')
+  const [msg, setMsg] = useState<Msg>(null)
+  const [confirm, setConfirm] = useState<string | null>(null)
+  const [authoring, setAuthoring] = useState<string | null>(null)
+  const run = (a: CreatorAction) => { const r = store.act(a); setMsg({ ok: r.ok, text: r.message }); setConfirm(null) }
+  const manage = creatorCan(account, creator, 'PUBLISH_PROMOTION').allowed
+  const draft = creatorCan(account, creator, 'CREATE_DRAFT_PROMOTION').allowed
+  const promos = promotionsOf(state, creator.creator_id)
+  const status = new Map(promos.map(p => [p.promotion_id, statusOf(state, world, p)]))
+  // Pinned first in profile order, then the newest start first.
+  const ordered = [...pinned(state, creator.creator_id), ...promos.filter(p => p.pin_rank === null).sort((a, b) => Date.parse(b.start_at) - Date.parse(a.start_at))]
+  const shown = ordered.filter(p => filter === 'ALL' || status.get(p.promotion_id)!.state === filter)
+  const chip = (key: PromotionState | 'ALL', label: string, n: number) => <button key={key} type="button" aria-pressed={filter === key} data-filter={key} onClick={() => setFilter(key)} className={`min-h-9 flex-shrink-0 rounded-full px-3 text-xs font-semibold ${filter === key ? 'bg-brand text-on-brand' : 'bg-surface-raised text-text-secondary'}`}>{label} {n}</button>
+  const small = 'min-h-9 rounded-lg border border-border px-2.5 text-xs font-semibold'
+  return (
+    <div data-creator-promotions>
+      {draft && <Button style={{ width: '100%' }} onClick={() => setAuthoring('new')} data-new-promotion>New Promotion</Button>}
+      <div className="-mx-4 mt-3 flex gap-1.5 overflow-x-auto px-4 pb-1" role="group" aria-label="Filter Promotions by state">
+        {chip('ALL', 'All', promos.length)}
+        {PROMOTION_STATES.map(s => chip(s, PROMOTION_STATE_LABEL[s], promos.filter(p => status.get(p.promotion_id)!.state === s).length))}
+      </div>
+      <Result msg={msg} />
+      <ul className="mt-3 flex flex-col gap-2">
+        {shown.length === 0 && <li className="text-sm text-text-muted">No Promotions in this state.</li>}
+        {shown.map(p => {
+          const s = status.get(p.promotion_id)!
+          const rev = revisionOf(state, p)
+          const consent = state.consents.filter(c => c.promotion_id === p.promotion_id && c.status !== 'SUPERSEDED').at(-1)
+          const business = rev?.target_kind === 'EXTERNAL_BUSINESS' ? `${rev.external?.business_name} · Seller doesn't have an account on Adulis` : rev?.registered ? `${sellerName(rev.registered.seller_id)}${consent ? ` · ${CONSENT_LABEL[consent.type]}` : ''}` : '—'
+          return (
+            <li key={p.promotion_id} data-promotion={p.promotion_id} data-state={s.state} data-pin={p.pin_rank ?? ''} className="rounded-xl bg-surface-raised p-3">
+              <div className="flex items-start justify-between gap-2">
+                <span className="min-w-0"><span className="block break-words text-sm font-semibold">{rev?.title ?? p.promotion_id}</span><span className="block text-xs text-text-muted">{business}</span></span>
+                <span className={`flex-shrink-0 rounded-full px-2 py-0.5 text-[11px] font-semibold ${STATE_TONE[s.state]}`}>{PROMOTION_STATE_LABEL[s.state]}</span>
+              </div>
+              <p className="mt-1 text-xs text-text-muted">{p.pin_rank !== null && <span className="font-semibold text-brand-text" data-pinned>Pinned {p.pin_rank} · </span>}From {dayTime(p.start_at)} · {p.expires_at ? `until ${dayTime(p.expires_at)}` : 'permanent'}</p>
+              {s.reasons.length > 0 && <p data-reasons={s.reasons.join(' ')} className="mt-1 text-xs text-text-secondary">Why it isn't public: {s.reasons.map(r => REASON_LABEL[r] ?? r).join('; ')}.</p>}
+              {s.state === 'RESTRICTED' && <p data-reasons="RESTRICTED" className="mt-1 text-xs text-text-secondary">Restricted by Adulis moderation. It cannot be restored from here.</p>}
+              {s.state === 'PENDING_SELLER' && <p className="mt-1 text-xs text-text-secondary">The Seller has not decided yet.</p>}
+              {manage && confirm !== p.promotion_id && (
+                <div className="mt-2 flex flex-wrap gap-1.5">
+                  {p.pin_rank === null && ['ACTIVE', 'SCHEDULED', 'PRIVATE'].includes(s.state) && <button type="button" className={small} data-act="PIN" onClick={() => run({ type: 'PIN', account, promotion_id: p.promotion_id })}>Pin</button>}
+                  {p.pin_rank !== null && p.pin_rank > 1 && <button type="button" className={small} data-act="PIN_UP" onClick={() => run({ type: 'PIN_UP', account, promotion_id: p.promotion_id })}>Move up</button>}
+                  {p.pin_rank !== null && <button type="button" className={small} data-act="UNPIN" onClick={() => run({ type: 'UNPIN', account, promotion_id: p.promotion_id })}>Unpin</button>}
+                  {['ACTIVE', 'SCHEDULED', 'PRIVATE'].includes(s.state) && !p.withdrawn_at && <button type="button" className={small} data-act="WITHDRAW" onClick={() => run({ type: 'WITHDRAW', account, promotion_id: p.promotion_id })}>Withdraw</button>}
+                  {s.state === 'PRIVATE' && <button type="button" className={small} data-act="REPUBLISH" onClick={() => run({ type: 'REPUBLISH', account, promotion_id: p.promotion_id })}>Revalidate and republish</button>}
+                  {(s.state === 'DRAFT' || s.state === 'PENDING_SELLER') && <button type="button" className={small} data-act="EDIT" onClick={() => setAuthoring(p.promotion_id)}>Edit</button>}
+                  {s.state !== 'ARCHIVED' && s.state !== 'RESTRICTED' && <button type="button" className={`${small} text-danger`} data-act="ARCHIVE" onClick={() => setConfirm(p.promotion_id)}>Archive…</button>}
+                </div>
+              )}
+              {confirm === p.promotion_id && (
+                <div className="mt-2 rounded-lg bg-danger-bg p-2 text-xs" data-confirm-archive>
+                  <p>Archive this Promotion? It leaves your profile and can't be made public again in this prototype.{s.state === 'PENDING_SELLER' ? ' The open Seller request is withdrawn.' : ''}</p>
+                  <div className="mt-2 flex gap-2"><Button size="sm" variant="destructive" onClick={() => run({ type: 'ARCHIVE', account, promotion_id: p.promotion_id })}>Archive</Button><Button size="sm" variant="tertiary" onClick={() => setConfirm(null)}>Keep it</Button></div>
+                </div>
+              )}
+            </li>
+          )
+        })}
+      </ul>
+      {authoring && (
+        // Seam for Batch 29F (PROM-001): the Promotion editor (images, original post, one business, targets, disclosure, start, expiry or permanent) replaces this sheet.
+        <div className="absolute inset-0 z-40 flex flex-col justify-end bg-black/40" role="dialog" aria-modal="true" aria-label="Promotion editor" data-authoring-seam={authoring} onClick={() => setAuthoring(null)}>
+          <div className="rounded-t-2xl bg-surface p-5" onClick={e => e.stopPropagation()}>
+            <h2 className="font-display text-lg font-semibold">{authoring === 'new' ? 'New Promotion' : 'Edit Promotion'}</h2>
+            <p className="mt-2 text-sm leading-relaxed text-text-secondary">Creating, editing and scheduling Promotions (photos, the original TikTok or Instagram post, one Seller or external business, tagged Products or Scenes, disclosure, start and end dates) is the next prototype step. Nothing was changed.</p>
+            <Button variant="tertiary" style={{ marginTop: 12 }} onClick={() => setAuthoring(null)}>Close</Button>
+          </div>
+        </div>
+      )}
+    </div>
+  )
+}
+
+// ---------- Analytics ----------
+function AnalyticsTab({ creator }: { creator: CreatorProfile }) {
+  const { state } = useCreators()!
+  const a = CREATOR_DATA!.analytics
+  const promos = promotionsOf(state, creator.creator_id)
+  const totals = totalsFor(creator.creator_id, promos.map(p => p.promotion_id))
+  const weekly = a.weeks.map(w => ({ ...w, visits: a.creator_weekly.find(x => x.creator_id === creator.creator_id && x.week_start === w.start)?.profile_visits ?? 0 }))
+  const top = Math.max(1, ...weekly.map(w => w.visits))
+  const perPromotion = promos.map(p => ({ p, t: totalsFor('', [p.promotion_id]) })).filter(x => x.t.detail_views > 0).sort((x, y) => y.t.detail_views - x.t.detail_views)
+  return (
+    <div data-creator-analytics>
+      <p data-freshness className="text-xs leading-relaxed text-text-secondary">Weeks {day(a.weeks[0].start)} to {day(a.weeks.at(-1)!.end)} · metric version {a.metric_version} · a fixed baseline, not live measurement.</p>
+      <SyntheticNote />
+      <Label>Overview</Label>
+      <dl className="grid grid-cols-2 gap-2">
+        {METRICS.map(([k, label]) => <div key={k} className="rounded-xl bg-surface-raised p-3"><dt className="text-[10px] font-semibold uppercase tracking-wider text-text-muted">{label}</dt><dd className="font-display text-lg font-semibold" data-analytics-metric={k}>{fmt(totals[k])}</dd></div>)}
+      </dl>
+      <Label>Profile visits by week</Label>
+      <ul className="flex flex-col gap-1.5" data-weekly>
+        {weekly.map(w => (
+          <li key={w.start} className="flex items-center gap-2 text-xs" data-week={w.start}>
+            <span className="w-14 flex-shrink-0 text-text-muted">{day(w.start).slice(0, -5)}</span>
+            <span className="h-2.5 flex-1 overflow-hidden rounded-full bg-surface-raised"><span className="block h-full rounded-full bg-brand" style={{ width: `${(w.visits / top) * 100}%` }} /></span>
+            <span className="w-10 flex-shrink-0 text-right font-semibold">{fmt(w.visits)}</span>
+          </li>
+        ))}
+      </ul>
+      <Label>By Promotion</Label>
+      <ul className="flex flex-col gap-2" data-per-promotion>
+        {perPromotion.length === 0 && <li className="text-sm text-text-muted">No Promotion activity in this period.</li>}
+        {perPromotion.map(({ p, t }) => <li key={p.promotion_id} data-promotion-metrics={p.promotion_id} className="rounded-xl bg-surface-raised p-3 text-xs"><span className="block text-sm font-semibold">{revisionOf(state, p)?.title ?? p.promotion_id}</span><span className="block text-text-muted">{fmt(t.detail_views)} detail views · {fmt(t.product_clicks)} Product clicks · {fmt(t.scene_clicks)} Scene clicks · {fmt(t.seller_arrivals)} Seller arrivals · {fmt(t.external_taps)} external taps</span></li>)}
+      </ul>
+      {/* Seam for Batch 29H (CRE-ATTR-01): date ranges, time series, CSV and printable PDF exports replace this note. */}
+      <div className="mt-4 rounded-xl border border-border p-3 text-xs text-text-secondary" data-export-seam>
+        <span className="block font-semibold text-text-primary">Export</span>
+        CSV and printable PDF reports, date ranges and individual Promotion trends arrive with referral analytics. No revenue, Order or commission figures are ever shown here.
+      </div>
+    </div>
+  )
+}
+
+// ---------- You ----------
+function YouTab({ account, creator, switches }: { account: string; creator: CreatorProfile; switches: ModeSwitch[] }) {
+  const store = useCreators()!
+  const { state, world } = store
+  const [bio, setBio] = useState(creator.bio)
+  const [msg, setMsg] = useState<Msg>(null)
+  const [authorize, setAuthorize] = useState<Provider | null>(null)
+  const [closing, setClosing] = useState(false)
+  const [copied, setCopied] = useState(false)
+  const run = (a: CreatorAction) => { const r = store.act(a); setMsg({ ok: r.ok, text: r.message }); return r }
+  const editable = creatorCan(account, creator, 'PUBLIC_PROFILE').allowed
+  const links = linksOf(state, creator.creator_id).filter(l => l.status !== 'REVOKED')
+  const live = profileOrder(state, world, creator.creator_id)
+  // ADU-CRE-01 p.7 proposed public route on the existing Storefront origin (domain OPEN); it resolves once public Creator profiles exist (Batch 29G).
+  const shareUrl = `${location.origin}/c/${creator.public_slug}`
+  const copy = async () => { try { await navigator.clipboard.writeText(shareUrl); setCopied(true) } catch { setCopied(false) } }
+  return (
+    <div data-creator-you>
+      <div className="flex items-center gap-4">
+        <Portrait creator={creator} size="lg" />
+        <div className="min-w-0">
+          <div className="break-words font-display text-2xl font-semibold" data-creator-name>{creator.display_name}</div>
+          <div className="text-sm text-text-muted">{creator.handle}</div>
+          <div className="text-[11px] text-text-muted">Portrait not supplied yet</div>
+        </div>
+      </div>
+      <Label>Bio</Label>
+      {editable ? (
+        <div className="flex flex-col gap-2" data-bio-editor>
+          <Textarea label="Short bio" rows={3} value={bio} maxLength={280} onChange={e => setBio(e.target.value)} />
+          <Button variant="secondary" onClick={() => run({ type: 'EDIT_PROFILE', account, display_name: creator.display_name, bio })}>Save bio</Button>
+          <p className="text-[11px] text-text-muted">Your Creator name changes only through Adulis review.</p>
+        </div>
+      ) : <p className="rounded-xl bg-surface-raised p-3 text-sm text-text-secondary" data-bio>{creator.bio || 'No bio.'}</p>}
+
+      <Label>Connected social identities</Label>
+      <ul className="flex flex-col gap-2">
+        {links.length === 0 && <li className="text-sm text-text-muted">None connected.</li>}
+        {links.map(l => (
+          <li key={l.link_id} data-creator-link={l.provider_subject_id} data-link-status={l.status} className="flex items-start justify-between gap-2 rounded-xl bg-surface-raised p-3">
+            <span className="min-w-0"><span className="block text-sm font-semibold">{PROVIDER_LABEL[l.provider]} · {l.handle}</span><span className="block text-xs text-text-muted">{fmt(l.follower_snapshot.count)} followers · {l.status === 'VERIFIED' ? 'Verified (simulated)' : l.status === 'REAUTH_REQUIRED' ? 'Authorize again' : l.status.toLowerCase()}</span></span>
+            {editable && <button type="button" onClick={() => run({ type: 'UNLINK', account, link_id: l.link_id })} className="min-h-11 flex-shrink-0 px-2 text-xs font-semibold text-danger">Disconnect</button>}
+          </li>
+        ))}
+      </ul>
+      {editable && <div className="mt-2 grid grid-cols-2 gap-2">{(currentPolicy(state)?.supported_providers ?? []).map(p => <Button key={p} variant="secondary" onClick={() => { setMsg(null); setAuthorize(p) }}>Connect {PROVIDER_LABEL[p]}</Button>)}</div>}
+      <Result msg={msg} />
+
+      <Label>Public profile preview</Label>
+      <div data-profile-preview className="rounded-xl border border-border p-3">
+        <div className="flex items-center gap-3"><Portrait creator={creator} size="sm" /><span className="min-w-0"><span className="block font-semibold">{creator.display_name}</span><span className="block text-xs text-text-muted">Creator · {creator.handle}</span></span></div>
+        {creatorCan(account, creator, 'SHOW_BADGE').allowed && <div className="mt-2"><CreatorBadge /></div>}
+        {creator.bio && <p className="mt-2 text-sm text-text-secondary">{creator.bio}</p>}
+        <p className="mt-2 text-xs text-text-muted">{links.filter(l => l.status === 'VERIFIED').map(l => `${PROVIDER_LABEL[l.provider]} ${l.handle}`).join(' · ') || 'No verified links'}</p>
+        <ol className="mt-2 flex flex-col gap-1 text-xs" data-preview-promotions>
+          {!editable && <li className="text-text-muted">Hidden from Buyers while the profile is suspended.</li>}
+          {editable && live.length === 0 && <li className="text-text-muted">No public Promotions.</li>}
+          {editable && live.map(p => <li key={p.promotion_id} data-preview-item={p.promotion_id}>{p.pin_rank !== null ? `Pinned · ` : ''}{revisionOf(state, p)?.title}</li>)}
+        </ol>
+        <p className="mt-2 text-[11px] text-text-muted">Preview only. Public Creator profiles open to Buyers in a later prototype step.</p>
+      </div>
+
+      <Label>Share</Label>
+      {editable ? (
+        <div data-creator-share className="rounded-xl bg-surface-raised p-3 text-xs">
+          <span className="block break-all font-mono text-text-primary">{shareUrl}</span>
+          <Button size="sm" variant="secondary" style={{ marginTop: 8 }} onClick={copy}>{copied ? 'Link copied' : 'Copy link'}</Button>
+          <p className="mt-2 text-[11px] text-text-muted">For your TikTok or Instagram bio, where those platforms allow a link.</p>
+        </div>
+      ) : <p className="text-sm text-text-muted">Sharing is off while the profile is suspended.</p>}
+
+      <Label>Account settings</Label>
+      <div className="flex flex-col gap-2" data-account-settings>
+        <p className="text-xs text-text-muted">One ordinary Account ({account}). Buyer, Seller and Creator permissions stay separate; switching mode never signs you in again.</p>
+        {switches.map(m => <Button key={m.key} variant="secondary" onClick={m.go} data-mode-switch={m.key}>Switch to {m.label}</Button>)}
+        {closing
+          ? <div className="rounded-xl bg-danger-bg p-3 text-sm"><p>Close your Creator profile? Your connected identities are disconnected; your Buyer and Seller accounts stay as they are.</p><div className="mt-2 flex gap-2"><Button size="sm" variant="destructive" onClick={() => { run({ type: 'CLOSE', account }); setClosing(false) }}>Close Creator profile</Button><Button size="sm" variant="tertiary" onClick={() => setClosing(false)}>Keep it</Button></div></div>
+          : <button type="button" onClick={() => setClosing(true)} className="min-h-11 text-left text-xs font-semibold text-danger">Close Creator profile…</button>}
+      </div>
+      {authorize && <SimulatedAuthorization provider={authorize} account={account} handle={creator.handle} onClose={() => setAuthorize(null)} onPick={id => { const r = run({ type: 'LINK', account, provider: authorize, ...id }); if (r.ok) setAuthorize(null) }} msg={msg} />}
+    </div>
+  )
+}
+
+// ---------- the prototype testing entry (section 13-creator, no sidebar entry) ----------
+/**
+ * Prototype-only: opens Creator mode as any Account that holds a Creator profile (the fixture Creators have no Buyer identity in the dataset, FDA-138).
+ * Entered from the Prototype Guide's role launcher and the marketplace Master Demo. The Account selector above the phone is not product UI.
+ */
+export default function MobileCreator({ onNavigate }: { onNavigate: (section: string) => void }) {
+  const store = useCreators()
+  const [account, setAccount] = useState('AC-CRT-01')
+  if (!store) return <div className="p-8 text-sm text-text-secondary" data-creator-mode="legacy">Creator mode needs the marketplace dataset; the legacy regression environment has no Creator data.</div>
+  const creator = creatorOf(store.state, account)
+  // An Account that also owns a Seller can switch to that Seller in Seller mode (the Companion), acting as its Owner: an independent permission context.
+  const owner = OPERATIONS.team_members.find(m => m.account_id === account && m.relationship_type === 'OWNERSHIP')
+  const switches: ModeSwitch[] = owner ? [{ key: 'seller', label: `Seller mode · ${sellerName(owner.seller_id)}`, go: () => { setSelectedSeller(owner.seller_id); companionActions.actAs(owner.seller_id, owner.member_id); onNavigate('06-seller-companion') } }] : []
+  const toolbar = (
+    <div className="prototype-switch mb-3 flex max-w-full flex-wrap items-center justify-center gap-2" role="group" aria-label="Prototype navigation, not production UI">
+      <span className="font-mono text-[10px] font-semibold uppercase tracking-wider text-text-muted">PROTOTYPE NAVIGATION — NOT PRODUCTION UI</span>
+      <label className="inline-flex items-center gap-1.5 text-xs font-semibold text-text-secondary">
+        <span>Account</span>
+        <select aria-label="Creator account (prototype)" data-creator-account value={account} onChange={e => setAccount(e.target.value)} className="h-8 max-w-[14rem] rounded-md border border-border bg-surface px-2 text-xs font-semibold text-text-primary">
+          {store.state.creators.map(c => <option key={c.account_id} value={c.account_id}>{c.display_name} · {STATE_LABEL[c.state]}</option>)}
+        </select>
+      </label>
+    </div>
+  )
+  return <CreatorPhone key={account} account={account} label={`MOBILE APP · CREATOR MODE · ${(creator?.display_name ?? account).toUpperCase()}`} switches={switches} toolbar={toolbar} />
+}

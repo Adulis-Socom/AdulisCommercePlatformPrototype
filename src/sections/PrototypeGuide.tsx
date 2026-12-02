@@ -992,6 +992,19 @@ const ROLE_ENTRIES = [
     accent: '#5B3FAF',
     dark: '#3B2080',
   },
+  // CRE-MOBILE-01: the prototype testing entry for Creator mode (marketplace dataset only). In the app, the same Account switches to it from the
+  // Buyer You tab or the Seller Companion profile menu.
+  ...(isLegacy ? [] : [{
+    role: 'Creator',
+    action: 'View as Creator',
+    persona: 'Mekdes · Style Notes (fictional Creator)',
+    description: 'Creator mode: Home, Promotions, Analytics and You. Choose any Creator Account above the phone, including the Seller Owner who is also a Creator.',
+    section: '13-creator' as const,
+    icon: '✨',
+    bg: 'var(--color-info-bg)',
+    accent: 'var(--color-info)',
+    dark: 'var(--color-info)',
+  }]),
   {
     role: 'Seller Console',
     action: 'Open Seller Console',

@@ -29,6 +29,7 @@ import { findTaxonomy } from '../demo-data/taxonomy'
 import { EditorialContents, EditorialLanding, resolveView } from './editorial-discovery'
 import { InstallPrompt, PublicShareSheet, UnavailableView } from './storefront-public'
 import { CreatorApplication, useCreatorEntry } from './creator-application'
+import { CreatorPhone, useCreatorModeAvailable } from './creator-mode'
 import { buyerAccount } from '../creator/admission'
 import { buyerLink, installFromSignIn, installMessage, publicUrl, refinesPage, resolveWebRoute, type PublicLink } from '../public-web'
 import { MAX_OPENED, MAX_SEARCHES, orderedDiscounts, orderedFollowing, orderedLocallyMade, rankedForYou, searchTieBreak, type DiscoverySignals } from '../discovery/rank'
@@ -386,9 +387,12 @@ function itemOf(key: SaveKey): CollectionItem {
  */
 export default function MobileBuyer({ demoTarget }: { demoTarget?: string }) {
   const [account, setAccount] = useState<{ buyer: BuyerId; resume?: Screen }>({ buyer: SURFACE_DEFAULTS.buyer })
+  // CRE-MOBILE-01: the same signed-in Account in Creator mode, in the same phone; switching back returns to the Buyer's You tab.
+  const [creatorMode, setCreatorMode] = useState(false)
+  if (creatorMode) return <CreatorPhone account={buyerAccount(account.buyer)} label={`05 — MOBILE APP · CREATOR MODE · ${shortName(BUYERS[account.buyer].name).toUpperCase()}`} switches={[{ key: 'buyer', label: 'Buyer mode', go: () => { setAccount(a => ({ ...a, resume: 'you' })); setCreatorMode(false) } }]} />
   return (
     <BuyerCtx.Provider value={account.buyer}>
-      <BuyerApp key={account.buyer} demoTarget={demoTarget} buyerId={account.buyer} resume={account.resume} onSwitchAccount={(buyer, resume) => setAccount({ buyer, resume })} />
+      <BuyerApp key={account.buyer} demoTarget={demoTarget} buyerId={account.buyer} resume={account.resume} onSwitchAccount={(buyer, resume) => setAccount({ buyer, resume })} onCreatorMode={() => setCreatorMode(true)} />
     </BuyerCtx.Provider>
   )
 }
@@ -440,7 +444,7 @@ function publicStart(link: PublicLink | undefined, at: Moment): { screen: Screen
   }
 }
 
-function BuyerApp({ demoTarget, buyerId, resume, onSwitchAccount, pub }: { demoTarget?: string; buyerId: BuyerId; resume?: Screen; onSwitchAccount: (buyer: BuyerId, resume: Screen) => void; pub?: PublicContext }) {
+function BuyerApp({ demoTarget, buyerId, resume, onSwitchAccount, onCreatorMode, pub }: { demoTarget?: string; buyerId: BuyerId; resume?: Screen; onSwitchAccount: (buyer: BuyerId, resume: Screen) => void; onCreatorMode?: () => void; pub?: PublicContext }) {
   const BUYER = buyerId
   const storyAt = useStory().moment
   const [start] = useState(() => (pub ? publicStart(pub.link, storyAt) : null))
@@ -1266,6 +1270,7 @@ function BuyerApp({ demoTarget, buyerId, resume, onSwitchAccount, pub }: { demoT
             onChats={() => { setChatsFrom('you'); setScreen('chats') }}
             onNotifications={() => { setNotificationsFrom('you'); setScreen('notifications') }}
             onCreator={() => setScreen('creator-application')}
+            onCreatorMode={onCreatorMode}
           />
         )}
         {shown === 'creator-application' && <><Header title="Creator application" onBack={() => goBack('you')} /><CreatorApplication account={buyerAccount(BUYER)} name={displayName} handle={BUYERS[BUYER].handle ?? BUYER} /></>}
@@ -1661,15 +1666,16 @@ function AccountSelect({ value, onChange, label }: { value: string; onChange: (v
  * (opens the Following list) and their private Collections, then shortcuts to Orders, Purchased Products, Messages and Notifications. Its ••• opens the
  * account menu (PR-006). The marketplace dataset adds the prototype's account selector.
  */
-function YouProfile({ at, name, area, follows, collections, purchased, onSeller, onMenu, onAccount, onPurchased, onOrders, onFollowing, onCollection, onChats, onNotifications, onCreator }: {
+function YouProfile({ at, name, area, follows, collections, purchased, onSeller, onMenu, onAccount, onPurchased, onOrders, onFollowing, onCollection, onChats, onNotifications, onCreator, onCreatorMode }: {
   at: Moment; name: string; area: string | null; follows: readonly SellerId[]; collections: readonly BuyerCollection[]
   /** How many Products the Buyer bought, or null in the Current MVP, which has no purchases to count. */
   purchased: number | null
   onSeller: (id: SellerId) => void; onMenu: () => void; onAccount: (value: string) => void; onPurchased: () => void; onOrders: () => void
-  onFollowing: () => void; onCollection: (id: string) => void; onChats: () => void; onNotifications: () => void; onCreator: () => void
+  onFollowing: () => void; onCollection: (id: string) => void; onChats: () => void; onNotifications: () => void; onCreator: () => void; onCreatorMode?: () => void
 }) {
   const BUYER = useBuyer()
   const creatorState = useCreatorEntry(buyerAccount(BUYER)) // undefined on the legacy dataset: no Creator entry
+  const creatorMode = useCreatorModeAvailable(buyerAccount(BUYER))
   const buyer = BUYERS[BUYER]
   const place = buyer.city ? [buyer.deliveryArea, buyer.city].filter(Boolean).join(', ') : ''
   const count = (n: number, noun: string) => `${n} ${noun}${n === 1 ? '' : 's'}`
@@ -1720,6 +1726,8 @@ function YouProfile({ at, name, area, follows, collections, purchased, onSeller,
         {creatorState !== undefined && (
           <>
             <SectionLabel>Creator</SectionLabel>
+            {/* CRE-MOBILE-01: the mode switch stays in the existing account experience (ADU-CRE-01 p.6); offered only to an approved or suspended Creator. */}
+            {creatorMode && onCreatorMode && <div data-mode-switch="creator" className="mb-2"><MenuRow label="Switch to Creator mode" detail="Same Account · manage your Creator profile and Promotions" onClick={onCreatorMode} /></div>}
             <div data-creator-entry={creatorState ?? 'none'}><MenuRow label={creatorState === null ? 'Apply to become a Creator' : 'Creator application'} detail={creatorState ?? 'Recommend Sellers to your TikTok or Instagram audience'} onClick={onCreator} /></div>
           </>
         )}

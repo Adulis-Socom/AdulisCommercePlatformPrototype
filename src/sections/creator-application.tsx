@@ -1,7 +1,7 @@
 // CRE-IDENTITY-01 (Batch 29D): the Creator application inside the ordinary Mobile App, for the signed-in Account (entry: Buyer You tab). Pre-approval it
 // offers only the application: draft, simulated provider links, submit, reply to an information request, close. No badge, public profile or Promotion
 // before approval. Every control calls the shared action layer (src/creator/admission.ts) through the session store; nothing is decided here.
-// Batch 29E (CRE-MOBILE-01) adds Creator mode itself; it can reuse `CreatorBadge`, `STATE_LABEL` and the store.
+// Batch 29E (CRE-MOBILE-01): Creator mode itself is creator-mode.tsx (reuses `CreatorBadge`, `STATE_LABEL`, `SimulatedAuthorization`, `Result`).
 import { useState } from 'react'
 import { Button } from '../components/ui/Button'
 import { Textarea, TextInput } from '../components/ui/Input'
@@ -69,7 +69,7 @@ export function CreatorApplication({ account, name, handle }: { account: string;
     DRAFT: 'Connect at least one social identity, check your Creator name and submit.',
     PENDING_REVIEW: `Revision ${creator.revision} is waiting for a Founder Operator. It cannot change while it is reviewed.`,
     NEEDS_INFORMATION: 'Adulis asked for more information. Reply below and submit a new revision.',
-    APPROVED: 'Your Creator profile is approved. Creator mode arrives in a later prototype step.',
+    APPROVED: 'Your Creator profile is approved. Switch to Creator mode from the You tab to manage your profile and Promotions.',
     REJECTED: 'This application was not approved. You can prepare and submit a new revision.',
     SUSPENDED: 'Your Creator profile is suspended. Your Buyer account is not affected.',
     CLOSED: 'Your Creator profile is closed. Your Buyer account is not affected.',
@@ -137,7 +137,7 @@ export function CreatorApplication({ account, name, handle }: { account: string;
 }
 
 /** The labelled stand-in for official provider authorization: no sign-in, no credential field, no network. It returns a fictional provider identity. */
-function SimulatedAuthorization({ provider, account, handle, onClose, onPick, msg }: { provider: Provider; account: string; handle: string; onClose: () => void; onPick: (id: { subject: string; handle: string; followers: number }) => void; msg: { ok: boolean; text: string } | null }) {
+export function SimulatedAuthorization({ provider, account, handle, onClose, onPick, msg }: { provider: Provider; account: string; handle: string; onClose: () => void; onPick: (id: { subject: string; handle: string; followers: number }) => void; msg: { ok: boolean; text: string } | null }) {
   const options = simulatedIdentities(account, handle, provider)
   const [pick, setPick] = useState(options[0].subject)
   const chosen = options.find(o => o.subject === pick)!
@@ -163,7 +163,7 @@ function SimulatedAuthorization({ provider, account, handle, onClose, onPick, ms
   )
 }
 
-function Result({ msg }: { msg: { ok: boolean; text: string } | null }) {
+export function Result({ msg }: { msg: { ok: boolean; text: string } | null }) {
   if (!msg) return null
   return <p role={msg.ok ? 'status' : 'alert'} data-creator-result={msg.ok ? 'ok' : 'refused'} className={`mt-3 rounded-lg px-3 py-2 text-xs leading-snug text-text-primary ${msg.ok ? 'bg-success-bg' : 'bg-danger-bg'}`}>{msg.ok ? '' : 'Not done: '}{msg.text}</p>
 }

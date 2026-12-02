@@ -113,7 +113,7 @@ export const FLOW_DEFINITIONS: FlowDefinition[] = [
 ]
 
 /** Marketplace dataset: the guided flows are historical fixtures (Addis Atelier, Nura Glow, Volt House and their Orders), so none is offered here. */
-function MarketplaceDemoNote() {
+function MarketplaceDemoNote({ onNavigate }: { onNavigate?: (section: string) => void }) {
   return (
     <div className="mx-auto max-w-3xl p-8 max-sm:px-4 max-sm:py-6">
       <div className="font-mono text-xs font-semibold uppercase tracking-widest text-brand-text">Presentation starting point</div>
@@ -124,12 +124,19 @@ function MarketplaceDemoNote() {
         <p className="mt-2 text-sm leading-relaxed text-text-primary">The guided demo flows were built on the historical seeded dataset and its Orders. They run in the legacy regression environment, which is this same prototype opened with <span className="font-mono">?dataset=legacy</span>.</p>
         <a href="?dataset=legacy" className="mt-3 inline-block rounded-lg border border-border bg-surface px-3 py-2 text-xs font-semibold text-brand-text">Open the legacy regression environment</a>
       </div>
+      {/* CRE-MOBILE-01: the prototype testing entry for Creator mode (the guided flows are legacy-only, so it is a direct entry, not a flow stage). */}
+      <div className="mt-6 rounded-2xl border border-border bg-surface p-5">
+        <div className="font-mono text-[10px] font-bold uppercase tracking-wider text-text-muted">Prototype testing entry</div>
+        <div className="mt-1 font-display text-xl font-semibold">Creator Mobile Mode</div>
+        <p className="mt-1 text-sm leading-relaxed text-text-secondary">Home, Promotions, Analytics and You for any fictional Creator Account. In the app, an approved Creator switches to it from the Buyer You tab or the Seller Companion profile menu.</p>
+        <Button size="sm" variant="secondary" style={{ marginTop: 12 }} onClick={() => onNavigate?.('13-creator')} data-open-creator-mode>Open Creator mode</Button>
+      </div>
     </div>
   )
 }
 
-export default function DemoFlows({ onStart }: { onStart: (id: FlowId) => void }) {
-  if (!isLegacy) return <MarketplaceDemoNote />
+export default function DemoFlows({ onStart, onNavigate }: { onStart: (id: FlowId) => void; onNavigate?: (section: string) => void }) {
+  if (!isLegacy) return <MarketplaceDemoNote onNavigate={onNavigate} />
   const masterDemo = FLOW_DEFINITIONS.find(flow => flow.id === 'MVP')!
   const supportingFlows = FLOW_DEFINITIONS.filter(flow => !flow.simulation && flow.id !== 'MVP')
   const simulationFlows = FLOW_DEFINITIONS.filter(flow => flow.simulation)

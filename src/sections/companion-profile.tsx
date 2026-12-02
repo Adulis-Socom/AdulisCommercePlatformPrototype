@@ -119,8 +119,10 @@ export function ProfileTab({ sellerId, at, acting, onConsole, onStorefront }: { 
 }
 
 /** The three-dot menu: quick settings (store open, notifications), profile customisation, Seller switch and the surface shortcuts. */
-export function ProfileMenu({ sellerId, acting, onClose, onEdit, onSwitchSeller, onConsole, onStorefront, onTeam }: {
+export function ProfileMenu({ sellerId, acting, onClose, onEdit, onSwitchSeller, onConsole, onStorefront, onTeam, onCreatorMode }: {
   sellerId: SellerId; acting: Acting; onClose: () => void; onEdit: () => void; onSwitchSeller: () => void; onConsole: () => void; onStorefront: () => void; onTeam: () => void
+  /** CRE-MOBILE-01: set only when the acting member's own Account holds an approved or suspended Creator profile. */
+  onCreatorMode?: () => void
 }) {
   const session = useCompanionSession()
   const { simulation } = usePrototypeMode()
@@ -151,6 +153,7 @@ export function ProfileMenu({ sellerId, acting, onClose, onEdit, onSwitchSeller,
           {refused && <NotPermitted decision={refused} />}
           <button type="button" onClick={() => { onClose(); onSwitchSeller() }} className={item}><span>Switch Seller</span><span aria-hidden="true">›</span></button>
           <button type="button" onClick={() => { onClose(); onTeam() }} className={item}><span>Act as a team member</span><span aria-hidden="true">›</span></button>
+          {onCreatorMode && <button type="button" onClick={() => { onClose(); onCreatorMode() }} data-mode-switch="creator" className={item}><span>Switch to Creator mode</span><span aria-hidden="true">›</span></button>}
           <button type="button" onClick={onConsole} className={item}><span>Open Seller Console</span><span aria-hidden="true">›</span></button>
           <button type="button" onClick={onStorefront} disabled={lifecycle !== 'ACTIVE'} className={`${item} disabled:opacity-60`}><span>Open Storefront</span><span aria-hidden="true">›</span></button>
         </div>
