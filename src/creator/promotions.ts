@@ -4,10 +4,13 @@
 // (29I) agree. Authoring (create, edit, schedule, Seller requests) is Batch 29F (PROM-001..003): add its actions here. Sources: ADU-PROM-01 p.6 (pins
 // only order the profile; owner withdraws, unpins or archives; no automatic restoration), p.12 (publish | schedule | withdraw | pin are owner commands with
 // an explicit failure reason), ADU-CRE-01 p.3 (approved and not suspended for publishing). Prototype assumptions: CPD-042..046.
+// Batch 29F (PROM-001/003) adds authoring (authoring.ts, routed below) and makes REPUBLISH publish a new revision (CPD-051).
 import { isoAt } from '../simulation/clock.ts'
 import { applyAdmission, creatorOf, type AdmissionAction, type AdmissionResult, type AdmissionState } from './admission.ts'
-import { creatorCan, eligibilityReasons, promotionStatus, type PromotionStatus, type World } from './rules.ts'
+import { AUTHORING_ACTIONS, applyAuthoring, republish, statusOf, type AuthoringAction } from './authoring.ts'
+import { creatorCan, eligibilityReasons, type World } from './rules.ts'
 import type { Promotion, PromotionRevision } from './types.ts'
+export { statusOf }
 
 export type PromotionAction =
   | { type: 'PIN'; account: string; promotion_id: string }
@@ -18,7 +21,7 @@ export type PromotionAction =
   /** Explicit revalidation of a Private Promotion: it returns only when every current check passes (no automatic restoration, CPD-014). */
   | { type: 'REPUBLISH'; account: string; promotion_id: string }
   | { type: 'ARCHIVE'; account: string; promotion_id: string }
-export type CreatorAction = AdmissionAction | PromotionAction
+export type CreatorAction = AdmissionAction | PromotionAction | AuthoringAction
 const PROMOTION_ACTIONS: readonly string[] = ['PIN', 'UNPIN', 'PIN_UP', 'WITHDRAW', 'REPUBLISH', 'ARCHIVE']
 
 // ---------- reads ----------
@@ -26,11 +29,6 @@ export const promotionsOf = (s: AdmissionState, creatorId: string) => s.promotio
 /** The revision a list shows: the current published one, else the draft. */
 export const revisionOf = (s: AdmissionState, p: Promotion): PromotionRevision | undefined =>
   s.revisions.find(r => r.promotion_id === p.promotion_id && r.revision_no === (p.current_revision ?? p.draft_revision))
-/** THE canonical state, owner-visible reasons and public flag of a Promotion now (rules.ts `promotionStatus`), with Creator state read from this store. */
-export function statusOf(s: AdmissionState, w: World, p: Promotion): PromotionStatus {
-  const creator = s.creators.find(c => c.creator_id === p.creator_id)!
-  return promotionStatus(w, { promotion: p, creator, revisions: s.revisions.filter(r => r.promotion_id === p.promotion_id), consents: s.consents.filter(c => c.promotion_id === p.promotion_id) }, s.now)
-}
 /** Pinned Promotions in profile order (rank 1 first). Pins only order the owner's profile; they never raise discovery entitlement (ADU-PROM-01 p.6). */
 export const pinned = (s: AdmissionState, creatorId: string) => promotionsOf(s, creatorId).filter(p => p.pin_rank !== null).sort((a, b) => a.pin_rank! - b.pin_rank!)
 /** The public profile order: pinned eligible Promotions first, then the other ACTIVE ones, newest start first (ADU-CRE-01 p.7). */
@@ -87,12 +85,14 @@ export function applyPromotion(s: AdmissionState, a: PromotionAction, w: World):
   }
   if (a.type === 'REPUBLISH') {
     if (status.state !== 'PRIVATE') return no('NOT_PRIVATE', `Only a Private Promotion can be revalidated; this one is ${status.state.toLowerCase().replace('_', ' ')}.`)
+    if (promo.draft_revision !== null) return no('DRAFT_OPEN', `You have unpublished changes (revision ${promo.draft_revision}): open Edit and publish them; publishing revalidates too.`)
     const rev = s.revisions.find(r => r.promotion_id === promo.promotion_id && r.revision_no === promo.current_revision && r.status === 'PUBLISHED')!
     const creatorRec = s.creators.find(c => c.creator_id === promo.creator_id)!
     const reasons = eligibilityReasons(w, { promotion: promo, creator: creatorRec, revisions: [rev], consents: s.consents.filter(c => c.promotion_id === promo.promotion_id) }, rev)
     if (reasons.length) return no('NOT_ELIGIBLE', `Still not eligible: ${reasons.map(r => REASON_LABEL[r] ?? r).join('; ')}.`)
-    // The record leaves the sticky PRIVATE state; promotionStatus then derives SCHEDULED or ACTIVE from the time window.
-    return yes(`"${title}" passed every current check and is published again.`, set({ state: 'ACTIVE', private_reason: null, withdrawn_at: null, state_changed_at: at }))
+    // CPD-051: a NEW immutable revision with the same content (the record leaves the sticky PRIVATE state); a registered one carries its unchanged consent.
+    const next = republish(s, promo, at)
+    return yes(`"${title}" passed every current check and is published again as revision ${next.promotions!.find(p => p.promotion_id === promo.promotion_id)!.current_revision}.`, next.promotions!, next)
   }
   // ARCHIVE
   if (status.state === 'ARCHIVED') return no('ALREADY_ARCHIVED', `"${title}" is already archived.`)
@@ -105,7 +105,7 @@ export function applyPromotion(s: AdmissionState, a: PromotionAction, w: World):
 
 /** The one action entry point of the Creator store: admission (admission.ts) or Promotion management (above). */
 export const applyCreator = (s: AdmissionState, a: CreatorAction, w: World): AdmissionResult =>
-  PROMOTION_ACTIONS.includes(a.type) ? applyPromotion(s, a as PromotionAction, w) : applyAdmission(s, a as AdmissionAction)
+  PROMOTION_ACTIONS.includes(a.type) ? applyPromotion(s, a as PromotionAction, w) : AUTHORING_ACTIONS.includes(a.type) ? applyAuthoring(s, a as AuthoringAction, w) : applyAdmission(s, a as AdmissionAction)
 
 /** Owner-facing wording of the canonical Private reasons (ADU-PROM-01 p.7). */
 export const REASON_LABEL: Record<string, string> = {

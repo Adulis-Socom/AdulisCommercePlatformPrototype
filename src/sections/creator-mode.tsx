@@ -20,6 +20,7 @@ import { companionActions } from '../companion-session'
 import { initials } from '../demo-data'
 import { BottomNav, IconChart, IconGrid, IconHome, IconUser, PhoneFrame, Pic } from './ShellHelpers'
 import { CreatorBadge, STATE_LABEL, SimulatedAuthorization, Result } from './creator-application'
+import { PromotionEditor } from './creator-promotion-editor'
 
 type Tab = 'home' | 'promotions' | 'analytics' | 'you'
 export interface ModeSwitch { key: 'buyer' | 'seller'; label: string; go: () => void }
@@ -241,7 +242,7 @@ function PromotionsTab({ account, creator }: { account: string; creator: Creator
           const s = status.get(p.promotion_id)!
           const rev = revisionOf(state, p)
           const consent = state.consents.filter(c => c.promotion_id === p.promotion_id && c.status !== 'SUPERSEDED').at(-1)
-          const business = rev?.target_kind === 'EXTERNAL_BUSINESS' ? `${rev.external?.business_name} · Seller doesn't have an account on Adulis` : rev?.registered ? `${sellerName(rev.registered.seller_id)}${consent ? ` · ${CONSENT_LABEL[consent.type]}` : ''}` : '—'
+          const business = rev?.target_kind === 'EXTERNAL_BUSINESS' ? `${rev.external?.business_name} · Seller doesn't have an account on Adulis.` : rev?.registered ? `${sellerName(rev.registered.seller_id)}${consent ? ` · ${CONSENT_LABEL[consent.type]}` : ''}` : '—'
           return (
             <li key={p.promotion_id} data-promotion={p.promotion_id} data-state={s.state} data-pin={p.pin_rank ?? ''} className="rounded-xl bg-surface-raised p-3">
               <div className="flex items-start justify-between gap-2">
@@ -252,15 +253,17 @@ function PromotionsTab({ account, creator }: { account: string; creator: Creator
               {s.reasons.length > 0 && <p data-reasons={s.reasons.join(' ')} className="mt-1 text-xs text-text-secondary">Why it isn't public: {s.reasons.map(r => REASON_LABEL[r] ?? r).join('; ')}.</p>}
               {s.state === 'RESTRICTED' && <p data-reasons="RESTRICTED" className="mt-1 text-xs text-text-secondary">Restricted by Adulis moderation. It cannot be restored from here.</p>}
               {s.state === 'PENDING_SELLER' && <p className="mt-1 text-xs text-text-secondary">The Seller has not decided yet.</p>}
-              {manage && confirm !== p.promotion_id && (
+              {p.current_revision !== null && <p className="mt-1 text-[11px] text-text-muted" data-revision={p.current_revision}>Published revision {p.current_revision}{p.draft_revision !== null ? (state.consents.some(c => c.promotion_id === p.promotion_id && c.revision_no === p.draft_revision && c.status === 'REQUESTED') ? ` · revision ${p.draft_revision} waiting for the Seller` : ` · unpublished changes (revision ${p.draft_revision})`) : ''}</p>}
+              {(manage || draft) && confirm !== p.promotion_id && (
                 <div className="mt-2 flex flex-wrap gap-1.5">
-                  {p.pin_rank === null && ['ACTIVE', 'SCHEDULED', 'PRIVATE'].includes(s.state) && <button type="button" className={small} data-act="PIN" onClick={() => run({ type: 'PIN', account, promotion_id: p.promotion_id })}>Pin</button>}
-                  {p.pin_rank !== null && p.pin_rank > 1 && <button type="button" className={small} data-act="PIN_UP" onClick={() => run({ type: 'PIN_UP', account, promotion_id: p.promotion_id })}>Move up</button>}
-                  {p.pin_rank !== null && <button type="button" className={small} data-act="UNPIN" onClick={() => run({ type: 'UNPIN', account, promotion_id: p.promotion_id })}>Unpin</button>}
-                  {['ACTIVE', 'SCHEDULED', 'PRIVATE'].includes(s.state) && !p.withdrawn_at && <button type="button" className={small} data-act="WITHDRAW" onClick={() => run({ type: 'WITHDRAW', account, promotion_id: p.promotion_id })}>Withdraw</button>}
-                  {s.state === 'PRIVATE' && <button type="button" className={small} data-act="REPUBLISH" onClick={() => run({ type: 'REPUBLISH', account, promotion_id: p.promotion_id })}>Revalidate and republish</button>}
-                  {(s.state === 'DRAFT' || s.state === 'PENDING_SELLER') && <button type="button" className={small} data-act="EDIT" onClick={() => setAuthoring(p.promotion_id)}>Edit</button>}
-                  {s.state !== 'ARCHIVED' && s.state !== 'RESTRICTED' && <button type="button" className={`${small} text-danger`} data-act="ARCHIVE" onClick={() => setConfirm(p.promotion_id)}>Archive…</button>}
+                  {manage && p.pin_rank === null && ['ACTIVE', 'SCHEDULED', 'PRIVATE'].includes(s.state) && <button type="button" className={small} data-act="PIN" onClick={() => run({ type: 'PIN', account, promotion_id: p.promotion_id })}>Pin</button>}
+                  {manage && p.pin_rank !== null && p.pin_rank > 1 && <button type="button" className={small} data-act="PIN_UP" onClick={() => run({ type: 'PIN_UP', account, promotion_id: p.promotion_id })}>Move up</button>}
+                  {manage && p.pin_rank !== null && <button type="button" className={small} data-act="UNPIN" onClick={() => run({ type: 'UNPIN', account, promotion_id: p.promotion_id })}>Unpin</button>}
+                  {manage && ['ACTIVE', 'SCHEDULED', 'PRIVATE'].includes(s.state) && !p.withdrawn_at && <button type="button" className={small} data-act="WITHDRAW" onClick={() => run({ type: 'WITHDRAW', account, promotion_id: p.promotion_id })}>Withdraw</button>}
+                  {manage && s.state === 'PRIVATE' && p.draft_revision === null && <button type="button" className={small} data-act="REPUBLISH" onClick={() => run({ type: 'REPUBLISH', account, promotion_id: p.promotion_id })}>Revalidate and republish</button>}
+                  {/* PROM-001: any Promotion that is not archived or restricted can be edited; a published one gets a new revision on publish. */}
+                  {s.state !== 'ARCHIVED' && s.state !== 'RESTRICTED' && <button type="button" className={small} data-act="EDIT" onClick={() => { setMsg(null); setAuthoring(p.promotion_id) }}>Edit</button>}
+                  {manage && s.state !== 'ARCHIVED' && s.state !== 'RESTRICTED' && <button type="button" className={`${small} text-danger`} data-act="ARCHIVE" onClick={() => setConfirm(p.promotion_id)}>Archive…</button>}
                 </div>
               )}
               {confirm === p.promotion_id && (
@@ -273,16 +276,7 @@ function PromotionsTab({ account, creator }: { account: string; creator: Creator
           )
         })}
       </ul>
-      {authoring && (
-        // Seam for Batch 29F (PROM-001): the Promotion editor (images, original post, one business, targets, disclosure, start, expiry or permanent) replaces this sheet.
-        <div className="absolute inset-0 z-40 flex flex-col justify-end bg-black/40" role="dialog" aria-modal="true" aria-label="Promotion editor" data-authoring-seam={authoring} onClick={() => setAuthoring(null)}>
-          <div className="rounded-t-2xl bg-surface p-5" onClick={e => e.stopPropagation()}>
-            <h2 className="font-display text-lg font-semibold">{authoring === 'new' ? 'New Promotion' : 'Edit Promotion'}</h2>
-            <p className="mt-2 text-sm leading-relaxed text-text-secondary">Creating, editing and scheduling Promotions (photos, the original TikTok or Instagram post, one Seller or external business, tagged Products or Scenes, disclosure, start and end dates) is the next prototype step. Nothing was changed.</p>
-            <Button variant="tertiary" style={{ marginTop: 12 }} onClick={() => setAuthoring(null)}>Close</Button>
-          </div>
-        </div>
-      )}
+      {authoring && <PromotionEditor account={account} creator={creator} promotionId={authoring} onClose={m => { setAuthoring(null); if (m) setMsg({ ok: true, text: m }) }} />}
     </div>
   )
 }

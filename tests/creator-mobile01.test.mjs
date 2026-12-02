@@ -86,9 +86,11 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 
     t.ck('Archive PRM-006: Archived, no further actions', (await promo('PRM-006').getAttribute('data-state')) === 'ARCHIVED' && await promo('PRM-006').locator('[data-act]').count() === 0)
     t.ck('a Restricted or archived Promotion offers no Archive', await promo('PRM-010').locator('[data-act="ARCHIVE"]').count() === 0)
     await frame().locator('[data-new-promotion]').click(); await settle(200)
-    t.ck('New Promotion opens the authoring entry (completed by PROM-001), inside the phone, changing nothing', await frame().locator('[data-authoring-seam="new"]').count() === 1 && /Nothing was changed/.test(await frame().locator('[data-authoring-seam]').innerText()))
-    await inside('[data-authoring-seam] > div', 'authoring sheet'); await shot('02-promotions')
-    await frame().locator('[data-authoring-seam]').getByRole('button', { name: 'Close' }).click(); await settle(200)
+    // 29F (PROM-001) replaced the 29E authoring seam with the editor (covered in depth by prom001.test.mjs); closing it changes nothing.
+    t.ck('New Promotion opens the Promotion editor inside the phone', await frame().locator('[data-promotion-editor="new"]').count() === 1)
+    await inside('[data-promotion-editor]', 'Promotion editor'); await shot('02-promotions')
+    await frame().locator('[data-promotion-editor]').getByRole('button', { name: 'Close', exact: true }).click(); await settle(200)
+    t.ck('closing the editor without saving creates nothing', await frame().locator('[data-promotion]').count() === 10)
     await tab('Home')
     t.ck('Home follows the store: PRM-006 left Pending Seller decisions and the Archived count is 2', await home().locator('[data-pending="PRM-006"]').count() === 0 && (await home().locator('[data-summary="ARCHIVED"] span').first().innerText()).trim() === '2')
 

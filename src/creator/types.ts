@@ -34,7 +34,8 @@ export const IMAGE_STATES = ['READY', 'PROCESSING', 'REJECTED'] as const
 export type ImageState = (typeof IMAGE_STATES)[number]
 export const CASE_TARGETS = ['CREATOR_PROFILE', 'PROMOTION', 'SOCIAL_IDENTITY', 'EXTERNAL_BUSINESS_CLAIM'] as const
 export const CASE_REASONS = ['IMPERSONATION', 'FRAUDULENT_BUSINESS', 'MISLEADING_PROMOTION', 'PROHIBITED_CONTENT', 'UNAUTHORIZED_BUSINESS_CONTACT', 'INTELLECTUAL_PROPERTY', 'PROVIDER_IDENTITY_CONFLICT', 'CONSENT_REVOCATION', 'BUSINESS_CLAIM', 'OTHER'] as const
-export const CASE_OUTCOMES = ['RESTRICT_PROMOTION', 'TEMPORARY_SUPPRESSION', 'SUSPEND_CREATOR', 'REVOKE_CONSENT', 'NO_ACTION'] as const
+/** CONTACT_CORRECTED (29F): an audited Operator safety correction of external business contact data (ADU-PROM-01 p.5, PROM-D03). */
+export const CASE_OUTCOMES = ['RESTRICT_PROMOTION', 'TEMPORARY_SUPPRESSION', 'SUSPEND_CREATOR', 'REVOKE_CONSENT', 'NO_ACTION', 'CONTACT_CORRECTED'] as const
 export const SOURCE_SURFACES = ['CREATOR_PROFILE', 'PROMOTION_DETAIL', 'PROMOTION_DISCOVERY', 'SEARCH', 'FOLLOWING', 'COLLECTION', 'SHARED_LINK', 'FYP'] as const
 export type SourceSurface = (typeof SOURCE_SURFACES)[number]
 
@@ -89,6 +90,8 @@ export interface PromotionRevision {
   registered: { seller_id: string; targets: RegisteredTarget[] } | null
   external: ExternalBusiness | null
   images: PromotionImage[]; disclosure: Disclosure; authored_at: string
+  /** PROM-001 (29F): the publication window this revision was authored / published with (absent on the 29C fixtures, whose window is the Promotion's). */
+  window?: { start_at: string; expires_at: string | null }
   /** FNV-1a of the canonical content (`revisionHash`): a published payload is immutable, so the hash must keep matching. */
   content_hash: string
 }
@@ -107,6 +110,8 @@ export interface Consent {
   type: ConsentType; status: ConsentState; requested_at: string; requester_context: 'CREATOR'
   decided_at: string | null; decision_actor: string | null; decision_context: 'SELLER' | null
   agreed_from: string; agreed_until: string | null; reason: string | null; version: number
+  /** 29F (CPD-048): a copy-only revision keeps the Seller's decision; the new record names the consent it was carried from. */
+  carried_from?: string
 }
 
 export interface ModerationCase {

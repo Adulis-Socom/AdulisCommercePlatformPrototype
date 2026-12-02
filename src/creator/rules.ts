@@ -11,7 +11,8 @@ const t = (iso: string) => Date.parse(iso)
 // ---------- immutable revisions ----------
 /** Deterministic FNV-1a (32-bit, hex) of a revision's canonical content. Published revisions are immutable (ADU-PROM-01 p.6, p.11). */
 export function revisionHash(r: Omit<PromotionRevision, 'content_hash' | 'status'>): string {
-  const canonical = JSON.stringify([r.promotion_id, r.revision_no, r.title, r.description, r.source, r.target_kind, r.registered, r.external, r.images, r.disclosure, r.authored_at])
+  // The 29F window joins the hash only when present, so every 29C fixture hash stays valid.
+  const canonical = JSON.stringify([r.promotion_id, r.revision_no, r.title, r.description, r.source, r.target_kind, r.registered, r.external, r.images, r.disclosure, r.authored_at, ...(r.window ? [r.window] : [])])
   let h = 0x811c9dc5
   for (let i = 0; i < canonical.length; i++) { h ^= canonical.charCodeAt(i); h = Math.imul(h, 0x01000193) >>> 0 }
   return h.toString(16).padStart(8, '0')
@@ -73,6 +74,8 @@ export interface World {
   /** The ordinary Accounts holding the OWNERSHIP relationship of a Seller. */
   ownerAccounts(sellerId: string): string[]
   member(memberId: string): SrcTeamMember | undefined
+  /** 29F: the registered Seller with exactly this name (case-insensitive), so a known Seller is never promoted as an unregistered business (ADU-PROM-01 p.3). */
+  sellerNamed?(name: string): string | undefined
 }
 /** The World of the supplied marketplace records. 29F passes effective records (live.ts) through the same interface. */
 export function worldFromMarketplace(cat: { sellers: SrcSeller[]; products: SrcProduct[]; scenes: SrcScene[] }, members: readonly SrcTeamMember[]): World {
@@ -85,6 +88,7 @@ export function worldFromMarketplace(cat: { sellers: SrcSeller[]; products: SrcP
     marketActive: m => markets.has(m),
     ownerAccounts: id => members.filter(m => m.seller_id === id && m.relationship_type === 'OWNERSHIP').map(m => m.account_id),
     member: id => byMember.get(id),
+    sellerNamed: name => cat.sellers.find(s => s.name.trim().toLowerCase() === name.trim().toLowerCase())?.seller_id,
   }
 }
 
@@ -109,6 +113,13 @@ export function targetProblems(w: World, rev: Pick<PromotionRevision, 'registere
 const SAFE_URL = /^https:\/\/[a-z0-9.-]+\.[a-z]{2,}(\/[^\s"'<>]*)?$/i
 /** Outbound links: https only, a plain host (so no credentials or port tricks), no script schemes, no whitespace or markup (ADU-PROM-01 p.13). */
 export const isSafeOutboundUrl = (url: string): boolean => SAFE_URL.test(url)
+/** CPD-049: the original post's hosts per provider (the real domains and the fixtures' simulated ones). Stored as text only: never fetched, embedded or played. */
+export const PROVIDER_HOSTS: Record<'TIKTOK' | 'INSTAGRAM', readonly string[]> = {
+  TIKTOK: ['tiktok.com', 'www.tiktok.com', 'm.tiktok.com', 'vm.tiktok.com', 'sim-tiktok.example'],
+  INSTAGRAM: ['instagram.com', 'www.instagram.com', 'sim-instagram.example'],
+}
+/** An already published TikTok or Instagram post (ADU-PROM-01 p.3): a safe https link on that provider's own host. */
+export const sourceUrlOk = (provider: 'TIKTOK' | 'INSTAGRAM', url: string): boolean => isSafeOutboundUrl(url) && PROVIDER_HOSTS[provider].includes(new URL(url).hostname.toLowerCase())
 const PHONE = /^\+\d[\d ]{7,17}$/
 const EXTERNAL_KEYS = ['business_name', 'phones', 'website', 'address', 'social_links', 'contact_created_at', 'last_contact_edit_at']
 const REGISTERED_ID = /\bDS-\d{2}(-[PS]\d{2})?\b/
@@ -137,7 +148,7 @@ export function addCalendarMonth(iso: string): string {
 export const contactEditAllowed = (ext: ExternalBusiness, nowIso: string): boolean => ext.last_contact_edit_at === null || t(nowIso) >= t(addCalendarMonth(ext.last_contact_edit_at))
 
 // ---------- consent scope (ADU-PROM-01 p.4) ----------
-const sameTargets = (a: readonly RegisteredTarget[], b: readonly RegisteredTarget[]) => {
+export const sameTargets = (a: readonly RegisteredTarget[], b: readonly RegisteredTarget[]) => {
   const k = (x: readonly RegisteredTarget[]) => x.map(y => `${y.type}:${y.id}`).sort().join()
   return k(a) === k(b)
 }
