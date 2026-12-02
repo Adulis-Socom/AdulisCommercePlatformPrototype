@@ -95,6 +95,8 @@ export interface BuyerSession {
   /** FR-023: the Buyer's own phone number (canonical +251 form), set in Edit Profile after a simulated verification. Per Buyer; never shared. */
   phone?: string
   liked?: string[]; hidden?: string[]; hiddenScenes?: string[]; seenStories?: string[]
+  /** CRE-DISCOVERY-01: Follow / Unfollow of Creators and Like / Unlike of Promotions over the Buyer's seeded ones (Creator fixtures): true = on now, false = undone. */
+  creatorFollows?: Record<string, boolean>; promotionLikes?: Record<string, boolean>
 }
 export const buyerKey = (mode: 'mvp' | 'isolated', buyer: string) => `${DATASET}|${mode}|${buyer}`
 /** The Buyer's stored session. The dataset's primary Buyer also reads the three top-level fields earlier sessions kept (buyerCart, buyerCollections, buyerSaved). */

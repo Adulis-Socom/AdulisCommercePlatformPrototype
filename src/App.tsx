@@ -19,7 +19,7 @@ import { PrototypeModeProvider, SimulationBadge } from './prototype-mode'
 import { SellerWorkspaceProvider } from './seller-workspace'
 import { SimulationProvider } from './simulation/store'
 import { CreatorProvider } from './creator/store'
-import { parsePublicLink, publicUrl, type PublicLink } from './public-web'
+import { parsePublicLink, parsePublicPath, publicUrl, type PublicLink } from './public-web'
 
 export type SectionKey =
   | '00-guide'
@@ -134,7 +134,15 @@ function useThemeLabClearOfWebsiteHeader(slot: RefObject<HTMLDivElement | null>,
 
 export default function App() {
   // WEB-002: a shared public link (`?surface=storefront&seller=…`) opens that public surface, once; choosing any section from the sidebar drops it.
-  const [publicLink, setPublicLink] = useState(() => parsePublicLink(location.search))
+  const [publicLink, setPublicLink] = useState(() => {
+    const link = parsePublicLink(location.search)
+    if (link) return link
+    // CRE-DISCOVERY-01: a short Creator / Promotion path (`/c/<slug>[/p/<slug>]`, the Creator's Share link) opens the public Buyer on that view; the
+    // address is rewritten to the app's own route so refresh and Back work like every other public page (idempotent, so StrictMode's double call is harmless).
+    const short = parsePublicPath(location.pathname, import.meta.env.BASE_URL)
+    if (short) history.replaceState(null, '', publicUrl(short, { origin: location.origin, pathname: import.meta.env.BASE_URL, search: location.search }))
+    return short
+  })
   const [active, setActive] = useState<SectionKey>(publicLink ? (publicLink.surface === 'home' ? '03-website' : publicLink.surface === 'web' ? '12-web-app' : '04-storefront') : '10-demo-flows')
   const [sidebarOpen, setSidebarOpen] = useState(true)
   const [journey, setJourney] = useState<{ id: FlowId; stage: number } | null>(null)

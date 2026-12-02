@@ -110,7 +110,7 @@ export function CreatorApp({ account, switches }: { account: string; switches: M
 function Label({ children }: { children: ReactNode }) {
   return <h2 className="mb-2 mt-6 text-xs font-semibold uppercase tracking-wider text-text-muted first:mt-0">{children}</h2>
 }
-function Portrait({ creator, size }: { creator: CreatorProfile; size: 'sm' | 'lg' }) {
+export function Portrait({ creator, size }: { creator: CreatorProfile; size: 'sm' | 'lg' }) {
   // No Creator portraits exist yet (CRE-DATA-01): the labelled initials placeholder; never a Seller photo.
   return (
     <span data-creator-portrait={creatorImageUrl(creator.portrait_asset_id) ? 'photo' : 'placeholder'} className={`flex flex-shrink-0 items-center justify-center rounded-full bg-brand-muted font-display font-bold text-brand-dark ${size === 'lg' ? 'h-20 w-20 text-2xl' : 'h-14 w-14 text-lg'}`}>
@@ -443,8 +443,8 @@ function YouTab({ account, creator, switches }: { account: string; creator: Crea
   const editable = creatorCan(account, creator, 'PUBLIC_PROFILE').allowed
   const links = linksOf(state, creator.creator_id).filter(l => l.status !== 'REVOKED')
   const live = profileOrder(state, world, creator.creator_id)
-  // ADU-CRE-01 p.7 proposed public route on the existing Storefront origin (domain OPEN); it resolves once public Creator profiles exist (Batch 29G).
-  const shareUrl = `${location.origin}/c/${creator.public_slug}`
+  // ADU-CRE-01 p.7 proposed public route on the existing origin (domain OPEN). CRE-DISCOVERY-01: it opens the public Creator profile (App.tsx parsePublicPath).
+  const shareUrl = `${location.origin}${import.meta.env.BASE_URL}c/${creator.public_slug}`
   const copy = async () => { try { await navigator.clipboard.writeText(shareUrl); setCopied(true) } catch { setCopied(false) } }
   return (
     <div data-creator-you>
@@ -489,7 +489,7 @@ function YouTab({ account, creator, switches }: { account: string; creator: Crea
           {editable && live.length === 0 && <li className="text-text-muted">No public Promotions.</li>}
           {editable && live.map(p => <li key={p.promotion_id} data-preview-item={p.promotion_id}>{p.pin_rank !== null ? `Pinned · ` : ''}{revisionOf(state, p)?.title}</li>)}
         </ol>
-        <p className="mt-2 text-[11px] text-text-muted">Preview only. Public Creator profiles open to Buyers in a later prototype step.</p>
+        <p className="mt-2 text-[11px] text-text-muted">Preview only. Buyers see your public profile through your Share link and in Search.</p>
       </div>
 
       <Label>Share</Label>

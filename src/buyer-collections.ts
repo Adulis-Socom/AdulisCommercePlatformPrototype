@@ -1,4 +1,5 @@
-// BUYER-FIX-02: the Buyer's private Collections as plain data and pure rules. A Collection holds Save keys ("product:ID" / "post:ID"); the default
+// BUYER-FIX-02: the Buyer's private Collections as plain data and pure rules. A Collection holds Save keys ("product:ID" / "post:ID", and since
+// CRE-DISCOVERY-01 "promotion:ID", an independent target type: a Promotion is never a Product or Scene save); the default
 // "Saved" Collection always exists and can be neither renamed nor deleted. Nothing here reads a Product or Scene: an item whose record is gone stays in
 // its Collection (shown as unavailable by the screens) until the Buyer removes it.
 export interface BuyerCollection { id: string; name: string; isDefault: boolean; items: string[] }
@@ -67,8 +68,9 @@ export const isSaved = (list: readonly BuyerCollection[], key: string) => list.s
 export const collectionsOf = (list: readonly BuyerCollection[], key: string) => list.filter(c => c.items.includes(key))
 
 /** Items of a Collection split by kind, in the order saved. */
-export function split(c: BuyerCollection): { products: string[]; posts: string[] } {
-  return { products: c.items.filter(k => k.startsWith('product:')).map(k => k.slice('product:'.length)), posts: c.items.filter(k => k.startsWith('post:')).map(k => k.slice('post:'.length)) }
+export function split(c: BuyerCollection): { products: string[]; posts: string[]; promotions: string[] } {
+  const of = (prefix: string) => c.items.filter(k => k.startsWith(prefix)).map(k => k.slice(prefix.length))
+  return { products: of('product:'), posts: of('post:'), promotions: of('promotion:') }
 }
 
 /** Sessions that stored the earlier "saved changes" map: apply it on top of the seed (true adds to the default Collection, false removes everywhere). */
@@ -89,7 +91,7 @@ export function normalize(raw: unknown): BuyerCollection[] | null {
     const c = item as Partial<BuyerCollection>
     if (typeof c.id !== 'string' || seen.has(c.id)) continue
     seen.add(c.id)
-    list.push({ id: c.id, name: typeof c.name === 'string' && c.name.trim() ? clean(c.name).slice(0, MAX_COLLECTION_NAME) : 'Collection', isDefault: c.isDefault === true, items: Array.isArray(c.items) ? [...new Set(c.items.filter((k): k is string => typeof k === 'string' && /^(product|post):.+/.test(k)))] : [] })
+    list.push({ id: c.id, name: typeof c.name === 'string' && c.name.trim() ? clean(c.name).slice(0, MAX_COLLECTION_NAME) : 'Collection', isDefault: c.isDefault === true, items: Array.isArray(c.items) ? [...new Set(c.items.filter((k): k is string => typeof k === 'string' && /^(product|post|promotion):.+/.test(k)))] : [] })
   }
   return ensureDefault(list.map((c, i, all) => (c.isDefault && all.findIndex(x => x.isDefault) !== i ? { ...c, isDefault: false } : c)))
 }

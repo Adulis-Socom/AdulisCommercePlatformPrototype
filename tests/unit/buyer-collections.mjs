@@ -36,7 +36,8 @@ ck('removing from one Collection leaves it in the other', C.isSaved(C.removeItem
 ck('unsave removes it from every Collection', !C.isSaved(C.unsave(a.list, 'post:S1'), 'post:S1'))
 ck('adding to a Collection that is gone is a no-op', !C.add(seed, 'COL-NOPE', 'product:P9').added)
 ck('an unavailable (unknown) item key is kept and removable', C.removeItem(C.add(seed, 'COL-A', 'product:GONE').list, 'COL-A', 'product:GONE').find(c => c.id === 'COL-A').items.every(k => k !== 'product:GONE'))
-ck('split separates Products and Scenes in saved order', JSON.stringify(C.split(seed[0])) === JSON.stringify({ products: ['P1'], posts: ['S1'] }))
+// CRE-DISCOVERY-01: split() also returns saved Promotions (an independent target type); none in this seed.
+ck('split separates Products and Scenes in saved order', JSON.stringify(C.split(seed[0])) === JSON.stringify({ products: ['P1'], posts: ['S1'], promotions: [] }))
 
 // legacy and normalisation
 const legacy = C.applyLegacySaves(seed, { 'product:P9': true, 'post:S1': false })

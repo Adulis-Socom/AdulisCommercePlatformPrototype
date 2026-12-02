@@ -1,4 +1,4 @@
-import { createContext, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react'
+import { Fragment, createContext, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react'
 import { Button } from '../components/ui/Button'
 import { PhoneInput, SearchInput, Select, Textarea, TextInput } from '../components/ui/Input'
 import { BuyerChat } from './buyer-chat'
@@ -33,6 +33,12 @@ import { CreatorPhone, useCreatorModeAvailable } from './creator-mode'
 import { buyerAccount } from '../creator/admission'
 import { buyerLink, installFromSignIn, installMessage, publicUrl, refinesPage, resolveWebRoute, type PublicLink } from '../public-web'
 import { MAX_OPENED, MAX_SEARCHES, orderedDiscounts, orderedFollowing, orderedLocallyMade, rankedForYou, searchTieBreak, type DiscoverySignals } from '../discovery/rank'
+import { DEFAULT_PLACEMENT, placeCreatorAttributions, type PlacementLead } from '../discovery/creator-placement'
+import { useCreators, type CreatorStore } from '../creator/store'
+import { CREATOR_DATA } from '../creator/data'
+import { creatorBySlug, followedPromotions, followingFeed, onReferral, promotionBySlug, promotionSaveKey, referralSeam, sceneLeads, searchCreators, searchPromotions, type PublicPromotion, type ReferralSeam } from '../creator/discovery'
+import type { CreatorProfile, SourceSurface } from '../creator/types'
+import { CreatorProfileView, CreatorRow, FollowingPromotion, ForYouAttribution, ForYouExperimentSwitch, PromotionCard, PromotionDetailView, SavedPromotion, sellerName as creatorSellerName, usePromotionTitle } from './buyer-creators'
 import {
   BUYERS, BUYER_IDS, CHATBOTS, CHECKOUT_TESTS, CLAIMS, COLLECTIONS, COLLECTION_IDS, CONTEXT_GROUPS, CONVERSATIONS, CONVERSATION_IDS, COURIERS, DELETION_CONSEQUENCES, DELETION_REASONS, DEMO_CARTS, GENERAL_CONTEXT, GUEST_STATE,
   MARKET, MODERATION_CASES, ORDERS, ORDER_TIMELINES, REVIEWS, REVIEW_IDS, SURFACE_DEFAULTS,
@@ -54,7 +60,7 @@ import { CHECKOUT_PREVIEW_NOTICE, PrototypeModeProvider, SimulationGate, useProt
 type TabKey = 'home' | 'shop' | 'saved' | 'orders' | 'you'
 /** Buyer Home's discovery channels (rule 2.3, specification §7). For You is the FYP; the others aren't synonyms for it. */
 type Channel = 'foryou' | 'following' | 'nearby' | 'discounts' | 'locally-made'
-type SearchTab = 'top' | 'products' | 'posts' | 'sellers'
+type SearchTab = 'top' | 'products' | 'posts' | 'sellers' | 'creators'
 type Screen =
   | 'start' | 'feed' | 'post' | 'product' | 'seller' | 'seller-shop'
   | 'search' | 'saved' | 'collection' | 'seller-cart' | 'multi-cart'
@@ -68,6 +74,8 @@ type Screen =
   | 'unavailable'
   /** CRE-IDENTITY-01: the signed-in Account's Creator application (from You). */
   | 'creator-application'
+  /** CRE-DISCOVERY-01: a public Creator profile and a public Promotion detail (Buyer screens, so the public browser shows them too). */
+  | 'creator' | 'promotion'
   | AccountScreen
 /** The You tab's account screens (refinement PR-006), each reached from its account menu. */
 type AccountScreen = 'following-list' | 'purchased-products' | 'edit-profile' | 'appearance' | 'notification-settings' | 'privacy-security' | 'help-support' | 'delete-account'
@@ -76,7 +84,7 @@ type SettingsScreen = Exclude<AccountScreen, 'following-list'>
 /** A guest browses public content; signing in shows Maya's signed-in state (rules 3.1–3.12, specification §12). */
 type Auth = 'guest' | 'signed-in'
 /** A Save target: a Product Post or a whole Scene Post (rule 2.5), never one standing in for the other. */
-type SaveKey = `product:${ProductId}` | `post:${ShoppablePostId}`
+type SaveKey = `product:${ProductId}` | `post:${ShoppablePostId}` | `promotion:${string}`
 /**
  * Where the Buyer was heading when sign-in was required: it resumes after sign-in (rule 3.10, specification §7, §12),
  * including the Home channel and the intended Save or Not Interested.
@@ -89,7 +97,7 @@ type Intent = { screen: Screen; tab?: TabKey; channel?: Channel; then?: 'checkou
  */
 type DiscoverySheet =
   | { kind: 'reviews'; product?: ProductId } | { kind: 'more'; channel?: Channel }
-  | { kind: 'product-reviews'; compose?: ReviewEntitlement } | { kind: 'product-more' } | { kind: 'share'; product?: ProductId; seller?: SellerId }
+  | { kind: 'product-reviews'; compose?: ReviewEntitlement } | { kind: 'product-more' } | { kind: 'share'; product?: ProductId; seller?: SellerId; creator?: string; promotion?: string }
 /**
  * A Review written or edited in this session (PR-005), for the entitlement it uses: transient, on top of DEMO_DATA's
  * Reviews, which never change. Editing replaces it; an entitlement never holds two.
@@ -114,7 +122,7 @@ type ChatEntry = { seller: SellerId; context: MessageContext; from: Screen }
  * BUYER-010: one step of the Buyer's navigation history: the screen the Buyer left and the records it showed. Back pops it, so it returns to the actual
  * origin (Saved > Cart > Back is Saved, whatever else was opened in between). No router and no browser history: it is in-app state only.
  */
-type NavSnap = { screen: Screen; postId: ShoppablePostId; productId: ProductId; sellerId: SellerId; sellerTab: SellerTab; collectionId: string; chat: ChatEntry; orderId: OrderId; orderStage: OrderState; sceneProduct: ProductId | null }
+type NavSnap = { screen: Screen; postId: ShoppablePostId; productId: ProductId; sellerId: SellerId; sellerTab: SellerTab; collectionId: string; chat: ChatEntry; orderId: OrderId; orderStage: OrderState; sceneProduct: ProductId | null; creatorSlug: string; promotionSlug: string }
 /** A payment attempt made in this session, by its PAY- or TESTPAY- reference. Processing until the outcome shows. */
 type Attempt = { ref: string; status: 'Processing' | 'Paid' | 'Failed' }
 /**
@@ -347,7 +355,7 @@ function upcomingClaim(orderId: OrderId, at: Moment): ClaimId | undefined {
  * A Product or Scene picture, or a neutral stand-in showing the record's initials when there is none or it fails to load (ASSET-IMPORT-02: supplied
  * photographs are absent on a clean checkout). `imgClassName` replaces the image's classes (e.g. natural proportions); `onFail` tells the caller.
  */
-function Placeholder({ label, initialsOf, className, dark, photo, pending, imgClassName, onFail }: { label: string; initialsOf?: string; className: string; dark?: boolean; photo?: string; pending?: boolean; imgClassName?: string; onFail?: () => void }) {
+export function Placeholder({ label, initialsOf, className, dark, photo, pending, imgClassName, onFail }: { label: string; initialsOf?: string; className: string; dark?: boolean; photo?: string; pending?: boolean; imgClassName?: string; onFail?: () => void }) {
   const [shown, failed] = usePhoto(photo)
   if (shown) return <img src={shown} alt={label} loading="lazy" decoding="async" {...photoSize(shown)} onError={() => { failed(); onFail?.() }} className={imgClassName ?? `object-cover ${className}`} />
   // BUYER-009: a feed placeholder takes the shape its photo will have (the caller sets an aspect ratio) and says so visibly.
@@ -373,7 +381,15 @@ function saveKeyOf(item: CollectionItem): SaveKey {
 
 /** The seeded Collections of the Buyer (DEMO_DATA) as plain data: the starting point of the ordinary MVP session and of the simulation. */
 function seedCollections(BUYER: BuyerId): BuyerCollection[] {
-  return ensureDefault(COLLECTION_IDS.filter(id => COLLECTIONS[id].owner === BUYER).map(id => ({ id, name: COLLECTIONS[id].name, isDefault: !!COLLECTIONS[id].isDefault, items: COLLECTIONS[id].items.map(saveKeyOf) })))
+  const list = ensureDefault(COLLECTION_IDS.filter(id => COLLECTIONS[id].owner === BUYER).map(id => ({ id, name: COLLECTIONS[id].name, isDefault: !!COLLECTIONS[id].isDefault, items: COLLECTIONS[id].items.map(saveKeyOf) })))
+  // CRE-DISCOVERY-01: the Creator fixtures' Promotion saves of this Buyer, in their own seeded Collection (the default one when it is not seeded).
+  for (const save of CREATOR_DATA?.saves ?? []) {
+    if (save.buyer_id !== BUYER) continue
+    const target = list.find(c => c.id === save.collection_id) ?? list.find(c => c.isDefault)!
+    const key = promotionSaveKey(save.promotion_id)
+    if (!target.items.includes(key)) target.items.push(key)
+  }
+  return list
 }
 
 function itemOf(key: SaveKey): CollectionItem {
@@ -389,10 +405,12 @@ export default function MobileBuyer({ demoTarget }: { demoTarget?: string }) {
   const [account, setAccount] = useState<{ buyer: BuyerId; resume?: Screen }>({ buyer: SURFACE_DEFAULTS.buyer })
   // CRE-MOBILE-01: the same signed-in Account in Creator mode, in the same phone; switching back returns to the Buyer's You tab.
   const [creatorMode, setCreatorMode] = useState(false)
+  // CRE-DISCOVERY-01: the For You Creator placement experiment (prototype control, off by default, CPD-074); kept across account switches.
+  const [fypExperiment, setFypExperiment] = useState(DEFAULT_PLACEMENT.enabled)
   if (creatorMode) return <CreatorPhone account={buyerAccount(account.buyer)} label={`05 — MOBILE APP · CREATOR MODE · ${shortName(BUYERS[account.buyer].name).toUpperCase()}`} switches={[{ key: 'buyer', label: 'Buyer mode', go: () => { setAccount(a => ({ ...a, resume: 'you' })); setCreatorMode(false) } }]} />
   return (
     <BuyerCtx.Provider value={account.buyer}>
-      <BuyerApp key={account.buyer} demoTarget={demoTarget} buyerId={account.buyer} resume={account.resume} onSwitchAccount={(buyer, resume) => setAccount({ buyer, resume })} onCreatorMode={() => setCreatorMode(true)} />
+      <BuyerApp key={account.buyer} demoTarget={demoTarget} buyerId={account.buyer} resume={account.resume} onSwitchAccount={(buyer, resume) => setAccount({ buyer, resume })} onCreatorMode={() => setCreatorMode(true)} fyp={{ on: fypExperiment, set: setFypExperiment }} />
     </BuyerCtx.Provider>
   )
 }
@@ -419,7 +437,7 @@ const PublicView = createContext(false)
 type PublicContext = { link?: PublicLink; navigate: (link: PublicLink, replace?: boolean) => void }
 
 /** Where a public address opens the Buyer app, after the visibility checks; 'unavailable' for anything not public (never a hint of what it named). */
-function publicStart(link: PublicLink | undefined, at: Moment): { screen: Screen; post?: ShoppablePostId; product?: ProductId; seller?: SellerId; pick?: ProductId; q?: string; collection?: string } {
+function publicStart(link: PublicLink | undefined, at: Moment, creators: CreatorStore | null): { screen: Screen; post?: ShoppablePostId; product?: ProductId; seller?: SellerId; pick?: ProductId; q?: string; collection?: string; creator?: string; promotion?: string } {
   const route = resolveWebRoute(link)
   const none = { screen: 'unavailable' as Screen }
   const publicSeller = (id?: string) => !!id && buyerVisibleSellers().includes(id as SellerId)
@@ -428,6 +446,10 @@ function publicStart(link: PublicLink | undefined, at: Moment): { screen: Screen
     case 'search': return { screen: 'search', q: route.q }
     case 'collection': return resolveView(route.collection, at) ? { screen: 'search', collection: route.collection } : none
     case 'seller': return publicSeller(route.seller) ? { screen: 'seller', seller: route.seller as SellerId } : none
+    // CRE-DISCOVERY-01: only an APPROVED Creator and a Promotion whose canonical status is public; anything else (pending, suspended, expired, Private,
+    // restricted, unknown, malformed) is the same generic unavailable page, never a hint of what the link named (ADU-CRE-01 p.7, p.9).
+    case 'creator': return creators && creatorBySlug(creators.state, route.slug) ? { screen: 'creator', creator: route.slug } : none
+    case 'promotion': return creators && promotionBySlug(creators.state, creators.world, route.slug) ? { screen: 'promotion', promotion: route.slug } : none
     case 'product': {
       const id = route.product as ProductId
       if (!Object.hasOwn(PRODUCTS, id) || !isBuyerVisibleAt(id, at) || (route.seller && route.seller !== PRODUCTS[id].seller)) return none
@@ -444,10 +466,12 @@ function publicStart(link: PublicLink | undefined, at: Moment): { screen: Screen
   }
 }
 
-function BuyerApp({ demoTarget, buyerId, resume, onSwitchAccount, onCreatorMode, pub }: { demoTarget?: string; buyerId: BuyerId; resume?: Screen; onSwitchAccount: (buyer: BuyerId, resume: Screen) => void; onCreatorMode?: () => void; pub?: PublicContext }) {
+function BuyerApp({ demoTarget, buyerId, resume, onSwitchAccount, onCreatorMode, pub, fyp }: { demoTarget?: string; buyerId: BuyerId; resume?: Screen; onSwitchAccount: (buyer: BuyerId, resume: Screen) => void; onCreatorMode?: () => void; pub?: PublicContext; fyp?: { on: boolean; set: (on: boolean) => void } }) {
   const BUYER = buyerId
   const storyAt = useStory().moment
-  const [start] = useState(() => (pub ? publicStart(pub.link, storyAt) : null))
+  // CRE-DISCOVERY-01: the Creator store (null on the legacy dataset): public Creator / Promotion reads go through src/creator/discovery.ts only.
+  const creators = useCreators()
+  const [start] = useState(() => (pub ? publicStart(pub.link, storyAt, creators) : null))
   const initialScreen = start ? start.screen : (demoTarget &&['start', 'feed', 'post', 'product', 'seller', 'seller-shop', 'search', 'saved', 'collection', 'seller-cart', 'multi-cart', 'checkout-coordinator', 'seller-checkout', 'payment-transition', 'payment-processing', 'payment-success', 'payment-failed', 'payment-checking', 'orders', 'order-detail', 'delegated-recipient', 'qr-scanner', 'qr-camera', 'qr-verifying', 'delivery-confirmed', 'otp', 'completed', 'review', 'claim-start', 'claim-form', 'claim-status', 'chats', 'conversation', 'chatbot', 'notifications'].includes(demoTarget) ? demoTarget : resume ?? 'start') as Screen
   const initialTab: TabKey = initialScreen === 'orders' ? 'orders' : initialScreen === 'saved' ? 'saved' : initialScreen === 'search' ? 'shop' : initialScreen === 'you' ? 'you' : 'home'
   const [screen, setScreenState] = useState<Screen>(initialScreen)
@@ -522,6 +546,18 @@ function BuyerApp({ demoTarget, buyerId, resume, onSwitchAccount, onCreatorMode,
   const followChanges: Partial<Record<SellerId, boolean>> = stored.follows ?? {}
   const [hiddenScenes, setHiddenScenes] = listOf<ShoppablePostId>('hiddenScenes')
   const [sceneProduct, setSceneProduct] = useState<ProductId | null>(start?.pick ?? null)
+  // CRE-DISCOVERY-01: the Creator profile and Promotion on screen (public slugs), where the Promotion was opened from, and the referral seam (Batch 29H)
+  // carried from an explicitly opened Promotion to the target the Buyer opens from it; arriving on a tab ends the journey.
+  const [creatorSlug, setCreatorSlug] = useState<string>(start?.creator ?? '')
+  const [promotionSlug, setPromotionSlug] = useState<string>(start?.promotion ?? '')
+  const [promotionSource, setPromotionSource] = useState<SourceSurface>('SHARED_LINK')
+  const [referral, setReferral] = useState<ReferralSeam | null>(null)
+  // Creator follows and Promotion likes: the Buyer's seeded ones (Creator fixtures) with this session's changes on top, in the Buyer's own store. A guest has none.
+  const seededCreatorFollows = (CREATOR_DATA?.follows ?? []).filter(f => f.buyer_id === BUYER).map(f => f.creator_id)
+  const seededPromotionLikes = (CREATOR_DATA?.likes ?? []).filter(l => l.buyer_id === BUYER).map(l => l.promotion_id)
+  const overSeed = (seed: readonly string[], changes: Partial<Record<string, boolean>>) => [...seed.filter(id => changes[id] !== false), ...Object.keys(changes).filter(id => changes[id] && !seed.includes(id))]
+  const creatorFollows: readonly string[] = signedIn ? overSeed(seededCreatorFollows, stored.creatorFollows ?? {}) : []
+  const promotionLikes: readonly string[] = signedIn ? overSeed(seededPromotionLikes, stored.promotionLikes ?? {}) : []
   // The You tab's account controls (PR-006), all this session's own state: whether the account menu is open; Maya's
   // profile edits (DEMO_DATA's Buyer record never changes); her notification choices; the purchase a Buy Again started
   // from; and where Delete Account and Chats go back to.
@@ -612,7 +648,7 @@ function BuyerApp({ demoTarget, buyerId, resume, onSwitchAccount, onCreatorMode,
   // (a guided-flow step that opened mid-app). The ref keeps several moves in one handler in order.
   const history = useRef<NavSnap[]>([])
   const screenRef = useRef<Screen>(initialScreen)
-  const snapshot = (): NavSnap => ({ screen: screenRef.current, postId, productId, sellerId, sellerTab, collectionId, chat, orderId, orderStage, sceneProduct })
+  const snapshot = (): NavSnap => ({ screen: screenRef.current, postId, productId, sellerId, sellerTab, collectionId, chat, orderId, orderStage, sceneProduct, creatorSlug, promotionSlug })
   const jump = (next: Screen) => { screenRef.current = next; setScreenState(next) }
   const setScreen = (next: Screen) => {
     const from = screenRef.current
@@ -624,7 +660,7 @@ function BuyerApp({ demoTarget, buyerId, resume, onSwitchAccount, onCreatorMode,
   }
   // Opening a record from the screen that already shows one of its kind (a Product from a Product) is also a forward move.
   const pushSame = (kind: Screen, differs: boolean) => { if (screenRef.current === kind && differs) history.current.push(snapshot()) }
-  const sameStep = (a: NavSnap, b: NavSnap) => a.screen === b.screen && a.postId === b.postId && a.productId === b.productId && a.sellerId === b.sellerId && a.collectionId === b.collectionId
+  const sameStep = (a: NavSnap, b: NavSnap) => a.screen === b.screen && a.postId === b.postId && a.productId === b.productId && a.sellerId === b.sellerId && a.collectionId === b.collectionId && a.creatorSlug === b.creatorSlug && a.promotionSlug === b.promotionSlug
   const goBack = (fallback: Screen) => {
     // Steps equal to where the Buyer is now are leftovers of a flow that came back by its own control: skip them.
     const now = snapshot()
@@ -632,7 +668,7 @@ function BuyerApp({ demoTarget, buyerId, resume, onSwitchAccount, onCreatorMode,
     while (to && sameStep(to, now)) to = history.current.pop()
     if (!to) return jump(fallback)
     setPostId(to.postId); setProductId(to.productId); setSellerId(to.sellerId); setSellerTab(to.sellerTab); setCollectionId(to.collectionId)
-    setChat(to.chat); setOrderId(to.orderId); setOrderStage(to.orderStage); setSceneProduct(to.sceneProduct)
+    setChat(to.chat); setOrderId(to.orderId); setOrderStage(to.orderStage); setSceneProduct(to.sceneProduct); setCreatorSlug(to.creatorSlug); setPromotionSlug(to.promotionSlug)
     jump(to.screen)
   }
   // Opening a Scene opens Explore the Scene (PR-004), with no Product selected: the Buyer chooses one there.
@@ -641,6 +677,25 @@ function BuyerApp({ demoTarget, buyerId, resume, onSwitchAccount, onCreatorMode,
   const openPost = (id: ShoppablePostId) => { trackOpen(`scene:${id}`); setDiscoverySheet(null); pushSame('post', id !== postId); setPostId(id); setSellerId(SHOPPABLE_POSTS[id].seller); setSceneProduct(null); if (screen !== 'post') setPostFrom(screen); setScreen('post') }
   const openProduct = (id: ProductId) => { trackOpen(`product:${id}`); setDiscoverySheet(null); setBuyingAgain(null); pushSame('product', id !== productId); setProductId(id); setSellerId(PRODUCTS[id].seller); if (screen !== 'product') setProductFrom(screen); setScreen('product') }
   const openSeller = (id: SellerId) => { trackOpen(`seller:${id}`); if (screen !== 'seller' && screen !== 'seller-shop') setSellerFrom(screen === 'following-list' || screen === 'you' ? screen : 'feed'); pushSame(screen === 'seller-shop' ? 'seller-shop' : 'seller', id !== sellerId); setSellerId(id); setSellerTab('scenes'); setScreen('seller') }
+  // CRE-DISCOVERY-01: a Creator profile, and a Promotion opened EXPLICITLY from a surface (the referral seam for Batch 29H starts here; nothing is recorded in 29G).
+  const openCreator = (slug: string) => { pushSame('creator', slug !== creatorSlug); setCreatorSlug(slug); setScreen('creator') }
+  const openPromotion = (x: PublicPromotion, source: SourceSurface) => {
+    const seam = referralSeam(x, source)
+    onReferral(seam, { kind: 'PROMOTION_OPENED' })
+    setReferral(seam); setPromotionSource(source)
+    pushSame('promotion', x.promotion.public_slug !== promotionSlug); setPromotionSlug(x.promotion.public_slug); setScreen('promotion')
+  }
+  /** A registered destination opened from a Promotion: it inherits the Promotion's referral context (29H validates the target and the Seller arrival). */
+  const viaPromotion = (x: PublicPromotion, target: { type: 'PRODUCT' | 'SCENE' | 'SELLER' | 'CHATBOT'; id: string }) => { const seam = referralSeam(x, promotionSource); setReferral(seam); onReferral(seam, { kind: 'TARGET_OPENED', target }) }
+  // A Promotion opened directly by its public link is an explicit open from a SHARED_LINK (ADU-ATTR-01 p.4); Back/Forward remount the app, so 29H dedupes.
+  useEffect(() => {
+    const x = start?.promotion && creators ? promotionBySlug(creators.state, creators.world, start.promotion) : undefined
+    if (!x) return
+    const seam = referralSeam(x, 'SHARED_LINK')
+    onReferral(seam, { kind: 'PROMOTION_OPENED' })
+    setReferral(seam)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
   const openOrder = (id: OrderId) => { setOrderId(id); setOrderStage(orderStateAt(id, at) ?? 'Paid'); setScreen('order-detail') }
   const openConversation = (entry: ChatEntry) => { setChat(entry); setScreen('conversation') }
   const openClaim = () => { setClaimId(upcomingClaim(orderId, at)); setScreen('claim-start') }
@@ -860,6 +915,17 @@ function BuyerApp({ demoTarget, buyerId, resume, onSwitchAccount, onCreatorMode,
     patchStored(current => ({ follows: { ...(current.follows ?? {}), [seller]: now } }))
     setToast(now ? `Following ${SELLERS[seller].name}` : `Unfollowed ${SELLERS[seller].name}`)
   })
+  // CRE-DISCOVERY-01: Follow a Creator (by stable Creator id) and Like a Promotion: account actions in the Buyer's own store; a guest is asked to sign in
+  // (public browser: the Install prompt) and nothing changes. No counts are shown, and nothing is sent to the Creator (no follower notifications).
+  const followCreator = (creator: CreatorProfile, from: Intent) => requireSignIn('Sign in to follow Creators', from, () => {
+    const now = !creatorFollows.includes(creator.creator_id)
+    patchStored(current => ({ creatorFollows: { ...(current.creatorFollows ?? {}), [creator.creator_id]: now } }))
+    setToast(now ? `Following ${creator.display_name}` : `Unfollowed ${creator.display_name}`)
+  })
+  const likePromotion = (x: PublicPromotion, from: Intent) => requireSignIn('Sign in to like Promotions', from, () => {
+    const now = !promotionLikes.includes(x.promotion.promotion_id)
+    patchStored(current => ({ promotionLikes: { ...(current.promotionLikes ?? {}), [x.promotion.promotion_id]: now } }))
+  })
   // Like applies to the Scene, never to its tagged Products; it toggles, and no Like totals are shown (PR-004).
   const like = (post: ShoppablePostId, from: Intent) => requireSignIn('Sign in to like Scenes', from, () => setLiked(posts => (posts.includes(post) ? posts.filter(id => id !== post) : [...posts, post])))
   // Hide takes the Scene out of every Home channel for this session; Not Interested is For You only.
@@ -1014,6 +1080,7 @@ function BuyerApp({ demoTarget, buyerId, resume, onSwitchAccount, onCreatorMode,
     const gated = pub && signInGate(({ home: 'feed', shop: 'search', saved: 'saved', orders: 'orders', you: 'you' } as const)[key])
     if (gated) return setInstall(installFromSignIn(gated.message))
     setGateFrom('feed')
+    setReferral(null)
     if (key === 'home' && activeTab !== 'home') setFeedEpoch(e => e + 1)
     setActiveTab(key)
     if (key === 'home') setScreen('feed')
@@ -1053,7 +1120,7 @@ function BuyerApp({ demoTarget, buyerId, resume, onSwitchAccount, onCreatorMode,
   // WEB-PARITY-01: the public address follows the Buyer app's own state. The first report rewrites the opening address (normalising it); a later move adds a
   // history entry, except a refinement of the same page (typing in Search, choosing a Product in the same Scene), which rewrites it.
   const reported = useRef<{ first: boolean; last: PublicLink | null }>({ first: true, last: null })
-  const place = pub ? buyerLink({ screen, scene: postId, seller: screen === 'post' ? SHOPPABLE_POSTS[postId]?.seller : screen === 'product' ? PRODUCTS[productId]?.seller : sellerId, product: productId, pick: sceneProduct, q: query, collection: editorialView }) : null
+  const place = pub ? buyerLink({ screen, scene: postId, seller: screen === 'post' ? SHOPPABLE_POSTS[postId]?.seller : screen === 'product' ? PRODUCTS[productId]?.seller : sellerId, product: productId, pick: sceneProduct, q: query, collection: editorialView, creator: creatorSlug, promotion: promotionSlug }) : null
   const placeKey = place ? JSON.stringify(place) : ''
   useEffect(() => {
     if (!pub) return
@@ -1070,7 +1137,7 @@ function BuyerApp({ demoTarget, buyerId, resume, onSwitchAccount, onCreatorMode,
   const shown: Screen | 'gated' | 'simulation-only' = gate ? 'gated' : !simulation && SIMULATION_SCREENS.includes(screen) ? 'simulation-only' : screen
 
   const body = (
-      <div ref={frame} className="relative flex flex-1 flex-col overflow-hidden">
+      <div ref={frame} className="relative flex flex-1 flex-col overflow-hidden" data-referral-promotion={referral?.promotion_id} data-referral-source={referral?.source_surface}>
         {run && <TestRunBanner label={run.test.label} />}
         {gate && <SignInRequired title={gate.title} message={gate.message} onSignIn={() => startSignIn({ screen, tab: activeTab, then: gate.then }, installFromSignIn(gate.message))} />}
         {shown === 'unavailable' && <UnavailableView onHome={() => goTab('home')} onSearch={() => goTab('shop')} />}
@@ -1093,6 +1160,9 @@ function BuyerApp({ demoTarget, buyerId, resume, onSwitchAccount, onCreatorMode,
             signals={feedSnapshot.current.signals}
             follows={follows}
             canonicalFollows={canonicalFollows}
+            followingPromotions={creators && signedIn ? followedPromotions(creators.state, creators.world, creatorFollows).map(x => x.promotion.promotion_id) : []}
+            forYouLeads={!pub && fyp?.on && creators ? sceneLeads(creators.state, creators.world) : null}
+            onPromotion={openPromotion}
             isSaved={isSaved}
             isLiked={post => signedIn && liked.includes(post)}
             scroll={feedScroll.current}
@@ -1197,10 +1267,50 @@ function BuyerApp({ demoTarget, buyerId, resume, onSwitchAccount, onCreatorMode,
             onProduct={id => { rememberSearch(); openProduct(id) }}
             onPost={id => { rememberSearch(); openPost(id) }}
             onSeller={id => { rememberSearch(); openSeller(id) }}
+            onCreator={slug => { rememberSearch(); openCreator(slug) }}
+            onPromotion={x => { rememberSearch(); openPromotion(x, 'SEARCH') }}
+          />
+        )}
+        {shown === 'creator' && (
+          <CreatorProfileView
+            slug={creatorSlug}
+            following={creatorFollows.some(id => creators?.state.creators.find(c => c.creator_id === id)?.public_slug === creatorSlug)}
+            onFollow={creator => followCreator(creator, { screen: 'creator' })}
+            onBack={() => goBack('feed')}
+            onShare={creator => setDiscoverySheet({ kind: 'share', creator: creator.public_slug })}
+            onPromotion={x => openPromotion(x, 'CREATOR_PROFILE')}
+            onHome={() => goTab('home')}
+            onSearch={() => goTab('shop')}
+          />
+        )}
+        {shown === 'promotion' && (
+          <PromotionDetailView
+            key={promotionSlug}
+            slug={promotionSlug}
+            at={at}
+            liked={promotionLikes.some(id => creators?.state.promotions.find(p => p.promotion_id === id)?.public_slug === promotionSlug)}
+            saved={!!creators && isSaved(promotionSaveKey(creators.state.promotions.find(p => p.public_slug === promotionSlug)?.promotion_id ?? ''))}
+            onLike={x => likePromotion(x, { screen: 'promotion' })}
+            onSave={x => toggleSave(promotionSaveKey(x.promotion.promotion_id), { screen: 'promotion' })}
+            onShare={x => setDiscoverySheet({ kind: 'share', promotion: x.promotion.public_slug })}
+            onBack={() => goBack('feed')}
+            onCreator={x => openCreator(x.creator.public_slug)}
+            onProduct={(x, id) => { viaPromotion(x, { type: 'PRODUCT', id }); openProduct(id) }}
+            onScene={(x, id) => { viaPromotion(x, { type: 'SCENE', id }); openPost(id) }}
+            onSeller={(x, id) => { viaPromotion(x, { type: 'SELLER', id }); openSeller(id) }}
+            onAskSeller={(x, seller) => {
+              // The Seller's own chatbot (or conversation), exactly as from a Product: the Creator is never a chat party.
+              const next: Screen = CHATBOTS[seller] ? 'chatbot' : 'conversation'
+              setChat({ seller, context: GENERAL_CONTEXT, from: 'promotion' })
+              requireSignIn('Sign in to chat with sellers', { screen: next }, () => { viaPromotion(x, { type: 'CHATBOT', id: seller }); setScreen(next) })
+            }}
+            onOutbound={(x, action) => onReferral(referralSeam(x, promotionSource), { kind: 'EXTERNAL_ACTION', action })}
+            onHome={() => goTab('home')}
+            onSearch={() => goTab('shop')}
           />
         )}
         {shown === 'saved' && <Saved collections={collections} onNew={() => setCollectionSheet({ kind: 'create' })} cartCount={cart.length} onCart={() => { if (carts[0]) setCartSeller(carts[0].seller); setScreen(carts.length > 1 || (carts.length === 0 && orphans.length > 0) ? 'multi-cart' : 'seller-cart') }} onCollection={id => { setCollectionId(id); setCollectionFrom('saved'); setScreen('collection') }} onProduct={openProduct} onPost={openPost} />}
-        {shown === 'collection' && (() => { const current = collections.find(c => c.id === collectionId); return current ? <Collection key={current.id} collection={current} onBack={() => goBack(collectionFrom)} onMore={() => setCollectionSheet({ kind: 'menu', id: current.id })} onRemove={key => { setCollections(removeItem(collections, current.id, key)); setToast(`Removed from ${current.name}`) }} onProduct={openProduct} onPost={openPost} /> : <><Header title="Collection" onBack={() => goBack(collectionFrom)} /><p role="status" className="p-6 text-sm text-text-secondary">This Collection no longer exists.</p></> })()}
+        {shown === 'collection' && (() => { const current = collections.find(c => c.id === collectionId); return current ? <Collection key={current.id} collection={current} onBack={() => goBack(collectionFrom)} onMore={() => setCollectionSheet({ kind: 'menu', id: current.id })} onRemove={key => { setCollections(removeItem(collections, current.id, key)); setToast(`Removed from ${current.name}`) }} onProduct={openProduct} onPost={openPost} onPromotion={x => openPromotion(x, 'COLLECTION')} /> : <><Header title="Collection" onBack={() => goBack(collectionFrom)} /><p role="status" className="p-6 text-sm text-text-secondary">This Collection no longer exists.</p></> })()}
         {shown === 'seller-cart' && (
           <SellerCart
             seller={cartSeller}
@@ -1361,12 +1471,18 @@ function BuyerApp({ demoTarget, buyerId, resume, onSwitchAccount, onCreatorMode,
           />
         )}
         {/* Public browser: Share is the public link of the Scene or Product (copy, or the device's own share sheet). */}
-        {pub && discoverySheet?.kind === 'share' && (() => {
+        {discoverySheet?.kind === 'share' && (discoverySheet.creator || discoverySheet.promotion) && (() => {
+          // CRE-DISCOVERY-01: a stable public link (public slug), in the ordinary Buyer as in the public browser (ADU-PROM-01 p.9).
+          const promo = discoverySheet.promotion ? creators?.state.promotions.find(p => p.public_slug === discoverySheet.promotion) : undefined
+          const title = discoverySheet.creator ? creators?.state.creators.find(c => c.public_slug === discoverySheet.creator)?.display_name : promo && creators ? creators.state.revisions.find(r => r.promotion_id === promo.promotion_id && r.revision_no === promo.current_revision)?.title : undefined
+          return <PublicShareSheet title={title ?? 'this page'} url={publicUrl(discoverySheet.creator ? { surface: 'web', view: 'creator', id: discoverySheet.creator } : { surface: 'web', view: 'promotion', id: discoverySheet.promotion }, location)} onClose={() => setDiscoverySheet(null)} />
+        })()}
+        {pub && discoverySheet?.kind === 'share' && !discoverySheet.creator && !discoverySheet.promotion && (() => {
           const { product, seller } = discoverySheet
           const link: PublicLink = seller ? { surface: 'web', view: 'seller', seller } : product ? { surface: 'web', view: 'product', seller: PRODUCTS[product].seller, product } : { surface: 'web', view: 'scene', seller: SHOPPABLE_POSTS[postId].seller, scene: postId }
           return <PublicShareSheet title={seller ? SELLERS[seller].name : product ? PRODUCTS[product].name : SHOPPABLE_POSTS[postId].title} url={publicUrl(link, location)} onClose={() => setDiscoverySheet(null)} />
         })()}
-        {!pub && discoverySheet?.kind === 'share' && (discoverySheet.seller
+        {!pub && discoverySheet?.kind === 'share' && !discoverySheet.creator && !discoverySheet.promotion && (discoverySheet.seller
           ? <ShareSheet title={SELLERS[discoverySheet.seller].name} sellerId={discoverySheet.seller} onClose={() => setDiscoverySheet(null)} />
           : discoverySheet.product
           ? <ShareSheet title={PRODUCTS[discoverySheet.product].name} sellerId={PRODUCTS[discoverySheet.product].seller} onClose={() => setDiscoverySheet(null)} />
@@ -1422,6 +1538,7 @@ function BuyerApp({ demoTarget, buyerId, resume, onSwitchAccount, onCreatorMode,
       toolbar={
         <PrototypeSignInSwitch signedIn={signedIn} onGuest={toGuest} onSignedIn={switchSignedIn} account={signedIn ? BUYER : 'guest'} onAccount={chooseAccount}>
           <CheckoutTestControl active={run?.test ?? null} onLoad={loadTest} onReset={resetTest} />
+          {creators && fyp && <ForYouExperimentSwitch on={fyp.on} onChange={fyp.set} />}
         </PrototypeSignInSwitch>
       }
     >
@@ -2350,7 +2467,7 @@ function BlockingOrderList({ orders }: { orders: readonly DeletionBlocker[] }) {
   return <ul className="mt-2 flex flex-col gap-1">{orders.map(o => <li key={o.order} className="text-sm text-text-primary"><span className="font-mono">{o.order}</span> · {o.state}</li>)}</ul>
 }
 
-function Header({ title, onBack, onSearch, trailing }: {
+export function Header({ title, onBack, onSearch, trailing }: {
   title: string; onBack?: () => void; onSearch?: () => void; trailing?: ReactNode
 }) {
   return (
@@ -2373,7 +2490,7 @@ function GuestStrip({ onSignIn }: { onSignIn: () => void }) {
   )
 }
 
-function Home({ at, guest, signals, channel, onChannel, area, areaChosen, onArea, savedArea, unread, hidden, hiddenScenes, follows, canonicalFollows, isSaved, isLiked, scroll, onScrolled, onSignIn, onSignInFollowing, onNotifications, onSearch, onPost, onProduct, onSeller, onFollow, onLike, onSave, onShare, onReviews, onMore, stories, seenStories, onStory, authoredScenes, onAuthoredScene }: {
+function Home({ at, guest, signals, channel, onChannel, area, areaChosen, onArea, savedArea, unread, hidden, hiddenScenes, follows, canonicalFollows, followingPromotions, forYouLeads, onPromotion, isSaved, isLiked, scroll, onScrolled, onSignIn, onSignInFollowing, onNotifications, onSearch, onPost, onProduct, onSeller, onFollow, onLike, onSave, onShare, onReviews, onMore, stories, seenStories, onStory, authoredScenes, onAuthoredScene }: {
   at: Moment; guest: boolean; channel: Channel; onChannel: (channel: Channel) => void
   /** DISCOVERY-002: the signed-in Buyer's discovery signals; null (Guest, legacy dataset) = the fixed order. */
   signals: DiscoverySignals | null
@@ -2384,6 +2501,8 @@ function Home({ at, guest, signals, channel, onChannel, area, areaChosen, onArea
   unread: number
   hidden: readonly ShoppablePostId[]; hiddenScenes: readonly ShoppablePostId[]
   follows: readonly SellerId[]; canonicalFollows: readonly SellerId[]
+  /** CRE-DISCOVERY-01: public Promotions of the followed Creators (typed Following items), the For You experiment's Scene-led leads (null = off) and where they open. */
+  followingPromotions: readonly string[]; forYouLeads: PlacementLead[] | null; onPromotion: (x: PublicPromotion, source: SourceSurface) => void
   isSaved: (key: SaveKey) => boolean; isLiked: (post: ShoppablePostId) => boolean
   scroll: Partial<Record<Channel, number>>; onScrolled: (channel: Channel, top: number) => void
   onSignIn: () => void; onSignInFollowing: () => void; onNotifications: () => void; onSearch: () => void
@@ -2417,6 +2536,28 @@ function Home({ at, guest, signals, channel, onChannel, area, areaChosen, onArea
   useLayoutEffect(() => {
     if (panel.current) panel.current.scrollTop = scroll[channel] ?? 0
   }, [channel, scroll])
+  const unit = (id: ShoppablePostId) => (
+    <ShoppablePostUnit
+      key={id}
+      postId={id}
+      at={at}
+      following={follows.includes(SHOPPABLE_POSTS[id].seller)}
+      liked={isLiked(id)}
+      saved={isSaved(`post:${id}`)}
+      onExplore={() => onPost(id)}
+      onSeller={() => onSeller(SHOPPABLE_POSTS[id].seller)}
+      onFollow={() => onFollow(SHOPPABLE_POSTS[id].seller)}
+      onLike={() => onLike(id)}
+      onSave={() => onSave(id)}
+      onShare={() => onShare(id)}
+      onReviews={() => onReviews(id)}
+      onMore={() => onMore(id)}
+    />
+  )
+  // CRE-DISCOVERY-01: Following = followed Sellers' Scenes with followed Creators' public Promotions as separate typed items (Scene order unchanged); For You
+  // stays Scene-only, and the OFF-by-default experiment only attaches a Creator attribution to served Scene units (src/discovery/creator-placement.ts).
+  const typed = channel === 'following' && posts && followingPromotions.length ? followingFeed(posts, followingPromotions) : null
+  const placed = channel === 'foryou' && posts && forYouLeads ? placeCreatorAttributions(posts, forYouLeads, { ...DEFAULT_PLACEMENT, enabled: true }) : null
   // BUYER-009: a continuous photo-first feed. A compact top area: the five channels in one row, then the Stories strip (it scrolls) beside Search and
   // Notifications (they stay put). Scenes follow one another in natural proportions, with no snapping, cards, borders or shadows.
   return (
@@ -2438,24 +2579,9 @@ function Home({ at, guest, signals, channel, onChannel, area, areaChosen, onArea
         <div ref={panel} onScroll={event => onScrolled(channel, event.currentTarget.scrollTop)} className="min-h-0 flex-1 overflow-y-auto bg-background">
           {channel === 'nearby' && area === null && <ChannelMessage message="Choose an area to see Scenes from Sellers near it." action="Choose area" onAction={() => setNearbyConfig(true)} />}
           {channel === 'nearby' && area !== null && posts?.length === 0 && <p className="px-8 py-16 text-center text-sm text-text-muted">No Scenes from Sellers near {area} yet.</p>}
-          {posts?.map(id => (
-            <ShoppablePostUnit
-              key={id}
-              postId={id}
-              at={at}
-              following={follows.includes(SHOPPABLE_POSTS[id].seller)}
-              liked={isLiked(id)}
-              saved={isSaved(`post:${id}`)}
-              onExplore={() => onPost(id)}
-              onSeller={() => onSeller(SHOPPABLE_POSTS[id].seller)}
-              onFollow={() => onFollow(SHOPPABLE_POSTS[id].seller)}
-              onLike={() => onLike(id)}
-              onSave={() => onSave(id)}
-              onShare={() => onShare(id)}
-              onReviews={() => onReviews(id)}
-              onMore={() => onMore(id)}
-            />
-          ))}
+          {typed ? typed.map(item => (item.kind === 'promotion' ? <FollowingPromotion key={`promotion:${item.id}`} id={item.id} onOpen={x => onPromotion(x, 'FOLLOWING')} /> : unit(item.id as ShoppablePostId)))
+            : placed ? placed.map(u => (u.lead ? <Fragment key={u.scene}><ForYouAttribution promotionId={u.lead.promotion_id} onOpen={x => onPromotion(x, 'FYP')} />{unit(u.scene as ShoppablePostId)}</Fragment> : unit(u.scene as ShoppablePostId)))
+            : posts?.map(id => unit(id))}
           {channel === 'foryou' && (
             <div className="p-5">
               <div className="mb-3 text-xs font-semibold text-text-muted">Finding more Scenes for you</div>
@@ -2979,7 +3105,7 @@ function ScenePreview({ productId, at, onView, spots }: { productId: ProductId |
  * A bottom sheet inside the phone. Escape closes it, as in the sign-in request, and closing returns focus to its opener.
  * A tall sheet keeps one height and lets its content scroll its own parts.
  */
-function BottomSheet({ title, label, tall, onClose, children }: { title: string; label?: string; tall?: boolean; onClose: () => void; children: (dismiss: () => void) => ReactNode }) {
+export function BottomSheet({ title, label, tall, onClose, children }: { title: string; label?: string; tall?: boolean; onClose: () => void; children: (dismiss: () => void) => ReactNode }) {
   const titleId = useId()
   const [trigger] = useState(() => document.activeElement)
   const dismiss = () => {
@@ -3632,13 +3758,18 @@ export function searchIndex(at: Moment) {
   return { products, scenes, sellers }
 }
 
-function Search({ at, recent, viewer, view, onView, onRemoveRecent, onClearRecent, onRemember, query, setQuery, tab, setTab, onProduct, onPost, onSeller }: {
+function Search({ at, recent, viewer, view, onView, onRemoveRecent, onClearRecent, onRemember, query, setQuery, tab, setTab, onProduct, onPost, onSeller, onCreator, onPromotion }: {
   at: Moment; recent: readonly string[]; query: string; setQuery: (q: string) => void; tab: SearchTab; setTab: (t: SearchTab) => void
   /** DISCOVERY-001/002: the signed-in Buyer's signals (null for a Guest), the open editorial page, and the recent-search controls. */
   viewer: DiscoverySignals | null; view: string | null; onView: (id: string | null) => void
   onRemoveRecent: (q: string) => void; onClearRecent: () => void; onRemember: () => void
   onProduct: (id: ProductId) => void; onPost: (id: ShoppablePostId) => void; onSeller: (id: SellerId) => void
+  onCreator: (slug: string) => void; onPromotion: (x: PublicPromotion) => void
 }) {
+  // CRE-DISCOVERY-01: Creators and Promotions are separate result types, public ones only (eligibility before ranking, ADU-PROM-01 p.8).
+  const creatorStore = useCreators()
+  const creatorResults = creatorStore ? searchCreators(creatorStore.state, query) : []
+  const promotionResults = creatorStore ? searchPromotions(creatorStore.state, creatorStore.world, query, creatorSellerName) : []
   // Real search over the effective Products, Scenes and Sellers (published and not restricted only, seeded and authored alike).
   const [filters, setFilters] = useState<ProductFilters>(NO_FILTERS)
   const active = query.trim().length > 0
@@ -3651,13 +3782,20 @@ function Search({ at, recent, viewer, view, onView, onRemoveRecent, onClearRecen
   const products = searchProducts(index.products, query, filters, tie?.product)
   const scenes = searchScenes(index.scenes, query, tie?.scene)
   const sellers = searchSellers(index.sellers, query, tie?.seller)
-  const none = !matched.length && !scenes.length && !sellers.length
+  const none = !matched.length && !scenes.length && !sellers.length && !creatorResults.length && !promotionResults.length
   const facet = facets(matched)
   const filtering = filters.availableOnly || filters.locallyMade || !!filters.category || filters.attributes.length > 0
   const [moreDetails, setMoreDetails] = useState(false)
   const setAttribute = (label: string, value: string) => setFilters(f => ({ ...f, attributes: [...f.attributes.filter(a => a.label !== label), ...(value ? [{ label, value }] : [])] }))
   const shownGroups = moreDetails ? facet.attributeGroups : facet.attributeGroups.slice(0, 3)
-  const counts: Record<SearchTab, number> = { top: matched.length + scenes.length + sellers.length, products: matched.length, posts: scenes.length, sellers: sellers.length }
+  const counts: Record<SearchTab, number> = { top: matched.length + scenes.length + sellers.length + creatorResults.length + promotionResults.length, products: matched.length, posts: scenes.length, sellers: sellers.length, creators: creatorResults.length + promotionResults.length }
+  const tabs: SearchTab[] = creatorStore ? ['top', 'products', 'posts', 'sellers', 'creators'] : ['top', 'products', 'posts', 'sellers']
+  const creatorList = (limit?: number) => <>
+    <ResultHeading title="Creators" count={String(creatorResults.length)} />
+    {creatorResults.length ? <div data-result-type="creators" className="flex flex-col gap-2">{creatorResults.slice(0, limit).map(c => <CreatorRow key={c.creator_id} creator={c} onOpen={() => onCreator(c.public_slug)} />)}</div> : <p className="text-xs text-text-muted">No Creators match “{query}”.</p>}
+    <ResultHeading title="Promotions" count={String(promotionResults.length)} />
+    {promotionResults.length ? <div data-result-type="promotions" className="flex flex-col gap-2">{promotionResults.slice(0, limit).map(x => <PromotionCard key={x.promotion.promotion_id} x={x} onOpen={() => onPromotion(x)} />)}</div> : <p className="text-xs text-text-muted">No Promotions match “{query}”.</p>}
+  </>
   return (
     <>
       <div className="border-b border-border bg-surface p-3" onKeyDown={e => { if (e.key === 'Enter') onRemember() }}>
@@ -3671,9 +3809,10 @@ function Search({ at, recent, viewer, view, onView, onRemoveRecent, onClearRecen
           extra={zeroQuery ? <button onClick={() => setQuery(zeroQuery)} className="mt-8 text-xs font-semibold text-text-muted underline">Preview zero-results example</button> : null} />
       )) : none ? <ZeroSearch query={query} onClear={() => setQuery('')} /> : (
         <>
-          <div role="tablist" aria-label="Result types" className="flex border-b border-border bg-surface">
-            {(['top', 'products', 'posts', 'sellers'] as SearchTab[]).map(t => (
-              <button key={t} role="tab" aria-selected={tab === t} onClick={() => setTab(t)} className={`flex-1 py-3 text-xs font-semibold capitalize ${tab === t ? 'border-b-2 border-brand text-brand-text' : 'text-text-muted'}`}>{t === 'posts' ? 'Scenes' : t} {counts[t]}</button>
+          {/* CRE-DISCOVERY-01: with the fifth (Creators) tab the row scrolls sideways inside itself on a narrow phone instead of clipping a tab. */}
+          <div role="tablist" aria-label="Result types" data-result-tabs={tabs.length} className={`flex border-b border-border bg-surface ${tabs.length > 4 ? 'overflow-x-auto' : ''}`}>
+            {tabs.map(t => (
+              <button key={t} role="tab" aria-selected={tab === t} onClick={() => setTab(t)} className={`flex-1 py-3 text-xs font-semibold capitalize ${tabs.length > 4 ? 'whitespace-nowrap px-2' : ''} ${tab === t ? 'border-b-2 border-brand text-brand-text' : 'text-text-muted'}`}>{t === 'posts' ? 'Scenes' : t} {counts[t]}</button>
             ))}
           </div>
           <div className="flex-1 overflow-y-auto p-4">
@@ -3687,8 +3826,10 @@ function Search({ at, recent, viewer, view, onView, onRemoveRecent, onClearRecen
                 {scenes.length > 3 && <button onClick={() => setTab('posts')} className="text-xs font-semibold text-brand-text">See all {scenes.length} Scenes</button>}
                 <ResultHeading title="Sellers" count={String(sellers.length)} />
                 {sellers.length ? sellers.slice(0, 3).map(d => <div key={d.id} className="mb-2"><SellerRow sellerId={d.id as SellerId} at={at} onClick={() => onSeller(d.id as SellerId)} /></div>) : <p className="text-xs text-text-muted">No Sellers match “{query}”.</p>}
+                {creatorStore && creatorList(3)}
               </div>
             )}
+            {tab === 'creators' && creatorStore && <div>{creatorList()}</div>}
             {tab === 'products' && (
               <div>
                 <div className="mb-3 flex flex-wrap gap-2" role="group" aria-label="Product filters">
@@ -3758,10 +3899,10 @@ const productGone = (id: ProductId) => !(id in PRODUCTS) || isUnpublishedSeeded(
 const postGone = (id: ShoppablePostId) => !(id in SHOPPABLE_POSTS)
 
 function collectionContents(c: BuyerCollection) {
-  const { products, posts } = splitCollection(c)
+  const { products, posts, promotions } = splitCollection(c)
   const productIds = products as ProductId[]
   const postIds = posts as ShoppablePostId[]
-  return { products: productIds, posts: postIds, unavailable: productIds.filter(p => productGone(p) || PRODUCTS[p].availability === 'Out of Stock').length + postIds.filter(postGone).length }
+  return { products: productIds, posts: postIds, promotions, unavailable: productIds.filter(p => productGone(p) || PRODUCTS[p].availability === 'Out of Stock').length + postIds.filter(postGone).length }
 }
 
 /** What a Save key is called on screen, even when its record is gone. */
@@ -3773,11 +3914,12 @@ function saveTitleOf(key: string): string {
 
 /** Choose which private Collections an item is in, or start a new one (BUYER-FIX-02). Changes apply at once; an item is never added twice to one Collection. */
 function SaveSheet({ itemKey, collections, onToggle, onNew, onClose }: { itemKey: string; collections: readonly BuyerCollection[]; onToggle: (id: string, on: boolean) => void; onNew: () => void; onClose: () => void }) {
+  const promotionTitle = usePromotionTitle()
   return (
     <BottomSheet title="Save to Collection" onClose={onClose}>
       {dismiss => (
         <>
-          <p className="mb-3 text-sm text-text-secondary">{saveTitleOf(itemKey)}</p>
+          <p className="mb-3 text-sm text-text-secondary">{itemKey.startsWith('promotion:') ? promotionTitle(itemKey.slice('promotion:'.length)) : saveTitleOf(itemKey)}</p>
           <ul aria-label="Your Collections" className="divide-y divide-border">
             {collections.map(c => (
               <li key={c.id}>
@@ -3836,6 +3978,7 @@ function CollectionDeleteSheet({ collection, onDelete, onClose }: { collection: 
 }
 
 function Saved({ collections, cartCount, onCart, onCollection, onNew, onProduct, onPost }: { collections: readonly BuyerCollection[]; cartCount: number; onCart: () => void; onCollection: (id: string) => void; onNew: () => void; onProduct: (id: ProductId) => void; onPost: (id: ShoppablePostId) => void }) {
+  const promotionTitle = usePromotionTitle()
   // "Recently saved" shows the latest Product and whole Scene saved in the default Collection that still exist.
   const recent = collectionContents(collections.find(c => c.isDefault) ?? collections[0])
   const recentProduct = [...recent.products].reverse().find(p => !productGone(p))
@@ -3846,15 +3989,15 @@ function Saved({ collections, cartCount, onCart, onCollection, onNew, onProduct,
       <div className="flex-1 overflow-y-auto p-4">
         <div className="mb-4 flex items-end justify-between"><div><div className="font-display text-2xl font-semibold">Your finds</div><div className="text-xs text-text-muted">Private to you</div></div><Button size="sm" onClick={onNew}>New collection</Button></div>
         {collections.map(c => {
-          const { products, posts } = collectionContents(c)
-          const tiles = [...products.map(p => (productGone(p) ? 'Unavailable' : PRODUCTS[p].name)), ...posts.map(p => (postGone(p) ? 'Unavailable' : SHOPPABLE_POSTS[p].title))]
+          const { products, posts, promotions } = collectionContents(c)
+          const tiles = [...products.map(p => (productGone(p) ? 'Unavailable' : PRODUCTS[p].name)), ...posts.map(p => (postGone(p) ? 'Unavailable' : SHOPPABLE_POSTS[p].title)), ...promotions.map(p => promotionTitle(p))]
           return (
             <button key={c.id} onClick={() => onCollection(c.id)} className="mb-3 w-full rounded-2xl border border-border bg-surface p-3 text-left shadow-sm">
               <div className="grid h-44 grid-cols-2 gap-1 overflow-hidden rounded-xl">
                 <Placeholder label={tiles[0] ?? 'Empty'} className="h-full w-full text-2xl" />
                 <div className="grid gap-1"><Placeholder label={tiles[1] ?? 'Empty'} className="h-full min-h-0 w-full" /><Placeholder label={tiles[2] ?? 'Empty'} className="h-full min-h-0 w-full" /></div>
               </div>
-              <div className="mt-3 flex items-center justify-between"><span><span className="block font-semibold">{c.name}</span><span className="text-xs text-text-muted">{products.length} Product{products.length === 1 ? '' : 's'} · {posts.length} Scene{posts.length === 1 ? '' : 's'}</span></span><IconChevronRight size={16} /></div>
+              <div className="mt-3 flex items-center justify-between"><span><span className="block font-semibold">{c.name}</span><span className="text-xs text-text-muted">{products.length} Product{products.length === 1 ? '' : 's'} · {posts.length} Scene{posts.length === 1 ? '' : 's'}{promotions.length > 0 && ` · ${promotions.length} Promotion${promotions.length === 1 ? '' : 's'}`}</span></span><IconChevronRight size={16} /></div>
             </button>
           )
         })}
@@ -3868,10 +4011,10 @@ function Saved({ collections, cartCount, onCart, onCollection, onNew, onProduct,
   )
 }
 
-function Collection({ collection, onBack, onMore, onRemove, onProduct, onPost }: { collection: BuyerCollection; onBack: () => void; onMore: () => void; onRemove: (key: string) => void; onProduct: (id: ProductId) => void; onPost: (id: ShoppablePostId) => void }) {
-  const [show, setShow] = useState<'all' | 'products' | 'posts'>('all')
-  const { products, posts, unavailable } = collectionContents(collection)
-  const total = products.length + posts.length
+function Collection({ collection, onBack, onMore, onRemove, onProduct, onPost, onPromotion }: { collection: BuyerCollection; onBack: () => void; onMore: () => void; onRemove: (key: string) => void; onProduct: (id: ProductId) => void; onPost: (id: ShoppablePostId) => void; onPromotion: (x: PublicPromotion) => void }) {
+  const [show, setShow] = useState<'all' | 'products' | 'posts' | 'promotions'>('all')
+  const { products, posts, promotions, unavailable } = collectionContents(collection)
+  const total = products.length + posts.length + promotions.length
   // FR-026: Remove is a block under its card, as wide as the card (it used to sit inline beside the shrunken tile).
   const remove = (key: string, name: string) => <button onClick={() => onRemove(key)} data-card-remove aria-label={`Remove ${name} from ${collection.name}`} className="mt-1 block min-h-9 w-full rounded-lg text-left text-xs text-danger">Remove</button>
   return (
@@ -3883,19 +4026,24 @@ function Collection({ collection, onBack, onMore, onRemove, onProduct, onPost }:
           <Choice active={show === 'all'} pressed={show === 'all'} onClick={() => setShow('all')}>All {total}</Choice>
           <Choice active={show === 'products'} pressed={show === 'products'} onClick={() => setShow('products')}>Products {products.length}</Choice>
           <Choice active={show === 'posts'} pressed={show === 'posts'} onClick={() => setShow('posts')}>Scenes {posts.length}</Choice>
+          {promotions.length > 0 && <Choice active={show === 'promotions'} pressed={show === 'promotions'} onClick={() => setShow('promotions')}>Promotions {promotions.length}</Choice>}
         </div>
         {total === 0 && <p role="status" className="mt-6 rounded-xl bg-surface-raised p-4 text-sm text-text-secondary">Nothing saved here yet. Save a Product or Scene, then choose this Collection.</p>}
-        {show !== 'posts' && products.length > 0 && <>
+        {(show === 'all' || show === 'products') && products.length > 0 && <>
           <SectionLabel>Products</SectionLabel>
           <div data-card-grid="products" className="grid grid-cols-2 gap-2">{products.map(id => productGone(id)
             ? <div key={id} data-card="unavailable" className="min-w-0 rounded-xl bg-surface-raised p-3"><div role="status" className="text-xs text-text-muted">Saved Product · no longer available</div>{remove(`product:${id}`, 'unavailable Product')}</div>
             : <div key={id} className="min-w-0"><ProductCard id={id} name={PRODUCTS[id].name} price={PRODUCTS[id].availability === 'Out of Stock' ? availabilityText(id) : <InlinePrice productId={id} />} onClick={() => onProduct(id)} />{remove(`product:${id}`, PRODUCTS[id].name)}</div>)}</div>
         </>}
-        {show !== 'products' && posts.length > 0 && <>
+        {(show === 'all' || show === 'posts') && posts.length > 0 && <>
           <SectionLabel>Scenes</SectionLabel>
           <div data-card-grid="scenes" className="grid grid-cols-2 gap-2">{posts.map(id => postGone(id)
             ? <div key={id} data-card="unavailable" className="min-w-0 rounded-xl bg-surface-raised p-3"><div role="status" className="text-xs text-text-muted">Saved Scene · no longer available</div>{remove(`post:${id}`, 'unavailable Scene')}</div>
             : <div key={id} className="min-w-0"><PostTile id={id} title={SHOPPABLE_POSTS[id].title} onClick={() => onPost(id)} label={`${SHOPPABLE_POSTS[id].tags.length} product${SHOPPABLE_POSTS[id].tags.length === 1 ? '' : 's'}`} />{remove(`post:${id}`, SHOPPABLE_POSTS[id].title)}</div>)}</div>
+        </>}
+        {(show === 'all' || show === 'promotions') && promotions.length > 0 && <>
+          <SectionLabel>Promotions</SectionLabel>
+          <div data-card-grid="promotions" className="flex flex-col gap-2">{promotions.map(id => <SavedPromotion key={id} id={id} onOpen={onPromotion} remove={name => remove(promotionSaveKey(id), name)} />)}</div>
         </>}
         {total > 0 && ((show === 'products' && products.length === 0) || (show === 'posts' && posts.length === 0)) && <p role="status" className="mt-6 text-sm text-text-muted">No {show === 'products' ? 'Products' : 'Scenes'} in this Collection.</p>}
         {unavailable > 0 && <div className="mt-5 rounded-xl border border-warning/30 bg-warning-bg p-3"><div className="text-sm font-semibold text-warning">{unavailable} saved Product{unavailable === 1 ? ' is' : 's are'} unavailable</div><div className="mt-1 text-xs text-text-secondary">It remains in this Collection so you can find it again if it returns.</div></div>}
@@ -5178,17 +5326,17 @@ function ResultHeading({ title, count }: { title: string; count: string }) {
   return <div className="mb-2 mt-4 flex items-center justify-between"><span className="font-display text-lg font-semibold">{title}</span><span className="text-xs text-text-muted">{count} result{count === '1' ? '' : 's'}</span></div>
 }
 
-function ProductRow({ productId, onClick }: { productId: ProductId; onClick: () => void }) {
+export function ProductRow({ productId, onClick }: { productId: ProductId; onClick: () => void }) {
   const product = PRODUCTS[productId]
   return <button onClick={onClick} className="flex w-full gap-3 rounded-xl bg-surface-raised p-2 text-left"><Placeholder label={product.name} photo={livePhoto(productId)} className="h-20 w-20 rounded-lg" /><span className="flex-1 py-1"><span className="block text-sm font-semibold">{product.name}</span><span className="block text-xs text-text-muted">{SELLERS[product.seller].name}</span>{liveProductDetails(productId)?.category && <span className="block text-[11px] text-text-muted">{findTaxonomy(liveProductDetails(productId)!.category)?.label}</span>}<span className="mt-2 block text-sm font-bold text-brand-text"><InlinePrice productId={productId} /></span></span></button>
 }
 
-function PostRow({ postId, onClick }: { postId: ShoppablePostId; onClick: () => void }) {
+export function PostRow({ postId, onClick }: { postId: ShoppablePostId; onClick: () => void }) {
   const post = SHOPPABLE_POSTS[postId]
   return <button onClick={onClick} className="flex w-full gap-3 rounded-xl bg-surface-raised p-2 text-left"><Placeholder label={post.title} photo={liveScenePhoto(postId)} className="h-20 w-20 rounded-lg" /><span className="py-1"><span className="text-[10px] font-semibold uppercase tracking-wider text-brand-text">Scene</span><span className="mt-1 block text-sm font-semibold">{post.title}</span><span className="text-xs text-text-muted">{SELLERS[post.seller].name} · {post.tags.length} product{post.tags.length === 1 ? '' : 's'}</span></span></button>
 }
 
-function SellerRow({ sellerId, at, onClick }: { sellerId: SellerId; at: Moment; onClick: () => void }) {
+export function SellerRow({ sellerId, at, onClick }: { sellerId: SellerId; at: Moment; onClick: () => void }) {
   const seller = SELLERS[sellerId]
   return <button onClick={onClick} className="flex w-full items-center gap-3 rounded-xl bg-surface-raised p-3 text-left"><span className="flex h-11 w-11 items-center justify-center rounded-xl bg-brand-muted font-bold text-brand-dark"><Pic src={liveSellerLogo(sellerId)}>{initials(seller.name)}</Pic></span><span className="flex-1"><span className="block text-sm font-semibold">{seller.name}</span><span className="text-xs text-text-muted">{seller.category} · {trustLabel(trustAt(sellerId, at))}</span></span><span className="text-xs font-semibold text-brand-text">View</span></button>
 }
@@ -5207,7 +5355,7 @@ function InfoBlock({ title, children }: { title: string; children: ReactNode }) 
   return <div className="border-b border-border py-5"><div className="mb-2 font-display text-lg font-semibold">{title}</div><div className="text-sm leading-relaxed text-text-secondary">{children}</div></div>
 }
 
-function SectionLabel({ children }: { children: ReactNode }) {
+export function SectionLabel({ children }: { children: ReactNode }) {
   return <div className="mb-3 mt-6 text-xs font-semibold uppercase tracking-wider text-text-muted">{children}</div>
 }
 
@@ -5215,7 +5363,7 @@ function Choice({ children, active, pressed, onClick }: { children: ReactNode; a
   return <button onClick={onClick} aria-pressed={pressed} className={`whitespace-nowrap rounded-full border px-3 py-1.5 text-xs font-semibold ${active ? 'border-brand bg-brand-muted text-brand-dark' : 'border-border bg-surface text-text-secondary'}`}>{children}</button>
 }
 
-function IconButton({ children, label, onClick, dark, badge }: { children: ReactNode; label: string; onClick?: () => void; dark?: boolean; badge?: number }) {
+export function IconButton({ children, label, onClick, dark, badge }: { children: ReactNode; label: string; onClick?: () => void; dark?: boolean; badge?: number }) {
   return <button aria-label={label} onClick={onClick} data-unread={badge ? badge : undefined} className={`relative flex h-8 w-8 flex-shrink-0 items-center justify-center rounded-full text-lg ${dark ? 'bg-black/35 text-white' : 'bg-surface-raised text-text-secondary'}`}>{children}{!!badge && <span aria-hidden="true" data-notification-badge className="absolute -right-1 -top-1 flex h-4 min-w-4 items-center justify-center rounded-full bg-brand px-1 text-[10px] font-bold leading-none text-on-brand">{badge > 9 ? '9+' : badge}</span>}</button>
 }
 

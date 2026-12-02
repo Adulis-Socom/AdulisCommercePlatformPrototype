@@ -16,7 +16,7 @@ export function tokens(text: string): string[] {
   return text.normalize('NFKC').toLowerCase().normalize('NFD').replace(/\p{M}+/gu, '').split(/[^\p{L}\p{N}]+/u).filter(Boolean)
 }
 /** Every query token must be a prefix of some word of the field text; the score weights where it matched. */
-function score(query: string[], fields: [string, number][]): number {
+export function score(query: string[], fields: [string, number][]): number {
   const words = fields.map(([text, weight]) => ({ words: tokens(text), weight }))
   let total = 0
   for (const q of query) {
