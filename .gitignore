@@ -33,3 +33,10 @@ tests/results/
 /public/demo-assets/marketplace/**/*.png
 /public/demo-assets/marketplace/**/*.webp
 /public/demo-assets/marketplace/**/*.avif
+
+# Founder Creator photographs and branding (PROTO-PRESENTATION-001): local only until redistribution rights and Git publication are authorised
+/docs/references/creator/Adulis_Creator_Demo_Package/incoming-assets/
+/docs/references/creator/incoming-assets/
+/public/demo-assets/marketplace/creators/
+/public/demo-assets/branding/
+/public/assets/branding/

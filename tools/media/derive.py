@@ -2,7 +2,7 @@
 (`python -m pip install --user pillow`; NOT the tools/bg-removal venv).
 
   python derive.py probe <jobs.json> <out.json>   jobs: [{"src"}]                       -> [{"src","ok","format","width","height","alpha","error"}]
-  python derive.py make  <jobs.json> <out.json>   jobs: [{"src","full","thumb","alpha"}] -> [{"src","written"}]
+  python derive.py make  <jobs.json> <out.json>   jobs: [{"src","full","thumb","alpha"[,"full_edge","thumb_edge"]}] -> [{"src","written","sizes"}]
 
 Originals are only read. Width/height are after EXIF orientation (what a viewer sees). Derivatives: WebP, quality 80, long edge at most
 FULL / THUMB px (never upscaled), aspect ratio kept, the ICC profile carried over, alpha kept only when it is visually meaningful (at least
@@ -41,11 +41,20 @@ def probe(job):
         return {"src": job["src"], "ok": False, "error": f"{type(e).__name__}: {e}"[:200]}
 
 
+def sizes(targets):
+    out = []
+    for path, _ in targets:
+        with Image.open(path) as im:
+            out.append([im.width, im.height])
+    return out
+
+
 def make(job):
     written = []
-    targets = [(job["full"], FULL), (job["thumb"], THUMB)]
+    # PROTO-PRESENTATION-001: optional per-job long edges (the Creator importer uses 640/1280 and 240/480); the result also reports each output's size.
+    targets = [(job["full"], job.get("full_edge", FULL)), (job["thumb"], job.get("thumb_edge", THUMB))]
     if all(os.path.exists(path) for path, _ in targets):
-        return {"src": job["src"], "written": written}
+        return {"src": job["src"], "written": written, "sizes": sizes(targets)}
     img, _ = opened(job["src"])
     icc = img.info.get("icc_profile")
     img = img.convert("RGBA" if job["alpha"] else "RGB")
@@ -60,7 +69,7 @@ def make(job):
         out.save(tmp, "WEBP", quality=QUALITY, method=4, **({"icc_profile": icc} if icc else {}))
         os.replace(tmp, path)
         written.append(path)
-    return {"src": job["src"], "written": written}
+    return {"src": job["src"], "written": written, "sizes": sizes(targets)}
 
 
 if __name__ == "__main__":

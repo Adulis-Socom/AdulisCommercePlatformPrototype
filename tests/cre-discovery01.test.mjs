@@ -1,5 +1,6 @@
 // CRE-DISCOVERY-01 (Batch 29G): Buyer and public Creator / Promotion discovery through the REAL app, marketplace dataset, 1440x900, 390x844 and 390x667.
-//   A. Ordinary Mobile Buyer, signed in as BY-01 (Creator fixtures: follows CRT-01 and CRT-04, likes PRM-001, saved PRM-002 in "Wardrobe ideas"):
+//   A. Ordinary Mobile Buyer, signed in as BY-01 (founder Creator package: follows CRE-01, CRE-03, CRE-05; likes CRE-01-PR01 and CRE-03-PR01; both saved in the
+//      default Saved Collection):
 //      typed Search (Creators and Promotions only when public), Creator profile follow / unfollow, Promotion like / unlike / save / unsave in private
 //      Collections, registered destinations (Product, Scene, Seller, Seller chatbot) carrying the referral seam, external business outbound warning,
 //      Following typed items, a Promotion turning Private -> tombstone in Collections and gone from Search, For You experiment off (no placement) and on
@@ -75,7 +76,7 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 
 
     // -- typed Search --
     await click(navBtn('Shop'))
-    await search('style')
+    await search('amira')
     const tabs = page.getByRole('tablist', { name: 'Result types' })
     t.ck('Search has five typed tabs (Top, Products, Scenes, Sellers, Creators)', (await tabs.getByRole('tab').allInnerTexts()).map(x => x.replace(/\s*\d+$/, '').toLowerCase()).join() === 'top,products,scenes,sellers,creators')
     const tabGeo = await tabs.evaluate(el => { const r = el.getBoundingClientRect(); const last = el.lastElementChild.getBoundingClientRect(); return { scroller: el.scrollWidth <= el.clientWidth + 1 || getComputedStyle(el).overflowX === 'auto', right: r.right, vw: innerWidth, lastW: last.width } })
@@ -83,42 +84,45 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 
     await noOverflow('Search with Creators tab')
     t.ck('Top results list Creators and Promotions headings', /Creators/.test(await appBody().innerText()) && /Promotions/.test(await appBody().innerText()))
     await click(tabs.getByRole('tab', { name: /^creators/i }))
-    t.ck('Creators tab: Mekdes · Style Notes (CRT-01) as a Creator result', (await page.locator('[data-creator-result="c-crt-01"]').count()) === 1)
-    t.ck('Creators tab: Promotions as their own typed results, each public', (await page.locator('[data-result-type="promotions"] [data-promotion-card]').evaluateAll(e => e.map(x => x.getAttribute('data-promotion-card')))).every(id => ['PRM-001', 'PRM-002', 'PRM-009'].includes(id)))
-    await search('scent')
-    t.ck('Search: a suspended Creator (CRT-08 Scent Stories) never appears', (await page.locator('[data-creator-result]').count()) === 0)
-    await search('battery')
-    t.ck('Search: a restricted Promotion (PRM-021) never appears', (await page.locator('[data-promotion-card="PRM-021"]').count()) === 0)
-    await search('little steps')
-    t.ck('Search: a pending Creator (CRT-05) never appears', (await page.locator('[data-creator-result]').count()) === 0)
+    t.ck('Creators tab: Amira (CRE-01) as a Creator result', (await page.locator('[data-creator-result="amira-creator-demo"]').count()) === 1)
+    t.ck('Creators tab: Promotions as their own typed results, each public', (await page.locator('[data-result-type="promotions"] [data-promotion-card]').evaluateAll(e => e.map(x => x.getAttribute('data-promotion-card')))).every(id => ['CRE-01-PR01', 'CRE-01-PR02', 'CRE-01-PR06'].includes(id)))
+    await search('elias')
+    t.ck('Search: a suspended Creator (CRE-08 Elias) never appears', (await page.locator('[data-creator-result]').count()) === 0)
+    await search('complaint')
+    t.ck('Search: a restricted Promotion (CRE-08-PR02) never appears', (await page.locator('[data-promotion-card="CRE-08-PR02"]').count()) === 0)
+    await search('mikael')
+    t.ck('Search: a pending Creator (CRE-06 Mikael, exactly 25,000) never appears', (await page.locator('[data-creator-result]').count()) === 0)
 
     // -- Creator profile: follow / unfollow --
-    await search('style'); await click(tabs.getByRole('tab', { name: /^creators/i }))
-    await click(page.locator('[data-creator-result="c-crt-01"]'))
+    await search('amira'); await click(tabs.getByRole('tab', { name: /^creators/i }))
+    await click(page.locator('[data-creator-result="amira-creator-demo"]'))
     const follow = () => page.locator('[data-follow-creator]')
-    t.ck('Creator profile opens with the badge, bio and pinned Promotions first', (await page.locator('[data-creator-profile="c-crt-01"]').count()) === 1 && (await page.locator('[data-creator-badge]').count()) === 1 && (await page.locator('[data-creator-promotions] [data-promotion-card]').first().getAttribute('data-promotion-card')) === 'PRM-001')
-    t.ck('seeded follow: BY-01 follows CRT-01', (await follow().getAttribute('data-follow-creator')) === 'on')
+    t.ck('Creator profile opens with the badge, bio and pinned Promotions first', (await page.locator('[data-creator-profile="amira-creator-demo"]').count()) === 1 && (await page.locator('[data-creator-badge]').count()) === 1 && (await page.locator('[data-creator-promotions] [data-promotion-card]').first().getAttribute('data-promotion-card')) === 'CRE-01-PR01')
+    t.ck('seeded follow: BY-01 follows CRE-01', (await follow().getAttribute('data-follow-creator')) === 'on')
     await click(follow())
-    t.ck('Unfollow: off, stored in the Buyer session store (seed untouched)', (await follow().getAttribute('data-follow-creator')) === 'off' && (await store()).creatorFollows?.['CRT-01'] === false)
+    t.ck('Unfollow: off, stored in the Buyer session store (seed untouched)', (await follow().getAttribute('data-follow-creator')) === 'off' && (await store()).creatorFollows?.['CRE-01'] === false)
     await click(follow())
-    t.ck('Follow again: on', (await follow().getAttribute('data-follow-creator')) === 'on' && (await store()).creatorFollows?.['CRT-01'] === true)
+    t.ck('Follow again: on', (await follow().getAttribute('data-follow-creator')) === 'on' && (await store()).creatorFollows?.['CRE-01'] === true)
     t.ck('No Creator chat or review control on the profile', (await appBody().getByRole('button', { name: /chat|message|review/i }).count()) === 0)
     await noOverflow('Creator profile')
     await shot('creator-profile')
 
     // -- Promotion detail: like / save, labels, destinations --
-    await click(page.locator('[data-creator-promotions] [data-promotion-card="PRM-001"] button'))
+    await click(page.locator('[data-creator-promotions] [data-promotion-card="CRE-01-PR01"] button'))
     const like = () => page.locator('[data-like-promotion]'), save = () => page.locator('[data-save-promotion]')
-    t.ck('Promotion detail from the profile (referral source CREATOR_PROFILE)', (await page.locator('[data-promotion-id="PRM-001"]').count()) === 1 && (await body().getAttribute('data-referral-source')) === 'CREATOR_PROFILE')
+    t.ck('Promotion detail from the profile (referral source CREATOR_PROFILE)', (await page.locator('[data-promotion-id="CRE-01-PR01"]').count()) === 1 && (await body().getAttribute('data-referral-source')) === 'CREATOR_PROFILE')
     t.ck('Official partnership label and Paid disclosure shown', (await page.locator('[data-promotion-detail] [data-promotion-label]').first().getAttribute('data-promotion-label')) === 'OFFICIAL_PARTNERSHIP' && /Disclosure: Paid partnership/.test(await appBody().innerText()))
-    t.ck('seeded like: BY-01 likes PRM-001; no Like count is shown', (await like().getAttribute('data-like-promotion')) === 'on' && !/\d+\s+likes?/i.test(await appBody().innerText()))
+    t.ck('seeded like: BY-01 likes CRE-01-PR01; no Like count is shown', (await like().getAttribute('data-like-promotion')) === 'on' && !/\d+\s+likes?/i.test(await appBody().innerText()))
     await click(like())
-    t.ck('Unlike: off and stored', (await like().getAttribute('data-like-promotion')) === 'off' && (await store()).promotionLikes?.['PRM-001'] === false)
+    t.ck('Unlike: off and stored', (await like().getAttribute('data-like-promotion')) === 'off' && (await store()).promotionLikes?.['CRE-01-PR01'] === false)
     await click(like())
     t.ck('Like again: on', (await like().getAttribute('data-like-promotion')) === 'on')
+    t.eq('seeded save: BY-01 saved CRE-01-PR01 in the default Saved Collection', await save().getAttribute('data-save-promotion'), 'on')
+    await click(save())
+    t.eq('Unsave: off', await save().getAttribute('data-save-promotion'), 'off')
     await click(save())
     const cols = (await store()).collections ?? []
-    t.ck('Save: the Promotion joins the default Saved Collection as a promotion: key (Products and Scenes untouched)', (await save().getAttribute('data-save-promotion')) === 'on' && cols.find(c => c.isDefault)?.items.includes('promotion:PRM-001'))
+    t.ck('Save again: the Promotion is in the default Saved Collection as a promotion: key (Products and Scenes untouched)', (await save().getAttribute('data-save-promotion')) === 'on' && cols.find(c => c.isDefault)?.items.includes('promotion:CRE-01-PR01'))
     const actions = await page.locator('[data-promotion-detail] [role="group"][aria-label="Promotion actions"] button').evaluateAll(b => b.map(x => { const r = x.getBoundingClientRect(); return [r.left, r.right, r.height] }))
     const col = await appBody().boundingBox()
     // CRE-OPS-01: Like, Save, Share and Report (four actions)
@@ -127,12 +131,12 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 
     t.ck('Registered destination: no Add to Cart on the Promotion itself', (await appBody().getByRole('button', { name: /add to cart|order/i }).count()) === 0)
     await shot('promotion-registered')
     // Product target
-    const target = rev('PRM-001').registered.targets
+    const target = rev('CRE-01-PR01').registered.targets
     const productTarget = target.find(x => x.type === 'PRODUCT').id, sceneTarget = target.find(x => x.type === 'SCENE').id
     await click(page.locator(`[data-target="PRODUCT:${productTarget}"] button`))
-    t.ck('Product target opens the original Seller Product, carrying the referral seam (PRM-001)', (await page.locator('[data-referral-promotion="PRM-001"]').count()) === 1 && (await frame().getByRole('button', { name: /Ask Seller/i }).count()) >= 1)
+    t.ck('Product target opens the original Seller Product, carrying the referral seam (CRE-01-PR01)', (await page.locator('[data-referral-promotion="CRE-01-PR01"]').count()) === 1 && (await frame().getByRole('button', { name: /Ask Seller/i }).count()) >= 1)
     await back()
-    t.ck('Back returns to the Promotion', (await page.locator('[data-promotion-id="PRM-001"]').count()) === 1)
+    t.ck('Back returns to the Promotion', (await page.locator('[data-promotion-id="CRE-01-PR01"]').count()) === 1)
     await click(page.locator(`[data-target="SCENE:${sceneTarget}"] button`))
     t.ck('Scene target opens Explore the Scene', (await frame().getByText(/Explore the Scene|Tagged Products/i).count()) >= 1 || (await frame().locator('[data-scene-frame]').count()) >= 1)
     await back()
@@ -142,39 +146,41 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 
     await click(page.locator('[data-ask-seller]'))
     t.ck('Ask Seller opens the Seller conversation / chatbot (never a Creator chat)', (await frame().getByRole('textbox').count()) >= 1)
     await back()
-    t.ck('Back from the chat returns to the Promotion', (await page.locator('[data-promotion-id="PRM-001"]').count()) === 1)
+    t.ck('Back from the chat returns to the Promotion', (await page.locator('[data-promotion-id="CRE-01-PR01"]').count()) === 1)
     await toRoot()
 
     // -- Collections: seeded Promotion save, then Private -> tombstone --
     await click(navBtn('Saved'))
-    t.ck('Saved overview counts Promotions', /1 Promotion/.test(await appBody().innerText()))
-    await click(appBody().getByRole('button', { name: /Wardrobe ideas/ }))
-    t.ck('seeded save: PRM-002 is in "Wardrobe ideas" and shown while public', (await page.locator('[data-saved-promotion="PRM-002"][data-available="true"]').count()) === 1)
-    const title2 = rev('PRM-002').title
-    const w = await hook({ type: 'WITHDRAW', account: 'AC-CRT-01', promotion_id: 'PRM-002' }); await settle(400)
-    t.ck('the Creator withdraws PRM-002 (Private) -> the Collection shows a tombstone that names nothing', w.ok && (await page.locator('[data-saved-promotion="PRM-002"][data-available="false"]').count()) === 1 && !(await appBody().innerText()).includes(title2))
-    await click(page.locator('[data-saved-promotion="PRM-002"] [data-card-remove]'))
-    t.ck('unsave is always possible: the tombstone can be removed', (await page.locator('[data-saved-promotion="PRM-002"]').count()) === 0)
-    await toRoot(); await click(navBtn('Shop')); await search('re-wearing')
-    t.ck('the Private Promotion is gone from Search', (await page.locator('[data-promotion-card="PRM-002"]').count()) === 0)
+    t.ck('Saved overview counts the two Promotions of the default Saved Collection', /2 Promotions/.test(await appBody().innerText()))
+    await click(appBody().locator('button').filter({ hasText: /· 2 Promotions/ }))
+    t.ck('seeded saves: CRE-01-PR01 and CRE-03-PR01 are in the default Saved Collection and shown while public', (await page.locator('[data-saved-promotion="CRE-03-PR01"][data-available="true"]').count()) === 1 && (await page.locator('[data-saved-promotion="CRE-01-PR01"][data-available="true"]').count()) === 1)
+    const title3 = rev('CRE-03-PR01').title
+    const w = await hook({ type: 'WITHDRAW', account: 'AC-CRE-03', promotion_id: 'CRE-03-PR01' }); await settle(400)
+    t.ck('the Creator withdraws CRE-03-PR01 (Private) -> the Collection shows a tombstone that names nothing', w.ok && (await page.locator('[data-saved-promotion="CRE-03-PR01"][data-available="false"]').count()) === 1 && !(await appBody().innerText()).includes(title3))
+    await click(page.locator('[data-saved-promotion="CRE-03-PR01"] [data-card-remove]'))
+    t.ck('unsave is always possible: the tombstone can be removed', (await page.locator('[data-saved-promotion="CRE-03-PR01"]').count()) === 0)
+    await toRoot(); await click(navBtn('Shop')); await search('soft colour')
+    t.ck('the Private Promotion is gone from Search', (await page.locator('[data-promotion-card="CRE-03-PR01"]').count()) === 0)
 
     // -- Following: typed items --
     await click(navBtn('Home'))
     await click(page.getByRole('tab', { name: 'Following', exact: true }), 500)
     const fItems = await page.evaluate(() => [...document.querySelectorAll('#home-channel-panel article[data-feed-item], #home-channel-panel [data-following-item="promotion"]')].map(e => (e.matches('article') ? 'scene' : e.querySelector('[data-promotion-card]').getAttribute('data-promotion-card'))))
     const promosIn = fItems.filter(x => x !== 'scene')
-    t.ck('Following: followed Creators\' public Promotions as typed items (CRT-01, CRT-04; withdrawn PRM-002 absent)', promosIn.length >= 4 && !promosIn.includes('PRM-002') && promosIn.every(id => ['PRM-001', 'PRM-009', 'PRM-025', 'PRM-026', 'PRM-030'].includes(id)), fItems)
+    const followedPublic = FX.promotions.filter(p => ['CRE-01', 'CRE-03', 'CRE-05'].includes(p.creator_id) && p.state === 'ACTIVE' && p.promotion_id !== 'CRE-03-PR01').map(p => p.promotion_id)
+    t.ck('Following: followed Creators\' public Promotions as typed items (CRE-01, CRE-03, CRE-05; withdrawn CRE-03-PR01 absent; never a Private, scheduled or pending one)', promosIn.length >= 4 && !promosIn.includes('CRE-03-PR01') && promosIn.every(id => followedPublic.includes(id)), fItems)
     t.ck('Following: Seller Scenes stay first (first four items are Scenes)', fItems.slice(0, 4).every(x => x === 'scene'), fItems.slice(0, 6))
     // -- external business --
-    await click(page.locator('#home-channel-panel [data-promotion-card="PRM-009"] button'))
+    await click(page.locator('#home-channel-panel [data-promotion-card="CRE-01-PR06"] button'))
     t.ck('Following opens the Promotion (referral source FOLLOWING)', (await body().getAttribute('data-referral-source')) === 'FOLLOWING')
     const ext = page.locator('[data-external-business]')
     t.ck('External business: "Seller doesn\'t have an account on Adulis." and no Cart, chat or Seller destination', (await ext.count()) === 1 && /Seller doesn't have an account on Adulis\./.test(await ext.innerText()) && (await page.locator('[data-ask-seller], [data-registered-destination]').count()) === 0)
-    await click(ext.locator('[data-outbound="PHONE"]').first())
-    const warn = page.locator('[data-outbound-warning="PHONE"]')
-    t.ck('Call shows an outbound-contact warning before a tel: link (nothing dialled by the app)', (await warn.count()) === 1 && /leaving Adulis/.test(await warn.innerText()) && /^tel:\+\d+$/.test(await warn.locator('[data-outbound-go]').getAttribute('href')))
+    t.ck('the founder external reference lists no phone number, so no Call button exists (only a contact that exists can be tapped)', (await ext.locator('[data-outbound="PHONE"]').count()) === 0)
+    await click(ext.locator('[data-outbound="ADDRESS"]'))
+    const warn = page.locator('[data-outbound-warning="ADDRESS"]')
+    t.ck('Address shows the fictional address inside an outbound-contact warning, with no link to follow (nothing dialled or opened by the app)', (await warn.count()) === 1 && /leaving Adulis/.test(await warn.innerText()) && (await warn.locator('[data-outbound-go]').count()) === 0)
     await shot('promotion-external-warning')
-    await click(page.getByRole('button', { name: 'Stay on Adulis' }))
+    await click(page.getByRole('button', { name: 'Done' }))
     await click(ext.locator('[data-outbound="WEBSITE"]'))
     const wl = page.locator('[data-outbound-warning="WEBSITE"] [data-outbound-go]')
     t.ck('Website: warning, https link opened in a new tab with noopener', /^https:\/\//.test(await wl.getAttribute('href')) && (await wl.getAttribute('target')) === '_blank' && /noopener/.test(await wl.getAttribute('rel')))
@@ -185,8 +191,8 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 
     const col2 = () => page.locator('.buyer-public')
     const pscreen = () => page.locator('[data-public-buyer]').getAttribute('data-public-screen')
     const openPublic = async q => { await page.goto(BASE + q, { waitUntil: 'networkidle' }); await settle(500) }
-    await openPublic('c/c-crt-01')
-    t.ck('short path /c/c-crt-01 (the Creator-mode Share link) opens the public Creator profile, address rewritten to the app route', (await pscreen()) === 'creator' && new URL(page.url()).searchParams.get('view') === 'creator' && new URL(page.url()).searchParams.get('id') === 'c-crt-01' && new URL(page.url()).pathname === '/')
+    await openPublic('c/amira-creator-demo')
+    t.ck('short path /c/amira-creator-demo (the Creator-mode Share link) opens the public Creator profile, address rewritten to the app route', (await pscreen()) === 'creator' && new URL(page.url()).searchParams.get('view') === 'creator' && new URL(page.url()).searchParams.get('id') === 'amira-creator-demo' && new URL(page.url()).pathname === '/')
     t.ck('public: no For You experiment control and no prototype toolbar', (await page.locator('[data-fyp-experiment], .prototype-switch').count()) === 0)
     const before = await storage()
     const install = async (loc, message, label) => {
@@ -197,20 +203,20 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 
       if (await dlg.count()) await click(dlg.getByRole('button', { name: 'Not now' }), 250)
     }
     await install(page.locator('[data-follow-creator]'), 'Install Adulis to follow Creators', 'Follow Creator')
-    await click(page.locator('[data-creator-promotions] [data-promotion-card="PRM-001"] button'))
-    t.ck('public: Promotion detail opens with the same presentation', (await pscreen()) === 'promotion' && new URL(page.url()).searchParams.get('id') === 'p-prm-001' && (await page.locator('[data-promotion-detail="p-prm-001"]').count()) === 1)
+    await click(page.locator('[data-creator-promotions] [data-promotion-card="CRE-01-PR01"] button'))
+    t.ck('public: Promotion detail opens with the same presentation', (await pscreen()) === 'promotion' && new URL(page.url()).searchParams.get('id') === 'cre-01-pr01' && (await page.locator('[data-promotion-detail="cre-01-pr01"]').count()) === 1)
     await install(page.locator('[data-like-promotion]'), 'Install Adulis to like Promotions', 'Like Promotion')
     await install(page.locator('[data-save-promotion]'), 'Install Adulis to save', 'Save Promotion')
     await install(page.locator('[data-ask-seller]'), 'Install Adulis to chat with sellers', 'Ask Seller')
     t.ck('public: browser storage is byte-identical after follow / like / save / chat attempts', (await storage()) === before)
     await click(page.locator('[data-share-promotion]'))
     const url = await page.locator('[data-share-url]').inputValue()
-    t.ck('public: stable Promotion share link (public slug, no internal id)', /[?&]surface=web&view=promotion&id=p-prm-001$/.test(url) && !/PRM-001/.test(url), url)
+    t.ck('public: stable Promotion share link (public slug, no internal id)', /[?&]surface=web&view=promotion&id=cre-01-pr01$/.test(url) && !/CRE-01-PR01/.test(url), url)
     await page.keyboard.press('Escape'); await settle(250)
     await page.reload({ waitUntil: 'networkidle' }); await settle(500)
-    t.ck('public: refresh reopens the same Promotion', (await pscreen()) === 'promotion' && (await page.locator('[data-promotion-detail="p-prm-001"]').count()) === 1)
+    t.ck('public: refresh reopens the same Promotion', (await pscreen()) === 'promotion' && (await page.locator('[data-promotion-detail="cre-01-pr01"]').count()) === 1)
     await page.goBack(); await settle(600)
-    t.ck('public: browser Back returns to the Creator profile', (await pscreen()) === 'creator' && new URL(page.url()).searchParams.get('id') === 'c-crt-01')
+    t.ck('public: browser Back returns to the Creator profile', (await pscreen()) === 'creator' && new URL(page.url()).searchParams.get('id') === 'amira-creator-demo')
     await page.goForward(); await settle(600)
     t.ck('public: Forward returns to the Promotion', (await pscreen()) === 'promotion')
     const colBox = await col2().boundingBox(), stage = await page.locator('[data-public-buyer]').boundingBox()
@@ -222,20 +228,20 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 
     t.ck('public: a registered Product target opens the public Product route', (await pscreen()) === 'product' && new URL(page.url()).searchParams.get('product') === productTarget)
 
     // unavailable ids: nothing leaks
-    const unavailable = [['view=promotion&id=p-prm-005', 'expired', rev('PRM-005').title], ['view=promotion&id=p-prm-004', 'Private', rev('PRM-004').title], ['view=promotion&id=p-prm-021', 'restricted', rev('PRM-021').title],
-      ['view=creator&id=c-crt-08', 'suspended Creator', 'Scent Stories'], ['view=creator&id=c-crt-05', 'pending Creator', 'Little Steps'], ['view=promotion&id=p-prm-999', 'unknown', null], ['view=promotion&id=PRM-001', 'internal id', rev('PRM-001').title], ['view=creator&id=%3Cx%3E', 'malformed', null]]
+    const unavailable = [['view=promotion&id=cre-01-pr07', 'expired', rev('CRE-01-PR07').title], ['view=promotion&id=cre-01-pr05', 'Private', rev('CRE-01-PR05').title], ['view=promotion&id=cre-08-pr02', 'restricted', rev('CRE-08-PR02').title],
+      ['view=creator&id=elias-creator-demo', 'suspended Creator', 'Elias'], ['view=creator&id=mikael-creator-demo', 'pending Creator', 'Mikael'], ['view=promotion&id=cre-99-pr01', 'unknown', null], ['view=promotion&id=CRE-01-PR01', 'internal id', rev('CRE-01-PR01').title], ['view=creator&id=%3Cx%3E', 'malformed', null]]
     for (const [q, label, secret] of unavailable) {
       await openPublic(`?surface=web&${q}`)
       const txt = await col2().innerText()
       t.ck(`public ${label} link: generic unavailable page, nothing named`, (await pscreen()) === 'unavailable' && /This page is not available/.test(txt) && (!secret || !txt.includes(secret)), { screen: await pscreen(), txt: txt.slice(0, 120) })
     }
-    // the same session's Creator store: PRM-002 was withdrawn in part A, so its direct link is unavailable (no leak through direct links either)
-    await openPublic('?surface=web&view=promotion&id=p-prm-002')
-    t.ck('public: the Promotion withdrawn earlier in this session is unavailable by direct link', (await pscreen()) === 'unavailable' && !(await col2().innerText()).includes(rev('PRM-002').title))
-    await openPublic('?surface=web&view=promotion&id=p-prm-025')
-    t.ck('public: PRM-025 opens while public, as an explicit SHARED_LINK open (referral seam)', (await pscreen()) === 'promotion' && (await page.locator('[data-referral-source="SHARED_LINK"][data-referral-promotion="PRM-025"]').count()) === 1)
-    await hook({ type: 'WITHDRAW', account: 'AC-CRT-04', promotion_id: 'PRM-025' }); await settle(400)
-    t.ck('public: a Promotion that turns Private while open becomes the unavailable state at once', (await page.locator('[data-unavailable]').count()) === 1 && !(await col2().innerText()).includes(rev('PRM-025').title))
+    // the same session's Creator store: CRE-03-PR01 was withdrawn in part A, so its direct link is unavailable (no leak through direct links either)
+    await openPublic('?surface=web&view=promotion&id=cre-03-pr01')
+    t.ck('public: the Promotion withdrawn earlier in this session is unavailable by direct link', (await pscreen()) === 'unavailable' && !(await col2().innerText()).includes(rev('CRE-03-PR01').title))
+    await openPublic('?surface=web&view=promotion&id=cre-05-pr01')
+    t.ck('public: CRE-05-PR01 opens while public, as an explicit SHARED_LINK open (referral seam)', (await pscreen()) === 'promotion' && (await page.locator('[data-referral-source="SHARED_LINK"][data-referral-promotion="CRE-05-PR01"]').count()) === 1)
+    await hook({ type: 'WITHDRAW', account: 'AC-CRE-05', promotion_id: 'CRE-05-PR01' }); await settle(400)
+    t.ck('public: a Promotion that turns Private while open becomes the unavailable state at once', (await page.locator('[data-unavailable]').count()) === 1 && !(await col2().innerText()).includes(rev('CRE-05-PR01').title))
     await noOverflow('public unavailable')
   })
 }

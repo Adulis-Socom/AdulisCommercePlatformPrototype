@@ -47,8 +47,8 @@ export interface Operator { operator_id: string; principal: 'FOUNDER_OPERATOR'; 
 
 export interface AdmissionPolicy {
   policy_version: string; market: string; follower_threshold: number
-  /** CRE-D01 OPEN: one verified account at or above the threshold (proposed) vs combined accounts. */
-  qualifying_method: 'ONE_VERIFIED_ACCOUNT'
+  /** CRE-D01 OPEN: one verified provider identity at or above the threshold (proposed; the founder package names it ONE_VERIFIED_PROVIDER) vs combined accounts. */
+  qualifying_method: 'ONE_VERIFIED_PROVIDER'
   supported_providers: Provider[]; effective_at: string; status: 'ACTIVE' | 'RETIRED' | 'DRAFT'; provenance: string
 }
 
@@ -56,6 +56,8 @@ export interface CreatorProfile {
   creator_id: string; account_id: string; handle: string; public_slug: string; display_name: string; bio: string; market: string
   state: CreatorState; revision: number; approved_at: string | null; policy_version: string | null; portrait_asset_id: string
   created_at: string; state_changed_at: string; fictional: true
+  /** Founder package facts shown on the profile (PROTO-PRESENTATION-001): niche, Market-local place and the fictional age. Absent on Creators started in the app. */
+  niche?: string; location?: string; age?: number
 }
 export interface HandleAlias { old_handle: string; creator_id: string; retired_at: string }
 
@@ -171,12 +173,21 @@ export interface ExportRecord {
   status: 'PENDING' | 'READY' | 'EXPIRED'; watermark: string; requested_at: string; expires_at: string; metric_version: string; aggregate_only: true
 }
 
+/** A founder-package action notification seed (event + read flag). The app derives notices from records (notices.ts); these are kept as the founder's expected set. */
+export interface FounderNotification { notification_id: string; creator_id: string; promotion_id: string | null; event: string; created_at: string; read: boolean }
+export interface FounderScenario { id: string; scenario: string; expected: string }
 export interface CreatorFixtures {
-  metadata: { dataset_id: string; snapshot: string; market_timezone: string; fictional: true; notice: string; sources: string[] }
+  metadata: {
+    dataset_id: string; snapshot: string; market_timezone: string; fictional: true; notice: string; sources: string[]
+    /** The founder package this dataset was converted from (tools/creator/convert-founder.mjs): version, anchor, the ONE common time delta, hash, policy verbatim. */
+    founder?: { version: string; scope: string; anchor_utc: string; rebase_delta_minutes: number; source_sha256: string; production_status: string; media_status: string; policy: Record<string, unknown> }
+  }
   accounts: Account[]; operators: Operator[]; admission_policies: AdmissionPolicy[]
   creators: CreatorProfile[]; handle_aliases: HandleAlias[]; social_links: SocialLink[]; applications: Application[]
   promotions: Promotion[]; promotion_revisions: PromotionRevision[]; consents: Consent[]
   moderation_cases: ModerationCase[]; business_claims: BusinessClaim[]
   follows: Follow[]; likes: Like[]; saves: Save[]; referral_contexts: ReferralContext[]
   analytics: CreatorAnalytics; exports: ExportRecord[]
+  /** Founder package extras (absent on older fixtures). */
+  notifications?: FounderNotification[]; scenarios?: FounderScenario[]
 }

@@ -1,11 +1,13 @@
 // PROM-001 / PROM-003 (Batch 29F): the Creator's Promotion editor inside Creator mode (a full-screen sheet within the phone, absolute like every phone
 // sheet). It only collects input and calls the shared action layer (src/creator/authoring.ts) through the Creator store; every rule is enforced there.
 // Registered targets come from the CURRENT EFFECTIVE Seller records (live.ts / derived.ts) and nothing is copied: no price, stock figure or fulfilment is
-// stored with the Promotion. No video, embed, player or preview fetch: the original post is a link stored as text. Image slots are labelled placeholders
-// (no Creator photographs exist); Seller photographs are never used as Creator images.
+// stored with the Promotion. No video, embed, player or preview fetch: the original post is a link stored as text. A photo the Promotion already has shows its
+// founder-supplied picture (kept through every edit); a NEW slot is a labelled placeholder (no upload exists); Seller photographs are never used as Creator images.
 import { useState, type ReactNode } from 'react'
 import { Button } from '../components/ui/Button'
 import { TextInput, Textarea } from '../components/ui/Input'
+import { creatorImageUrl } from '../creator/data'
+import { usePhoto } from './ShellHelpers'
 import { useCreators } from '../creator/store'
 import { currentRevision, draftOf, draftRevision, needsSellerDecision, LIMITS, type DraftInput } from '../creator/authoring'
 import { addCalendarMonth } from '../creator/rules'
@@ -25,7 +27,7 @@ const toLocal = (iso: string | null) => (iso ? iso.slice(0, 16) : '')
 const fromLocal = (v: string) => (v ? `${v}:00+03:00` : '')
 
 interface Form {
-  title: string; description: string; alts: string[]; provider: Provider; url: string
+  title: string; description: string; alts: string[]; assets: (string | undefined)[]; provider: Provider; url: string
   kind: 'REGISTERED_SELLER' | 'EXTERNAL_BUSINESS'; seller: string; targets: string[]
   name: string; phone1: string; phone2: string; website: string; address: string; socials: string
   disclosure: Disclosure | ''; start: string; permanent: boolean; expiry: string
@@ -33,7 +35,7 @@ interface Form {
 function formOf(d: DraftInput): Form {
   const b = d.business, e = b.kind === 'EXTERNAL_BUSINESS' ? b : null
   return {
-    title: d.title, description: d.description, alts: d.images.map(i => i.alt), provider: d.source.provider, url: d.source.url,
+    title: d.title, description: d.description, alts: d.images.map(i => i.alt), assets: d.images.map(i => i.asset_id), provider: d.source.provider, url: d.source.url,
     kind: b.kind, seller: b.kind === 'REGISTERED_SELLER' ? b.seller_id : '', targets: b.kind === 'REGISTERED_SELLER' ? b.targets.map(t => `${t.type}:${t.id}`) : [],
     name: e?.business_name ?? '', phone1: e?.phones[0] ?? '', phone2: e?.phones[1] ?? '', website: e?.website ?? '', address: e?.address ?? '', socials: (e?.social_links ?? []).join('\n'),
     disclosure: d.disclosure, start: toLocal(d.start_at), permanent: d.expires_at === null, expiry: toLocal(d.expires_at),
@@ -42,12 +44,20 @@ function formOf(d: DraftInput): Form {
 function draftFrom(f: Form): DraftInput {
   const lines = (v: string) => v.split('\n').map(x => x.trim()).filter(Boolean)
   return {
-    title: f.title, description: f.description, images: f.alts.map(alt => ({ alt })), source: { provider: f.provider, url: f.url.trim() },
+    title: f.title, description: f.description, images: f.alts.map((alt, i) => ({ alt, asset_id: f.assets[i] })), source: { provider: f.provider, url: f.url.trim() },
     business: f.kind === 'REGISTERED_SELLER'
       ? { kind: 'REGISTERED_SELLER', seller_id: f.seller, targets: f.targets.map(k => ({ type: k.split(':')[0] as RegisteredTarget['type'], id: k.slice(k.indexOf(':') + 1) })) }
       : { kind: 'EXTERNAL_BUSINESS', business_name: f.name, phones: [f.phone1, f.phone2].map(p => p.trim()).filter(Boolean), website: f.website.trim() || null, address: f.address.trim() || null, social_links: lines(f.socials) },
     disclosure: f.disclosure as Disclosure, start_at: fromLocal(f.start), expires_at: f.permanent ? null : fromLocal(f.expiry),
   }
+}
+
+/** One image slot: the Promotion's own founder-supplied photo (thumbnail) when it has one and the file loads, else the labelled placeholder. */
+function SlotPicture({ assetId, alt, index }: { assetId: string | undefined; alt: string; index: number }) {
+  const [shown, failed] = usePhoto(assetId ? creatorImageUrl(assetId, 'thumb') ?? undefined : undefined)
+  return shown
+    ? <img src={shown} alt={alt || `Photo ${index}`} decoding="async" onError={failed} data-photo className="h-16 w-16 flex-shrink-0 rounded-lg object-cover" />
+    : <span role="img" aria-label={`Photo ${index}: placeholder, not available`} className="flex h-16 w-16 flex-shrink-0 flex-col items-center justify-center rounded-lg border border-dashed border-border text-center text-[10px] leading-tight text-text-muted">Photo {index}<br />placeholder</span>
 }
 
 function Section({ title, children, hook }: { title: string; children: ReactNode; hook: string }) {
@@ -67,7 +77,7 @@ export function PromotionEditor({ account, creator, promotionId, onClose }: { ac
     const rev = promo && (draftRevision(state, promo) ?? cur)
     if (promo && rev) return formOf(draftOf(rev, promo))
     const start = isoAt(state.now).slice(0, 16)
-    return { title: '', description: '', alts: [''], provider: 'TIKTOK', url: '', kind: 'REGISTERED_SELLER', seller: '', targets: [], name: '', phone1: '', phone2: '', website: '', address: '', socials: '', disclosure: '', start, permanent: false, expiry: addCalendarMonth(`${start}:00+03:00`).slice(0, 16) }
+    return { title: '', description: '', alts: [''], assets: [undefined], provider: 'TIKTOK', url: '', kind: 'REGISTERED_SELLER', seller: '', targets: [], name: '', phone1: '', phone2: '', website: '', address: '', socials: '', disclosure: '', start, permanent: false, expiry: addCalendarMonth(`${start}:00+03:00`).slice(0, 16) }
   })
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null)
   const set = (patch: Partial<Form>) => setForm(f => ({ ...f, ...patch }))
@@ -118,22 +128,22 @@ export function PromotionEditor({ account, creator, promotionId, onClose }: { ac
         </Section>
 
         <Section title={`Photos · ${form.alts.length}`} hook="images">
-          <p className={note} style={{ marginTop: 0 }}>Creator photographs are not supplied in this prototype: each slot stands for one uploaded photo and shows a labelled placeholder. Seller photos are never used.</p>
+          <p className={note} style={{ marginTop: 0 }}>A photo this Promotion already has keeps its picture. A new slot stands for one uploaded photo (there is no upload in this prototype) and shows a labelled placeholder. Seller photos are never used.</p>
           <ol className="mt-2 flex flex-col gap-2">
             {form.alts.map((alt, i) => (
               <li key={i} className="flex gap-2 rounded-xl bg-surface-raised p-2" data-image-slot={i + 1}>
-                <span role="img" aria-label={`Photo ${i + 1}: placeholder, not supplied yet`} className="flex h-16 w-16 flex-shrink-0 flex-col items-center justify-center rounded-lg border border-dashed border-border text-center text-[10px] leading-tight text-text-muted">Photo {i + 1}<br />placeholder</span>
+                <SlotPicture assetId={form.assets[i]} alt={alt} index={i + 1} />
                 <div className="min-w-0 flex-1">
                   <TextInput label={`Photo ${i + 1} description (alt text)`} value={alt} maxLength={LIMITS.alt} onChange={e => set({ alts: form.alts.map((a, j) => (j === i ? e.target.value : a)) })} />
                   <div className="mt-1.5 flex gap-1.5">
-                    {i > 0 && <button type="button" className={small} onClick={() => { const a = [...form.alts]; [a[i - 1], a[i]] = [a[i], a[i - 1]]; set({ alts: a }) }} aria-label={`Move photo ${i + 1} up`}>Move up</button>}
-                    <button type="button" className={small} onClick={() => set({ alts: form.alts.filter((_, j) => j !== i) })} aria-label={`Remove photo ${i + 1}`}>Remove</button>
+                    {i > 0 && <button type="button" className={small} onClick={() => { const a = [...form.alts], b = [...form.assets]; [a[i - 1], a[i]] = [a[i], a[i - 1]]; [b[i - 1], b[i]] = [b[i], b[i - 1]]; set({ alts: a, assets: b }) }} aria-label={`Move photo ${i + 1} up`}>Move up</button>}
+                    <button type="button" className={small} onClick={() => set({ alts: form.alts.filter((_, j) => j !== i), assets: form.assets.filter((_, j) => j !== i) })} aria-label={`Remove photo ${i + 1}`}>Remove</button>
                   </div>
                 </div>
               </li>
             ))}
           </ol>
-          {form.alts.length < LIMITS.images && <button type="button" className={`${small} mt-2`} onClick={() => set({ alts: [...form.alts, ''] })} data-add-image>Add photo</button>}
+          {form.alts.length < LIMITS.images && <button type="button" className={`${small} mt-2`} onClick={() => set({ alts: [...form.alts, ''], assets: [...form.assets, undefined] })} data-add-image>Add photo</button>}
         </Section>
 
         <Section title="Original post" hook="source">

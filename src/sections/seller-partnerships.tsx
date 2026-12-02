@@ -18,7 +18,7 @@ import type { ShoppablePostId } from '../demo-data/records/posts'
 import type { SellerId } from '../demo-data'
 import { companionActions } from '../companion-session'
 import { useActing } from './companion-team'
-import { CONSENT_LABEL, PROMOTION_STATE_LABEL } from './creator-mode'
+import { CONSENT_LABEL, PROMOTION_STATE_LABEL, Portrait, PromotionThumb } from './creator-mode'
 import { DISCLOSURE_LABEL, dayTime } from './creator-promotion-editor'
 import { Result } from './creator-application'
 import { SellerReferralPerformance } from './creator-analytics'
@@ -45,9 +45,14 @@ function Who({ store, consent }: { store: CreatorStore; consent: Consent }) {
   const c = store.state.creators.find(x => x.creator_id === consent.creator_id)
   const promo = store.state.promotions.find(p => p.promotion_id === consent.promotion_id)
   const title = promo && (store.state.revisions.find(r => r.promotion_id === promo.promotion_id && r.revision_no === consent.revision_no) ?? revisionOf(store.state, promo))?.title
+  const rev = promo && (store.state.revisions.find(r => r.promotion_id === promo.promotion_id && r.revision_no === consent.revision_no) ?? revisionOf(store.state, promo))
   return (
     <div className="flex flex-wrap items-start justify-between gap-2">
-      <span className="min-w-0"><span className="block break-words text-sm font-semibold">{title ?? consent.promotion_id}</span><span className="block text-xs text-text-muted">{c ? `${c.display_name} · ${c.handle}` : consent.creator_id} · {consent.promotion_id} revision {consent.revision_no}</span></span>
+      <span className="flex min-w-0 items-start gap-2">
+        {rev && <PromotionThumb images={rev.images} title={rev.title} className="h-16 w-12 rounded-md text-sm" />}
+        {c && <Portrait creator={c} size="xs" />}
+        <span className="min-w-0"><span className="block break-words text-sm font-semibold">{title ?? consent.promotion_id}</span><span className="block text-xs text-text-muted">{c ? `${c.display_name} · ${c.handle}` : consent.creator_id} · {consent.promotion_id} revision {consent.revision_no}</span></span>
+      </span>
       <Kind store={store} consent={consent} />
     </div>
   )
@@ -202,16 +207,16 @@ function Claims({ store, sellerId, memberId }: { store: CreatorStore; sellerId: 
   const [msg, setMsg] = useState<Msg>(null)
   const claims = store.state.claims.filter(c => c.claimant_seller_id === sellerId)
   const send = () => {
-    // A Promotion id (PRM-030) or its public link (…/p-prm-030): the exact reference, nothing fuzzy.
-    const id = /prm-\d{3}\b/i.exec(ref)?.[0].toUpperCase()
-    if (!id || !memberId) return setMsg({ ok: false, text: 'Enter the Promotion reference exactly, for example PRM-030 or its shared link.' })
+    // A Promotion id (CRE-08-PR02; PRM-nnn for one authored in the app) or its public link (…/cre-08-pr02): the exact reference, nothing fuzzy.
+    const id = /cre-\d{2}-pr\d{2}\b|prm-\d{3}\b/i.exec(ref)?.[0].toUpperCase()
+    if (!id || !memberId) return setMsg({ ok: false, text: 'Enter the Promotion reference exactly, for example CRE-08-PR02 or its shared link.' })
     const r = store.act({ type: 'REQUEST_CLAIM', member: memberId, context: 'SELLER', promotion_id: id })
     setMsg({ ok: r.ok, text: r.message }); if (r.ok) setRef('')
   }
   // CRE-OPS-01: a complaint that a Creator published this business's contact details without consent (ADU-PROM-01 p.10): taken down while Adulis investigates.
   const complain = () => {
-    const id = /prm-\d{3}\b/i.exec(ref)?.[0].toUpperCase()
-    if (!id || !memberId) return setMsg({ ok: false, text: 'Enter the Promotion reference exactly, for example PRM-030 or its shared link.' })
+    const id = /cre-\d{2}-pr\d{2}\b|prm-\d{3}\b/i.exec(ref)?.[0].toUpperCase()
+    if (!id || !memberId) return setMsg({ ok: false, text: 'Enter the Promotion reference exactly, for example CRE-08-PR02 or its shared link.' })
     const r = store.act({ type: 'REPORT', role: 'SELLER', actor: memberId, context: 'SELLER', target_type: 'PROMOTION', target_id: id, reason: 'UNAUTHORIZED_BUSINESS_CONTACT' })
     setMsg({ ok: r.ok, text: r.message }); if (r.ok) setRef('')
   }
@@ -221,7 +226,7 @@ function Claims({ store, sellerId, memberId }: { store: CreatorStore; sellerId: 
       <h2 className="font-display text-lg font-semibold">Business claims</h2>
       <p className="mt-1 text-xs leading-relaxed text-text-muted">A Creator promoted your business before it was on Adulis? Name that one Promotion. The Creator acknowledges it and tags your Products or Scenes, then you confirm. Adulis never links other references to your business by name. If a Creator published your contact details without your consent, report it instead: Adulis hides it while investigating.</p>
       <div className="mt-3 flex flex-col gap-2 sm:flex-row sm:items-end" data-claim-form>
-        <div className="min-w-0 flex-1"><TextInput label="Promotion reference" value={ref} onChange={e => setRef(e.target.value)} placeholder="PRM-030 or the shared link" data-claim-input /></div>
+        <div className="min-w-0 flex-1"><TextInput label="Promotion reference" value={ref} onChange={e => setRef(e.target.value)} placeholder="CRE-08-PR02 or the shared link" data-claim-input /></div>
         <Button variant="secondary" onClick={send} data-claim-send>Send claim</Button>
         <Button variant="tertiary" onClick={complain} data-contact-complaint>Report unauthorized contact</Button>
       </div>

@@ -7,13 +7,13 @@
 import { readFileSync } from 'node:fs'
 import { seedAdmission } from '../../src/creator/admission.ts'
 import { applyCreator, statusOf } from '../../src/creator/promotions.ts'
-import { draftProblems, suppressions } from '../../src/creator/authoring.ts'
+import { draftOf, draftProblems, suppressions } from '../../src/creator/authoring.ts'
 import { revisionHash, sourceUrlOk, worldFromMarketplace } from '../../src/creator/rules.ts'
 
 let pass = 0, fail = 0
 const ck = (label, ok, detail) => { console.log(`${ok ? 'PASS' : 'FAIL'} ${label}${ok ? '' : ' — ' + JSON.stringify(detail)?.slice(0, 500)}`); ok ? pass++ : fail++ }
 const json = p => JSON.parse(readFileSync(new URL(p, import.meta.url), 'utf8'))
-const FX = json('../../docs/references/creator/Adulis_Creator_Demo_Fixtures.json')
+const FX = json('../../src/creator/data/fixtures.json')
 const CAT = json('../../src/marketplace/data/catalogue.json'), OPS = json('../../src/marketplace/data/operations.json')
 let cat = structuredClone(CAT)
 let W = worldFromMarketplace(cat, OPS.team_members)
@@ -23,7 +23,7 @@ const act = a => { const r = applyCreator(s, a, W); s = r.state; return r }
 const P = id => s.promotions.find(p => p.promotion_id === id)
 const st = id => statusOf(s, W, P(id))
 const revs = id => s.revisions.filter(r => r.promotion_id === id)
-const MEKDES = 'AC-CRT-01', BINIAM = 'AC-DS-14-TM01'
+const MEKDES = 'AC-CRE-01', BINIAM = 'AC-DS-19-TM01'
 const OWNER01 = 'DS-01-TM01', TEAM01 = 'DS-01-TM02'
 const inStock = seller => CAT.products.find(p => p.seller_id === seller && p.publication === 'PUBLISHED' && p.stock > 3)?.product_id
 
@@ -78,7 +78,7 @@ r = act({ type: 'EDIT_DRAFT', account: MEKDES, promotion_id: A, draft: base(reg(
 ck('draft images are ordered placeholder slots CRA-<promotion>-<revision>-<n>, READY, with alt text', revs(A)[0].images.map(i => `${i.asset_id}:${i.status}`).join() === `CRA-${A}-1-1:READY,CRA-${A}-1-2:READY`, revs(A)[0].images)
 r = act({ type: 'PUBLISH', account: MEKDES, promotion_id: A })
 const reqA = s.consents.at(-1)
-ck('registered publish -> PENDING_SELLER with a scoped REQUESTED consent (Creator, Seller, revision, targets, dates)', r.ok && st(A).state === 'PENDING_SELLER' && reqA.status === 'REQUESTED' && reqA.creator_id === 'CRT-01' && reqA.seller_id === 'DS-01' && reqA.revision_no === 1 && reqA.targets.length === 2 && reqA.agreed_from === '2026-11-27T09:00:00+03:00' && reqA.agreed_until === '2027-01-31T23:59:00+03:00' && reqA.type === 'OFFICIAL_PARTNERSHIP' && reqA.requester_context === 'CREATOR', [r, reqA])
+ck('registered publish -> PENDING_SELLER with a scoped REQUESTED consent (Creator, Seller, revision, targets, dates)', r.ok && st(A).state === 'PENDING_SELLER' && reqA.status === 'REQUESTED' && reqA.creator_id === 'CRE-01' && reqA.seller_id === 'DS-01' && reqA.revision_no === 1 && reqA.targets.length === 2 && reqA.agreed_from === '2026-11-27T09:00:00+03:00' && reqA.agreed_until === '2027-01-31T23:59:00+03:00' && reqA.type === 'OFFICIAL_PARTNERSHIP' && reqA.requester_context === 'CREATOR', [r, reqA])
 r = act({ type: 'PUBLISH', account: MEKDES, promotion_id: A })
 ck('publishing again while waiting: ALREADY_REQUESTED', !r.ok && r.code === 'ALREADY_REQUESTED', r)
 r = act({ type: 'DECIDE_CONSENT', member: OWNER01, context: 'CREATOR', consent_id: reqA.consent_id, decision: 'APPROVE' })
@@ -201,38 +201,58 @@ ck('one calendar month later the contact change is allowed again', r.ok && P(B).
 s = { ...s, now: saveNow }
 
 // ---- self-promotion, gates, unready Seller, wrong market ----
-const ds14 = inStock('DS-14')
-r = act({ type: 'CREATE_DRAFT', account: BINIAM, draft: base(reg([{ type: 'PRODUCT', id: ds14 }], 'DS-14')) })
+const ds19 = inStock('DS-19')
+r = act({ type: 'CREATE_DRAFT', account: BINIAM, draft: base(reg([{ type: 'PRODUCT', id: ds19 }], 'DS-19')) })
 const D = s.promotions.at(-1).promotion_id
 r = act({ type: 'PUBLISH', account: BINIAM, promotion_id: D })
 ck('a Creator who owns the Seller must disclose Self-promotion (SELF_PROMOTION_REQUIRED)', !r.ok && r.code === 'SELF_PROMOTION_REQUIRED', r)
-act({ type: 'EDIT_DRAFT', account: BINIAM, promotion_id: D, draft: base(reg([{ type: 'PRODUCT', id: ds14 }], 'DS-14'), { disclosure: 'SELF_PROMOTION' }) })
+act({ type: 'EDIT_DRAFT', account: BINIAM, promotion_id: D, draft: base(reg([{ type: 'PRODUCT', id: ds19 }], 'DS-19'), { disclosure: 'SELF_PROMOTION' }) })
 r = act({ type: 'PUBLISH', account: BINIAM, promotion_id: D })
 ck('self-promotion request is typed SELF_PROMOTION and waits for the Seller decision', r.ok && st(D).state === 'PENDING_SELLER' && s.consents.at(-1).type === 'SELF_PROMOTION', [r, s.consents.at(-1)])
-r = act({ type: 'DECIDE_CONSENT', member: 'DS-14-TM01', context: 'CREATOR', consent_id: s.consents.at(-1).consent_id, decision: 'APPROVE' })
+r = act({ type: 'DECIDE_CONSENT', member: 'DS-19-TM01', context: 'CREATOR', consent_id: s.consents.at(-1).consent_id, decision: 'APPROVE' })
 ck('the same human cannot approve through Creator context (WRONG_CONTEXT)', !r.ok && r.code === 'WRONG_CONTEXT', r)
-r = act({ type: 'DECIDE_CONSENT', member: 'DS-14-TM01', context: 'SELLER', consent_id: s.consents.at(-1).consent_id, decision: 'APPROVE' })
+r = act({ type: 'DECIDE_CONSENT', member: 'DS-19-TM01', context: 'SELLER', consent_id: s.consents.at(-1).consent_id, decision: 'APPROVE' })
 ck('...only in Seller context as the Owner', r.ok && st(D).state === 'ACTIVE', r)
 const draft11 = CAT.products.find(p => p.seller_id === 'DS-11')?.product_id
 r = act({ type: 'CREATE_DRAFT', account: MEKDES, draft: base(reg(draft11 ? [{ type: 'PRODUCT', id: draft11 }] : [], 'DS-11')) })
 if (r.ok) { r = act({ type: 'PUBLISH', account: MEKDES, promotion_id: s.promotions.at(-1).promotion_id }); ck('an unready (DRAFT) Seller is refused at publication (SELLER_INELIGIBLE)', !r.ok && /not active on Adulis/.test(r.message), r) }
 const kenya = { ...W, seller: id => (id === 'DS-01' ? { lifecycle: 'ACTIVE', market: 'Kenya' } : W.seller(id)) }
 ck('a Seller of another Market is refused (WRONG_MARKET)', draftProblems(kenya, s, MEKDES, base(reg(T1)), true).some(p => p.code === 'WRONG_MARKET'))
-r = act({ type: 'CREATE_DRAFT', account: 'AC-CRT-05', draft: base(reg(T1)) })
+r = act({ type: 'CREATE_DRAFT', account: 'AC-CRE-06', draft: base(reg(T1)) })
 const E = s.promotions.at(-1).promotion_id
-ck('a pending-review applicant may save a draft (CPD-005)', r.ok && P(E).creator_id === 'CRT-05', r)
-r = act({ type: 'PUBLISH', account: 'AC-CRT-05', promotion_id: E })
+ck('a pending-review applicant (CRE-06) may save a draft (CPD-005)', r.ok && P(E).creator_id === 'CRE-06', r)
+r = act({ type: 'PUBLISH', account: 'AC-CRE-06', promotion_id: E })
 ck('...but not publish it (CREATOR_NOT_APPROVED)', !r.ok && r.code === 'CREATOR_NOT_APPROVED', r)
-r = act({ type: 'CREATE_DRAFT', account: 'AC-CRT-08', draft: base(reg(T1)) })
+r = act({ type: 'CREATE_DRAFT', account: 'AC-CRE-08', draft: base(reg(T1)) })
 ck('a suspended Creator cannot author (CREATOR_SUSPENDED)', !r.ok && r.code === 'CREATOR_SUSPENDED', r)
 r = act({ type: 'EDIT_DRAFT', account: BINIAM, promotion_id: A, draft: base(reg(T1)) })
 ck('another Creator cannot edit the Promotion (NOT_OWNER)', !r.ok && r.code === 'NOT_OWNER', r)
-r = act({ type: 'EDIT_DRAFT', account: 'AC-CRT-03', promotion_id: 'PRM-021', draft: base(reg(T1)) })
+s = { ...s, promotions: s.promotions.map(p => (p.promotion_id === 'CRE-03-PR02' ? { ...p, state: 'RESTRICTED' } : p)) }
+r = act({ type: 'EDIT_DRAFT', account: 'AC-CRE-03', promotion_id: 'CRE-03-PR02', draft: base(reg(T1)) })
 ck('a Restricted Promotion cannot be edited (RESTRICTED)', !r.ok && r.code === 'RESTRICTED', r)
-r = act({ type: 'EDIT_DRAFT', account: MEKDES, promotion_id: 'PRM-010', draft: base(reg(T1)) })
+act({ type: 'ARCHIVE', account: MEKDES, promotion_id: 'CRE-01-PR04' })
+r = act({ type: 'EDIT_DRAFT', account: MEKDES, promotion_id: 'CRE-01-PR04', draft: base(reg(T1)) })
 ck('an archived Promotion cannot be edited (NOT_EDITABLE)', !r.ok && r.code === 'NOT_EDITABLE', r)
-r = act({ type: 'EDIT_DRAFT', account: MEKDES, promotion_id: 'PRM-001', draft: base(reg(T1)) })
-ck('the fixture draft revision 2 of PRM-001 is edited in place (no revision 3)', r.ok && P('PRM-001').draft_revision === 2 && revs('PRM-001').length === 2, revs('PRM-001').map(x => x.revision_no))
+r = act({ type: 'EDIT_DRAFT', account: MEKDES, promotion_id: 'CRE-01-PR08', draft: base(reg(T1)) })
+ck('the founder draft CRE-01-PR08 (Seller declined) is edited in place: still draft revision 1, no revision 2', r.ok && P('CRE-01-PR08').draft_revision === 1 && revs('CRE-01-PR08').length === 1, revs('CRE-01-PR08').map(x => x.revision_no))
+
+// ---- founder photographs survive editing (PROTO-PRESENTATION-001): a copy edit keeps the Promotion's own images, never another record's ----
+{ let t = seedAdmission(FX); const w0 = worldFromMarketplace(CAT, OPS.team_members); const go = a => { const r = applyCreator(t, a, w0); t = r.state; return r }
+  const pr = id => t.promotions.find(p => p.promotion_id === id), cur = id => t.revisions.find(r => r.promotion_id === id && r.revision_no === pr(id).current_revision)
+  const before = cur('CRE-01-PR02').images.map(i => `${i.asset_id}:${i.status}`).join()
+  const d = draftOf(cur('CRE-01-PR02'), pr('CRE-01-PR02'))
+  let r = go({ type: 'EDIT_DRAFT', account: MEKDES, promotion_id: 'CRE-01-PR02', draft: { ...d, title: 'Denim for a slower Saturday' } })
+  r = go({ type: 'PUBLISH', account: MEKDES, promotion_id: 'CRE-01-PR02' })
+  ck('a copy-only edit publishes revision 2 that keeps the founder image asset and its READY status (the picture does not vanish)', r.ok && pr('CRE-01-PR02').current_revision === 2 && cur('CRE-01-PR02').images.map(i => `${i.asset_id}:${i.status}`).join() === before && before === 'CRE-01-PR02-IMG01:READY' && statusOf(t, w0, pr('CRE-01-PR02')).public, [r, cur('CRE-01-PR02').images])
+  const d2 = draftOf(cur('CRE-01-PR01'), pr('CRE-01-PR01'))
+  go({ type: 'EDIT_DRAFT', account: MEKDES, promotion_id: 'CRE-01-PR01', draft: { ...d2, images: [{ alt: 'Foreign photo', asset_id: 'CRE-02-PR01-IMG01' }, d2.images[1], { alt: 'A new slot' }] } })
+  go({ type: 'PUBLISH', account: MEKDES, promotion_id: 'CRE-01-PR01' })
+  ck('an asset id from ANOTHER Promotion is not honoured (a placeholder slot instead), an own photo is kept, a new slot is a placeholder slot', cur('CRE-01-PR01').images.map(i => i.asset_id).join() === 'CRA-CRE-01-PR01-2-1,CRE-01-PR01-IMG02,CRA-CRE-01-PR01-2-3' && cur('CRE-01-PR01').images.every(i => i.status === 'READY'), cur('CRE-01-PR01').images)
+  const ext = cur('CRE-01-PR06').external
+  r = go({ type: 'CORRECT_CONTACT', operator: 'OP-FO-01', promotion_id: 'CRE-01-PR06', external: { business_name: ext.business_name, phones: [], website: ext.website, address: 'Corrected address (fictional)', social_links: ext.social_links }, reason: 'The address was not authorised' })
+  ck('the Operator contact correction keeps the same photographs (new revision, same asset ids)', r.ok && pr('CRE-01-PR06').current_revision === 2 && cur('CRE-01-PR06').images.map(i => i.asset_id).join() === 'CRE-01-PR06-IMG01', cur('CRE-01-PR06').images)
+  const w = draftOf(cur('CRE-01-PR05'), pr('CRE-01-PR05'))
+  ck('a draft carries the image asset ids of the revision it starts from (draftOf)', draftOf(cur('CRE-01-PR01'), pr('CRE-01-PR01')).images.every(i => /^(CRE-01-PR01-IMG0|CRA-)/.test(i.asset_id)) && w.images.length === 1) }
 
 // ---- seeds untouched, replay determinism ----
 ck('the 35 fixture Promotions keep their recorded states (no latch on the seed)', seedAdmission(FX).promotions.every(p => statusOf(seedAdmission(FX), worldFromMarketplace(CAT, OPS.team_members), p).state === p.state) && suppressions(seedAdmission(FX), worldFromMarketplace(CAT, OPS.team_members)).length === 0)

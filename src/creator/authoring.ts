@@ -14,13 +14,17 @@
 import { isoAt, reached } from '../simulation/clock.ts'
 import { creatorOf, type AdmissionResult, type AdmissionState } from './admission.ts'
 import { addCalendarMonth, canDecideConsent, contactEditAllowed, consentCovers, consentEffective, creatorCan, externalProblems, promotionStatus, revisionHash, sameTargets, sourceUrlOk, targetProblems, type PromotionStatus, type World } from './rules.ts'
-import { DISCLOSURES, PRIVATE_REASONS, type BusinessClaim, type Consent, type ConsentType, type Disclosure, type ExternalBusiness, type ModerationCase, type PrivateReason, type Promotion, type PromotionRevision, type Provider, type RegisteredTarget } from './types.ts'
+import { DISCLOSURES, PRIVATE_REASONS, type BusinessClaim, type Consent, type ConsentType, type Disclosure, type ExternalBusiness, type ModerationCase, type PrivateReason, type Promotion, type PromotionImage, type PromotionRevision, type Provider, type RegisteredTarget } from './types.ts'
 
 export interface ExternalInput { business_name: string; phones: string[]; website: string | null; address: string | null; social_links: string[] }
-/** What the editor submits. Image slots are placeholders standing for processed uploads (no Creator photographs exist, CPD-027); only alt text is authored. */
+/**
+ * What the editor submits. A NEW image slot is a placeholder standing for a processed upload (the prototype has no upload, CPD-027): only alt text is authored.
+ * `asset_id` names a photo the Promotion ALREADY has (a founder-supplied Creator photo, or an earlier slot): `revisionFrom` keeps that asset and its status
+ * only when the id belongs to the same Promotion, so editing the copy never drops the pictures and a client cannot attach another record's photo.
+ */
 export interface DraftInput {
   title: string; description: string
-  images: { alt: string }[]
+  images: { alt: string; asset_id?: string }[]
   source: { provider: Provider; url: string }
   business: { kind: 'REGISTERED_SELLER'; seller_id: string; targets: RegisteredTarget[] } | ({ kind: 'EXTERNAL_BUSINESS' } & ExternalInput)
   disclosure: Disclosure
@@ -81,7 +85,7 @@ export function statusOf(s: AdmissionState, w: World, p: Promotion): PromotionSt
 export function draftOf(rev: PromotionRevision, p: Promotion): DraftInput {
   const e = rev.external
   return {
-    title: rev.title, description: rev.description, images: rev.images.map(i => ({ alt: i.alt })), source: { provider: rev.source.provider, url: rev.source.url },
+    title: rev.title, description: rev.description, images: rev.images.map(i => ({ alt: i.alt, asset_id: i.asset_id })), source: { provider: rev.source.provider, url: rev.source.url },
     business: rev.registered ? { kind: 'REGISTERED_SELLER', seller_id: rev.registered.seller_id, targets: rev.registered.targets.map(t => ({ ...t })) } : { kind: 'EXTERNAL_BUSINESS', business_name: e?.business_name ?? '', phones: [...(e?.phones ?? [])], website: e?.website ?? null, address: e?.address ?? null, social_links: [...(e?.social_links ?? [])] },
     disclosure: rev.disclosure, start_at: rev.window?.start_at ?? p.start_at, expires_at: rev.window ? rev.window.expires_at : p.expires_at,
   }
@@ -136,8 +140,11 @@ export function draftProblems(w: World, s: AdmissionState, account: string, d: D
   return out
 }
 
-/** A revision built from a draft (images as ordered placeholder slots CRA-<promotion>-<revision>-<n>, READY in the simulated pipeline, CPD-027). */
-export function revisionFrom(pid: string, no: number, d: DraftInput, at: string): PromotionRevision {
+/**
+ * A revision built from a draft. New images are ordered placeholder slots CRA-<promotion>-<revision>-<n>, READY in the simulated pipeline (CPD-027); an image
+ * naming an asset the same Promotion already has (`known`) keeps that asset id and its recorded status (a founder photo stays a founder photo).
+ */
+export function revisionFrom(pid: string, no: number, d: DraftInput, at: string, known: readonly PromotionImage[] = []): PromotionRevision {
   const b = d.business, url = d.source.url.trim()
   const ext = b.kind === 'EXTERNAL_BUSINESS' ? (({ kind: _k, ...rest }) => rest)(b) : null
   const body = {
@@ -145,7 +152,7 @@ export function revisionFrom(pid: string, no: number, d: DraftInput, at: string)
     source: { provider: d.source.provider, url, post_ref: url.split(/[/?#]/).filter(Boolean).at(-1) ?? '', availability: 'AVAILABLE' as const },
     target_kind: b.kind, registered: b.kind === 'REGISTERED_SELLER' ? { seller_id: b.seller_id, targets: b.targets.map(t => ({ type: t.type, id: t.id })) } : null,
     external: ext && { ...ext, business_name: ext.business_name.trim(), contact_created_at: at, last_contact_edit_at: null },
-    images: d.images.map((im, i) => ({ asset_id: `CRA-${pid}-${no}-${i + 1}`, ordinal: i + 1, alt: im.alt.trim(), status: 'READY' as const })),
+    images: d.images.map((im, i) => { const k = im.asset_id ? known.find(x => x.asset_id === im.asset_id) : undefined; return { asset_id: k ? k.asset_id : `CRA-${pid}-${no}-${i + 1}`, ordinal: i + 1, alt: im.alt.trim(), status: k ? k.status : ('READY' as const) } }),
     disclosure: d.disclosure, authored_at: at, window: { start_at: d.start_at, expires_at: d.expires_at },
   }
   return { ...body, status: 'DRAFT', content_hash: revisionHash(body) }
@@ -180,7 +187,7 @@ export function carryConsent(s: AdmissionState, from: Consent, toRevision: numbe
 export function republish(s: AdmissionState, promo: Promotion, at: string): Partial<AdmissionState> {
   const cur = currentRevision(s, promo)!
   const no = nextNo(s, promo.promotion_id)
-  const rev = revisionFrom(promo.promotion_id, no, draftOf(cur, promo), at) // publishNow restores the contact provenance from the current revision
+  const rev = revisionFrom(promo.promotion_id, no, draftOf(cur, promo), at, cur.images) // publishNow restores the contact provenance from the current revision
   const from = coveringConsent(s, promo)
   return publishNow(s, promo, rev, at, from ? carryConsent(s, from, no, at) : s.consents)
 }
@@ -324,7 +331,7 @@ export function applyAuthoring(s: AdmissionState, a: AuthoringAction, w: World):
     if (ps.length) return first(ps.map(problem))
     if (contactKey(external) === contactKey(cur.external)) return no('NO_CHANGE', 'The contact data is unchanged.')
     const nr = nextNo(s, promo.promotion_id)
-    const body = { ...cur, revision_no: nr, external, images: cur.images.map(i => ({ ...i, asset_id: `CRA-${promo.promotion_id}-${nr}-${i.ordinal}` })), authored_at: at, window: { start_at: promo.start_at, expires_at: promo.expires_at } }
+    const body = { ...cur, revision_no: nr, external, images: cur.images, authored_at: at, window: { start_at: promo.start_at, expires_at: promo.expires_at } }
     const rev: PromotionRevision = { ...body, status: 'PUBLISHED', content_hash: revisionHash(body) }
     const kase: ModerationCase = { case_id: `MC-${String(s.cases.length + 1).padStart(2, '0')}`, target_type: 'PROMOTION', target_id: promo.promotion_id, reason: 'OTHER', reporter_kind: 'SYSTEM', status: 'ACTIONED', outcome: 'CONTACT_CORRECTED', opened_at: at, decided_at: at, operator_id: op.operator_id, note: `Safety correction of external contact data by ${op.operator_id}: ${a.reason.trim()}. Revision ${cur.revision_no} -> ${nr}; revision ${cur.revision_no} kept as evidence; the Creator's monthly allowance is unchanged.` }
     // CPD-053: the correction is published at once (dangerous data must not stay online); an open Creator draft is superseded, so it cannot re-publish the old data unseen.
@@ -391,7 +398,7 @@ export function applyAuthoring(s: AdmissionState, a: AuthoringAction, w: World):
     const ps = draftProblems(w, s, a.account, input, true)
     if (ps.length) return first(ps)
     const n = promo.draft_revision ?? nextNo(s, promo.promotion_id)
-    const rev = revisionFrom(promo.promotion_id, n, input, at)
+    const rev = revisionFrom(promo.promotion_id, n, input, at, cur.images)
     return yes(`Claim acknowledged: revision ${n} tags the Seller's Products or Scenes and waits for the Seller to confirm. The external reference stays as it is until then.`, {
       revisions: [...s.revisions.filter(r => !(r.promotion_id === promo.promotion_id && r.revision_no === n)), rev],
       promotions: s.promotions.map(p => (p === promo ? { ...p, draft_revision: n } : p)),
@@ -406,7 +413,7 @@ export function applyAuthoring(s: AdmissionState, a: AuthoringAction, w: World):
     // CPD-052: the business kind is fixed once published (one business per Promotion; no switch to external to bypass eligibility; claiming is the only conversion, PROM-003).
     if (kindLocked(a.draft)) return no('BUSINESS_KIND_LOCKED', 'A published Promotion keeps its kind of business. Create a new Promotion for a different kind.')
     const n = promo.draft_revision ?? nextNo(s, promo.promotion_id)
-    const rev = revisionFrom(promo.promotion_id, n, a.draft, at)
+    const rev = revisionFrom(promo.promotion_id, n, a.draft, at, s.revisions.filter(r => r.promotion_id === promo.promotion_id).flatMap(r => r.images))
     // Editing a draft that waits for a Seller withdraws that request: the Seller never decides content that has changed (ADU-PROM-01 p.4 "revise and resubmit").
     const consents = withdrawOpen(s.consents, promo.promotion_id, at, 'The Creator revised the draft before the Seller decided')
     const withdrew = consents.some((c, i) => c !== s.consents[i])

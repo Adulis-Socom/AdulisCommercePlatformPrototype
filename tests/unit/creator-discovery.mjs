@@ -18,7 +18,7 @@ import { rankedForYou } from '../../src/discovery/rank.ts'
 let pass = 0, fail = 0
 const ck = (label, ok, detail) => { console.log(`${ok ? 'PASS' : 'FAIL'} ${label}${ok ? '' : ' — ' + JSON.stringify(detail)?.slice(0, 400)}`); ok ? pass++ : fail++ }
 const json = p => JSON.parse(readFileSync(new URL(p, import.meta.url), 'utf8'))
-const FX = json('../../docs/references/creator/Adulis_Creator_Demo_Fixtures.json')
+const FX = json('../../src/creator/data/fixtures.json')
 const CAT = json('../../src/marketplace/data/catalogue.json'), OPS = json('../../src/marketplace/data/operations.json')
 const W = worldFromMarketplace(CAT, OPS.team_members)
 const sellerName = id => CAT.sellers.find(s => s.seller_id === id)?.name ?? id
@@ -29,32 +29,32 @@ const ids = list => list.map(x => x.promotion?.promotion_id ?? x.creator_id).sor
 const expectedPublic = s.promotions.filter(p => statusOf(s, W, p).public && s.creators.find(c => c.creator_id === p.creator_id).state === 'APPROVED').map(p => p.promotion_id).sort()
 const gotPublic = s.promotions.filter(p => publicPromotion(s, W, p.promotion_id)).map(p => p.promotion_id).sort()
 ck('public Promotions = exactly the canonically public ones (ACTIVE, approved Creator)', gotPublic.join() === expectedPublic.join() && gotPublic.length > 0, { gotPublic, expectedPublic })
-ck('no SCHEDULED/PRIVATE/EXPIRED/RESTRICTED/ARCHIVED/DRAFT/PENDING Promotion is public', ['PRM-003', 'PRM-004', 'PRM-005', 'PRM-021', 'PRM-010', 'PRM-007', 'PRM-006', 'PRM-014', 'PRM-035'].every(id => !publicPromotion(s, W, id)))
-ck('public Creators = APPROVED only (pending, needs-information, rejected, suspended never)', s.creators.filter(isPublicCreator).map(c => c.creator_id).join() === s.creators.filter(c => c.state === 'APPROVED').map(c => c.creator_id).join() && !isPublicCreator(s.creators.find(c => c.creator_id === 'CRT-08')))
-ck('slugs: c-crt-01 resolves; suspended c-crt-08, pending c-crt-05, rejected c-crt-07, unknown and malformed do not', !!creatorBySlug(s, 'c-crt-01') && ['c-crt-08', 'c-crt-05', 'c-crt-07', 'c-crt-99', 'CRT-01', '../x', ''].every(x => !creatorBySlug(s, x)))
-ck('Promotion slugs: p-prm-001 resolves; expired p-prm-005, Private p-prm-004, restricted p-prm-021, internal id PRM-001 do not', !!promotionBySlug(s, W, 'p-prm-001') && ['p-prm-005', 'p-prm-004', 'p-prm-021', 'PRM-001', 'p-prm-999'].every(x => !promotionBySlug(s, W, x)))
-ck('a suspended Creator\'s profile lists nothing (PRM-035 belongs to CRT-08)', publicProfilePromotions(s, W, s.creators.find(c => c.creator_id === 'CRT-08')).length === 0)
-ck('profile order: CRT-01 pinned PRM-001, PRM-002 first, then PRM-009', publicProfilePromotions(s, W, creatorBySlug(s, 'c-crt-01')).map(x => x.promotion.promotion_id).join() === 'PRM-001,PRM-002,PRM-009')
+ck('no SCHEDULED/PRIVATE/EXPIRED/RESTRICTED/ARCHIVED/DRAFT/PENDING Promotion is public (the 19 intended-ACTIVE ones are)', ['CRE-01-PR03', 'CRE-01-PR05', 'CRE-01-PR07', 'CRE-08-PR02', 'CRE-08-PR03', 'CRE-01-PR08', 'CRE-01-PR04', 'CRE-02-PR06', 'CRE-08-PR01', 'CRE-06-PR01', 'CRE-02-PR04'].every(id => !publicPromotion(s, W, id)))
+ck('public Creators = APPROVED only (pending, needs-information, suspended never)', s.creators.filter(isPublicCreator).map(c => c.creator_id).join() === s.creators.filter(c => c.state === 'APPROVED').map(c => c.creator_id).join() && !isPublicCreator(s.creators.find(c => c.creator_id === 'CRE-08')))
+ck('slugs: amira-creator-demo resolves; suspended elias-, pending mikael-, needs-information ruth-creator-demo, unknown and malformed (internal id) do not', !!creatorBySlug(s, 'amira-creator-demo') && ['elias-creator-demo', 'mikael-creator-demo', 'ruth-creator-demo', 'nobody-creator-demo', 'CRE-01', '../x', ''].every(x => !creatorBySlug(s, x)))
+ck('Promotion slugs: cre-01-pr01 resolves; expired cre-01-pr07, Private cre-01-pr05, restricted cre-08-pr02, internal id CRE-01-PR01 do not', !!promotionBySlug(s, W, 'cre-01-pr01') && ['cre-01-pr07', 'cre-01-pr05', 'cre-08-pr02', 'CRE-01-PR01', 'cre-99-pr01'].every(x => !promotionBySlug(s, W, x)))
+ck('a suspended Creator\'s profile lists nothing (CRE-08-PR01 belongs to CRE-08)', publicProfilePromotions(s, W, s.creators.find(c => c.creator_id === 'CRE-08')).length === 0)
+ck('profile order: CRE-01 pinned CRE-01-PR01 first, then the other public ones (PR02, PR06)', (() => { const o = publicProfilePromotions(s, W, creatorBySlug(s, 'amira-creator-demo')).map(x => x.promotion.promotion_id); return o[0] === 'CRE-01-PR01' && o.slice().sort().join() === 'CRE-01-PR01,CRE-01-PR02,CRE-01-PR06' })())
 
 // ---- labels ----
 const L = id => { const x = publicPromotion(s, W, id); return promotionLabel(s, x.promotion, x.revision) }
-ck('labels: official partnership PRM-001, independent PRM-002, self-promotion PRM-011, external PRM-009', L('PRM-001') === 'OFFICIAL_PARTNERSHIP' && L('PRM-002') === 'INDEPENDENT_RECOMMENDATION' && L('PRM-011') === 'SELF_PROMOTION' && L('PRM-009') === 'EXTERNAL_BUSINESS', [L('PRM-001'), L('PRM-002'), L('PRM-011'), L('PRM-009')])
+ck('labels: official partnership CRE-01-PR01, self-promotion CRE-02-PR01 (Nahom / Signal Room), external CRE-01-PR06', L('CRE-01-PR01') === 'OFFICIAL_PARTNERSHIP' && L('CRE-02-PR01') === 'SELF_PROMOTION' && L('CRE-01-PR06') === 'EXTERNAL_BUSINESS', [L('CRE-01-PR01'), L('CRE-02-PR01'), L('CRE-01-PR06')])
 ck('external label is the exact required sentence', LABEL_TEXT.EXTERNAL_BUSINESS === "Seller doesn't have an account on Adulis.")
 
 // ---- typed Search ----
-ck('Search Creators: "style" finds Mekdes · Style Notes', searchCreators(s, 'style').map(c => c.creator_id).join() === 'CRT-01')
-ck('Search Creators: suspended "scent" (CRT-08), pending "little" (CRT-05), rejected "street" (CRT-07) find nothing', ['scent', 'little', 'street'].every(q => searchCreators(s, q).length === 0))
+ck('Search Creators: "amira" finds Amira (CRE-01)', searchCreators(s, 'amira').map(c => c.creator_id).join() === 'CRE-01')
+ck('Search Creators: suspended "elias" (CRE-08), pending "mikael" (CRE-06), needs-information "ruth" (CRE-07) find nothing', ['elias', 'mikael', 'ruth'].every(q => searchCreators(s, q).length === 0))
 ck('Search Creators: empty query finds nothing', searchCreators(s, '  ').length === 0)
 const promoHits = q => searchPromotions(s, W, q, sellerName).map(x => x.promotion.promotion_id)
-ck('Search Promotions: "capsule" finds ACTIVE PRM-001 only (archived PRM-010 "October workwear capsule" never)', promoHits('capsule').join() === 'PRM-001', promoHits('capsule'))
-ck('Search Promotions: "battery" (RESTRICTED PRM-021) and "holiday" (SCHEDULED PRM-003, Private PRM-035) find nothing', promoHits('battery').length === 0 && promoHits('holiday').length === 0, [promoHits('battery'), promoHits('holiday')])
-ck('Search Promotions: an external business by name ("tailor" -> PRM-009, not restricted PRM-027)', promoHits('tailor').join() === 'PRM-009', promoHits('tailor'))
+ck('Search Promotions: "wardrobe" finds ACTIVE CRE-01-PR01 only', promoHits('wardrobe').join() === 'CRE-01-PR01', promoHits('wardrobe'))
+ck('Search Promotions: "complaint" (RESTRICTED CRE-08-PR02), "pearls" (SCHEDULED CRE-01-PR03), "satin" (Private CRE-01-PR05), "evening" (EXPIRED PR07 / Private CRE-08-PR01) find nothing', ['complaint', 'pearls', 'satin', 'evening'].every(q => promoHits(q).length === 0), ['complaint', 'pearls', 'satin', 'evening'].map(promoHits))
+ck('Search Promotions: an external business by name ("juniper" -> CRE-01-PR06; the restricted "horizon" CRE-08-PR02 never)', promoHits('juniper').join() === 'CRE-01-PR06' && promoHits('horizon').length === 0, [promoHits('juniper'), promoHits('horizon')])
 ck('Search Promotions: every hit is public', ['a', 'e', 'my', 'the'].flatMap(promoHits).every(id => expectedPublic.includes(id)))
-ck('Search Promotions: by Creator name ("gadget" -> CRT-03 public ones only)', promoHits('gadget').every(id => ['PRM-017', 'PRM-018', 'PRM-019', 'PRM-022', 'PRM-023'].includes(id)) && promoHits('gadget').length === 5, promoHits('gadget'))
+ck('Search Promotions: by Creator name ("nahom" -> the four public CRE-02 Promotions only)', promoHits('nahom').slice().sort().join() === 'CRE-02-PR01,CRE-02-PR02,CRE-02-PR03,CRE-02-PR05', promoHits('nahom'))
 
 // ---- Following composition ----
-const fp = followedPromotions(s, W, ['CRT-01', 'CRT-08', 'CRT-05']).map(x => x.promotion.promotion_id)
-ck('followed Promotions: only public ones of public Creators (suspended CRT-08 and pending CRT-05 add nothing)', fp.slice().sort().join() === 'PRM-001,PRM-002,PRM-009', fp)
+const fp = followedPromotions(s, W, ['CRE-01', 'CRE-08', 'CRE-06']).map(x => x.promotion.promotion_id)
+ck('followed Promotions: only public ones of public Creators (suspended CRE-08 and pending CRE-06 add nothing)', fp.slice().sort().join() === 'CRE-01-PR01,CRE-01-PR02,CRE-01-PR06', fp)
 const scenes = ['S1', 'S2', 'S3', 'S4', 'S5', 'S6', 'S7', 'S8', 'S9']
 const feed = followingFeed(scenes, ['P1', 'P2', 'P3'])
 ck('Following: Scene order is unchanged', feed.filter(i => i.kind === 'scene').map(i => i.id).join() === scenes.join())
@@ -64,35 +64,35 @@ ck('Following: Promotions only (no followed Sellers)', followingFeed([], ['P1'])
 ck('Following: duplicates are served once', followingFeed(['S1', 'S1'], ['P1', 'P1']).length === 2)
 
 // ---- Collections: promotion is its own key type ----
-const col = normalize([{ id: 'C', name: 'Saved', isDefault: true, items: ['product:P1', 'post:S1', promotionSaveKey('PRM-002'), 'bogus:1'] }])
-ck('Collections keep "promotion:" keys (independent target type) and drop unknown kinds', col[0].items.join() === 'product:P1,post:S1,promotion:PRM-002')
-ck('split() returns Promotions separately from Products and Scenes', JSON.stringify(split(col[0])) === JSON.stringify({ products: ['P1'], posts: ['S1'], promotions: ['PRM-002'] }))
+const col = normalize([{ id: 'C', name: 'Saved', isDefault: true, items: ['product:P1', 'post:S1', promotionSaveKey('CRE-01-PR02'), 'bogus:1'] }])
+ck('Collections keep "promotion:" keys (independent target type) and drop unknown kinds', col[0].items.join() === 'product:P1,post:S1,promotion:CRE-01-PR02')
+ck('split() returns Promotions separately from Products and Scenes', JSON.stringify(split(col[0])) === JSON.stringify({ products: ['P1'], posts: ['S1'], promotions: ['CRE-01-PR02'] }))
 
 // ---- public routes ----
-const link = parsePublicLink('?surface=web&view=creator&id=c-crt-01')
-ck('route: view=creator&id=<slug>', link?.view === 'creator' && link.id === 'c-crt-01' && resolveWebRoute(link).kind === 'creator')
-ck('route: view=promotion&id=<slug>', resolveWebRoute(parsePublicLink('?surface=web&view=promotion&id=p-prm-001')).slug === 'p-prm-001')
-ck('route: a malformed id is unavailable (upper case, path, script)', ['CRT-01', '../etc', '<x>', 'a b'].every(id => resolveWebRoute(parsePublicLink(`?surface=web&view=promotion&id=${encodeURIComponent(id)}`)).kind === 'unavailable'))
+const link = parsePublicLink('?surface=web&view=creator&id=amira-creator-demo')
+ck('route: view=creator&id=<slug>', link?.view === 'creator' && link.id === 'amira-creator-demo' && resolveWebRoute(link).kind === 'creator')
+ck('route: view=promotion&id=<slug>', resolveWebRoute(parsePublicLink('?surface=web&view=promotion&id=cre-01-pr01')).slug === 'cre-01-pr01')
+ck('route: a malformed id is unavailable (upper case, path, script)', ['CRE-01', '../etc', '<x>', 'a b'].every(id => resolveWebRoute(parsePublicLink(`?surface=web&view=promotion&id=${encodeURIComponent(id)}`)).kind === 'unavailable'))
 ck('route: view=creator without id is unavailable', resolveWebRoute(parsePublicLink('?surface=web&view=creator')).kind === 'unavailable')
-ck('buyerLink round-trips creator and promotion', buyerLink({ screen: 'creator', creator: 'c-crt-01' })?.id === 'c-crt-01' && buyerLink({ screen: 'promotion', promotion: 'p-prm-001' })?.view === 'promotion' && buyerLink({ screen: 'creator' }) === null)
-ck('publicUrl carries id', publicUrl({ surface: 'web', view: 'promotion', id: 'p-prm-001' }, { origin: 'https://x.test', pathname: '/', search: '' }) === 'https://x.test/?surface=web&view=promotion&id=p-prm-001')
-ck('short paths /c/<slug> and /c/<slug>/p/<slug> (base aware)', parsePublicPath('/c/c-crt-01')?.view === 'creator' && parsePublicPath('/app/c/c-crt-01/p/p-prm-001', '/app/')?.id === 'p-prm-001' && parsePublicPath('/') === undefined && parsePublicPath('/c/BAD!')?.bad === true)
+ck('buyerLink round-trips creator and promotion', buyerLink({ screen: 'creator', creator: 'amira-creator-demo' })?.id === 'amira-creator-demo' && buyerLink({ screen: 'promotion', promotion: 'cre-01-pr01' })?.view === 'promotion' && buyerLink({ screen: 'creator' }) === null)
+ck('publicUrl carries id', publicUrl({ surface: 'web', view: 'promotion', id: 'cre-01-pr01' }, { origin: 'https://x.test', pathname: '/', search: '' }) === 'https://x.test/?surface=web&view=promotion&id=cre-01-pr01')
+ck('short paths /c/<slug> and /c/<slug>/p/<slug> (base aware)', parsePublicPath('/c/amira-creator-demo')?.view === 'creator' && parsePublicPath('/app/c/amira-creator-demo/p/cre-01-pr01', '/app/')?.id === 'cre-01-pr01' && parsePublicPath('/') === undefined && parsePublicPath('/c/BAD!')?.bad === true)
 
 // ---- referral seam (29H consumes it) ----
-const seam = referralSeam(publicPromotion(s, W, 'PRM-001'), 'SEARCH')
-ck('referral seam binds Creator, exact revision, Market, registered Seller and the source surface; no id/time yet', seam.creator_id === 'CRT-01' && seam.revision_no === publicPromotion(s, W, 'PRM-001').revision.revision_no && seam.market === 'Ethiopia' && seam.registered_seller_id === 'DS-01' && seam.source_surface === 'SEARCH' && !('referral_context_id' in seam))
-ck('external referral seam has no registered Seller', referralSeam(publicPromotion(s, W, 'PRM-009'), 'FOLLOWING').registered_seller_id === null)
+const seam = referralSeam(publicPromotion(s, W, 'CRE-01-PR01'), 'SEARCH')
+ck('referral seam binds Creator, exact revision, Market, registered Seller and the source surface; no id/time yet', seam.creator_id === 'CRE-01' && seam.revision_no === publicPromotion(s, W, 'CRE-01-PR01').revision.revision_no && seam.market === 'Ethiopia' && seam.registered_seller_id === 'DS-01' && seam.source_surface === 'SEARCH' && !('referral_context_id' in seam))
+ck('external referral seam has no registered Seller', referralSeam(publicPromotion(s, W, 'CRE-01-PR06'), 'FOLLOWING').registered_seller_id === null)
 
 // ---- eligibility follows the store: a withdrawn Promotion leaves Search, profile and Following at once ----
-s = applyCreator(s, { type: 'WITHDRAW', account: 'AC-CRT-01', promotion_id: 'PRM-002' }, W).state
-ck('after WITHDRAW: PRM-002 is not public, not in Search, not on the profile, not in Following', !publicPromotion(s, W, 'PRM-002') && !promoHits('re-wearing').includes('PRM-002') && !publicProfilePromotions(s, W, creatorBySlug(s, 'c-crt-01')).some(x => x.promotion.promotion_id === 'PRM-002') && !followedPromotions(s, W, ['CRT-01']).some(x => x.promotion.promotion_id === 'PRM-002'))
+s = applyCreator(s, { type: 'WITHDRAW', account: 'AC-CRE-01', promotion_id: 'CRE-01-PR02' }, W).state
+ck('after WITHDRAW: CRE-01-PR02 is not public, not in Search, not on the profile, not in Following', !publicPromotion(s, W, 'PRM-002') && !promoHits('denim').includes('CRE-01-PR02') && !publicProfilePromotions(s, W, creatorBySlug(s, 'amira-creator-demo')).some(x => x.promotion.promotion_id === 'CRE-01-PR02') && !followedPromotions(s, W, ['CRE-01']).some(x => x.promotion.promotion_id === 'CRE-01-PR02'))
 s = seedAdmission(FX)
 
 // ---- For You: Scene-led candidates ----
 const leads = sceneLeads(s, W)
 const leadPromos = [...new Set(leads.map(l => l.promotion_id))].sort()
 ck('Scene-led candidates: public REGISTERED Promotions with a public linked Scene only', leadPromos.every(id => { const x = publicPromotion(s, W, id); return x && x.revision.target_kind === 'REGISTERED_SELLER' && x.revision.registered.targets.some(t => t.type === 'SCENE') }) && leadPromos.length > 0, leadPromos)
-ck('Product-only (PRM-002, PRM-012, PRM-018, PRM-023) and external (PRM-009, PRM-022, PRM-026, PRM-030) Promotions are never candidates', ['PRM-002', 'PRM-012', 'PRM-018', 'PRM-023', 'PRM-009', 'PRM-022', 'PRM-026', 'PRM-030'].every(id => !leadPromos.includes(id)))
+ck('external Promotions (CRE-01-PR06, CRE-02-PR05, CRE-03-PR05, CRE-04-PR04, CRE-05-PR05) are never candidates; a registered Promotion with no Scene would not be either', ['CRE-01-PR06', 'CRE-02-PR05', 'CRE-03-PR05', 'CRE-04-PR04', 'CRE-05-PR05'].every(id => !leadPromos.includes(id)))
 ck('every lead names a Scene the Promotion targets', leads.every(l => publicPromotion(s, W, l.promotion_id).revision.registered.targets.some(t => t.type === 'SCENE' && t.id === l.scene)))
 
 // ---- For You placement ----

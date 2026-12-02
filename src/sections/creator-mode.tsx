@@ -13,7 +13,7 @@ import { pinned, profileOrder, promotionsOf, revisionOf, statusOf, REASON_LABEL,
 import { creatorCan } from '../creator/rules'
 import { creatorNotices } from '../creator/notices'
 import { CREATOR_DATA, creatorImageUrl } from '../creator/data'
-import { DISCLOSURES, PROMOTION_STATES, type CreatorProfile, type Disclosure, type Promotion, type PromotionState, type Provider } from '../creator/types'
+import { DISCLOSURES, PROMOTION_STATES, type CreatorProfile, type Disclosure, type Promotion, type PromotionImage, type PromotionState, type Provider } from '../creator/types'
 import { LIVE_POSTS, LIVE_PRODUCTS } from '../demo-data/live'
 import { liveSellerPostsAt, liveSellerProductsAt } from '../demo-data/derived'
 import type { SellerId } from '../demo-data/records/sellers'
@@ -22,7 +22,7 @@ import { INDEX, OPERATIONS } from '../marketplace/import'
 import { setSelectedSeller } from '../selected-seller'
 import { companionActions } from '../companion-session'
 import { initials } from '../demo-data'
-import { BottomNav, IconChart, IconGrid, IconHome, IconUser, PhoneFrame, Pic } from './ShellHelpers'
+import { BottomNav, IconChart, IconGrid, IconHome, IconUser, PhoneFrame, usePhoto } from './ShellHelpers'
 import { CreatorBadge, STATE_LABEL, SimulatedAuthorization, Result } from './creator-application'
 import { DISCLOSURE_LABEL, PromotionEditor } from './creator-promotion-editor'
 // Circular on purpose (render time only): the analytics tab reads PROMOTION_STATE_LABEL from this file.
@@ -113,13 +113,23 @@ export function CreatorApp({ account, switches }: { account: string; switches: M
 function Label({ children }: { children: ReactNode }) {
   return <h2 className="mb-2 mt-6 text-xs font-semibold uppercase tracking-wider text-text-muted first:mt-0">{children}</h2>
 }
-export function Portrait({ creator, size }: { creator: CreatorProfile; size: 'sm' | 'lg' }) {
-  // No Creator portraits exist yet (CRE-DATA-01): the labelled initials placeholder; never a Seller photo.
+export function Portrait({ creator, size }: { creator: CreatorProfile; size: 'xs' | 'sm' | 'lg' }) {
+  // The founder's Creator portrait (creatorImageUrl: a validated local file) fills the circle; without the file, or when it fails to load, the labelled initials
+  // placeholder stays. Never a Seller photograph. `data-creator-portrait` says what is really shown.
+  const [shown, failed] = usePhoto(creatorImageUrl(creator.portrait_asset_id, 'thumb') ?? undefined)
   return (
-    <span data-creator-portrait={creatorImageUrl(creator.portrait_asset_id) ? 'photo' : 'placeholder'} className={`flex flex-shrink-0 items-center justify-center rounded-full bg-brand-muted font-display font-bold text-brand-dark ${size === 'lg' ? 'h-20 w-20 text-2xl' : 'h-14 w-14 text-lg'}`}>
-      <Pic src={creatorImageUrl(creator.portrait_asset_id) ?? undefined} alt={`${creator.display_name}, portrait`}><span role="img" aria-label={`${creator.display_name}: portrait not supplied yet`}>{initials(creator.display_name)}</span></Pic>
+    <span data-creator-portrait={shown ? 'photo' : 'placeholder'} className={`flex flex-shrink-0 items-center justify-center overflow-hidden rounded-full bg-brand-muted font-display font-bold text-brand-dark ${size === 'lg' ? 'h-20 w-20 text-2xl' : size === 'xs' ? 'h-9 w-9 text-xs' : 'h-14 w-14 text-lg'}`}>
+      {shown ? <img src={shown} alt={`${creator.display_name}, portrait`} decoding="async" onError={failed} data-photo className="h-full w-full object-cover" /> : <span role="img" aria-label={`${creator.display_name}: portrait not available`}>{initials(creator.display_name)}</span>}
     </span>
   )
+}
+/** A Promotion's first Creator photo (thumbnail) in a list row, or its labelled initials placeholder (no file, or it failed to load). */
+export function PromotionThumb({ images, title, className }: { images: readonly PromotionImage[]; title: string; className: string }) {
+  const first = [...images].sort((a, b) => a.ordinal - b.ordinal)[0]
+  const [shown, failed] = usePhoto(first ? creatorImageUrl(first.asset_id, 'thumb') ?? undefined : undefined)
+  return shown
+    ? <img src={shown} alt={first.alt} loading="lazy" decoding="async" onError={failed} data-photo className={`flex-shrink-0 object-cover ${className}`} />
+    : <span role="img" aria-label={`${title}: photo not available`} data-photo-placeholder className={`flex flex-shrink-0 items-center justify-center bg-brand-muted font-display font-bold text-brand-dark ${className}`}>{initials(title)}</span>
 }
 function SyntheticNote() {
   return <p data-synthetic className="mt-2 rounded-lg bg-warning-bg p-2 text-[11px] leading-snug text-text-primary">{CREATOR_DATA?.analytics.label}. Counts are actions, not unique people, and never sales.</p>
@@ -396,7 +406,8 @@ function PromotionsTab({ account, creator }: { account: string; creator: Creator
           return (
             <li key={p.promotion_id} data-promotion={p.promotion_id} data-state={s.state} data-pin={p.pin_rank ?? ''} className="rounded-xl bg-surface-raised p-3">
               <div className="flex items-start justify-between gap-2">
-                <span className="min-w-0"><span className="block break-words text-sm font-semibold">{rev?.title ?? p.promotion_id}</span><span className="block text-xs text-text-muted">{business}</span></span>
+                {rev && <PromotionThumb images={rev.images} title={rev.title} className="h-16 w-12 rounded-md text-sm" />}
+                <span className="min-w-0 flex-1"><span className="block break-words text-sm font-semibold">{rev?.title ?? p.promotion_id}</span><span className="block text-xs text-text-muted">{business}</span></span>
                 <span className={`flex-shrink-0 rounded-full px-2 py-0.5 text-[11px] font-semibold ${STATE_TONE[s.state]}`}>{PROMOTION_STATE_LABEL[s.state]}</span>
               </div>
               <p className="mt-1 text-xs text-text-muted">{p.pin_rank !== null && <span className="font-semibold text-brand-text" data-pinned>Pinned {p.pin_rank} · </span>}From {dayTime(p.start_at)} · {p.expires_at ? `until ${dayTime(p.expires_at)}` : 'permanent'}</p>
@@ -456,7 +467,7 @@ function YouTab({ account, creator, switches }: { account: string; creator: Crea
         <div className="min-w-0">
           <div className="break-words font-display text-2xl font-semibold" data-creator-name>{creator.display_name}</div>
           <div className="text-sm text-text-muted">{creator.handle}</div>
-          <div className="text-[11px] text-text-muted">Portrait not supplied yet</div>
+          <div className="text-[11px] text-text-muted">Fictional demo Creator</div>
         </div>
       </div>
       <Label>Bio</Label>
@@ -524,7 +535,7 @@ function YouTab({ account, creator, switches }: { account: string; creator: Crea
  */
 export default function MobileCreator({ onNavigate }: { onNavigate: (section: string) => void }) {
   const store = useCreators()
-  const [account, setAccount] = useState('AC-CRT-01')
+  const [account, setAccount] = useState('AC-CRE-01')
   if (!store) return <div className="p-8 text-sm text-text-secondary" data-creator-mode="legacy">Creator mode needs the marketplace dataset; the legacy regression environment has no Creator data.</div>
   const creator = creatorOf(store.state, account)
   // An Account that also owns a Seller can switch to that Seller in Seller mode (the Companion), acting as its Owner: an independent permission context.

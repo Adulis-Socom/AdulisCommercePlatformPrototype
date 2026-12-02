@@ -997,7 +997,7 @@ const ROLE_ENTRIES = [
   ...(isLegacy ? [] : [{
     role: 'Creator',
     action: 'View as Creator',
-    persona: 'Mekdes · Style Notes (fictional Creator)',
+    persona: 'Amira (fictional Creator, Fashion and lifestyle)',
     description: 'Creator mode: Home, Promotions, Analytics and You. Choose any Creator Account above the phone, including the Seller Owner who is also a Creator.',
     section: '13-creator' as const,
     icon: '✨',

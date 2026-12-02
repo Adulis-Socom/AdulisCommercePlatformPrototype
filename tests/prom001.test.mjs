@@ -1,4 +1,4 @@
-// PROM-001 / PROM-003 (Batch 29F, part 1): Creator Promotion authoring and lifecycle through the REAL app on the marketplace dataset. CRT-01 authors a
+// PROM-001 / PROM-003 (Batch 29F, part 1): Creator Promotion authoring and lifecycle through the REAL app on the marketplace dataset. CRE-01 authors a
 // registered Promotion (DS-01: one Product and one Scene from the current effective records) -> refused wrong-provider link -> sent to the Seller ->
 // the DS-01 Owner approves through the store's action layer in SELLER context (a Creator-context decision is refused) -> ACTIVE. An external business
 // Promotion: unsafe link refused, "Seller doesn't have an account on Adulis.", permanent, published at once; one contact change allowed, the second
@@ -54,7 +54,7 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 
     t.ck('this suite runs on the marketplace dataset', DATASET === 'marketplace', DATASET)
     await t.open(); await settle(300)
     await openCreator()
-    t.eq('Creator mode as CRT-01 on Promotions', await frame().locator('[data-creator-mode]').getAttribute('data-creator-id'), 'CRT-01')
+    t.eq('Creator mode as CRE-01 on Promotions', await frame().locator('[data-creator-mode]').getAttribute('data-creator-id'), 'CRE-01')
 
     // ---------- 1. registered Promotion ----------
     await frame().locator('[data-new-promotion]').click(); await settle(300)
@@ -85,7 +85,7 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 
     const st0 = await creatorState()
     const A = st0.promotions.at(-1).promotion_id
     const req = st0.consents.find(c => c.promotion_id === A && c.status === 'REQUESTED')
-    t.ck(`${A} waits for the Seller (PENDING_SELLER) with a scoped request: Creator, Seller, revision 1, both targets, the dates`, (await stateOf(A)) === 'PENDING_SELLER' && req && req.creator_id === 'CRT-01' && req.seller_id === 'DS-01' && req.revision_no === 1 && req.targets.length === 2 && !!req.agreed_from, req)
+    t.ck(`${A} waits for the Seller (PENDING_SELLER) with a scoped request: Creator, Seller, revision 1, both targets, the dates`, (await stateOf(A)) === 'PENDING_SELLER' && req && req.creator_id === 'CRE-01' && req.seller_id === 'DS-01' && req.revision_no === 1 && req.targets.length === 2 && !!req.agreed_from, req)
     r = await hook({ type: 'DECIDE_CONSENT', member: 'DS-01-TM01', context: 'CREATOR', consent_id: req.consent_id, decision: 'APPROVE' })
     t.ck('a decision through Creator context is refused (WRONG_CONTEXT)', !r.ok && r.code === 'WRONG_CONTEXT', r)
     r = await hook({ type: 'DECIDE_CONSENT', member: 'DS-01-TM02', context: 'SELLER', consent_id: req.consent_id, decision: 'APPROVE' })

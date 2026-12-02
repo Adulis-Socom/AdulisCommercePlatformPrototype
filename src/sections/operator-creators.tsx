@@ -11,6 +11,7 @@ import { REASON_TEXT, caseCreator, isModerationCase } from '../creator/moderatio
 import { revisionOf, statusOf, type CreatorAction } from '../creator/promotions'
 import { currentRevision } from '../creator/authoring'
 import { STATE_LABEL } from './creator-application'
+import { Portrait, PromotionThumb } from './creator-mode'
 import { Block, Drawer, Line } from './operator-marketplace'
 import { ACCENT, BG, BORDER, DarkField, MUTED, OperatorButton, OperatorHeader, OperatorState, RAISED, SURFACE, TEXT } from './OperatorConsole'
 
@@ -102,6 +103,10 @@ function ApplicationCase({ store, creatorId, actor, setActor, onClose }: { store
           Revision {current.revision} was submitted after you opened revision {reviewed}. <button type="button" onClick={() => { setReviewed(current.revision); setMsg(null) }} className="font-semibold underline">Review revision {current.revision}</button>
         </div>
       )}
+      <div className="mb-4 flex items-center gap-3" data-cr-identity>
+        <Portrait creator={creator} size="sm" />
+        <div className="min-w-0"><div className="break-words text-sm font-semibold" style={{ color: TEXT }}>{creator.display_name}</div><div className="text-xs" style={{ color: MUTED }}>{creator.handle}{creator.niche ? ` · ${creator.niche}` : ''}{creator.location ? ` · ${creator.location}` : ''}</div></div>
+      </div>
       <div className="grid grid-cols-2 gap-5" data-cr-case-detail={creatorId} data-reviewed={reviewed}>
         <DarkField label="State" value={STATE_LABEL[creator.state]} /><DarkField label="Revision under review" value={`${reviewed} of ${current.revision}`} />
         <DarkField label="Ordinary Account" value={`${creator.account_id}${holder ? ` · held by ${holder.title.replace(/ \(fictional reviewer\)/, '')}` : ''}`} /><DarkField label="Handle (display only)" value={creator.handle} />
@@ -257,6 +262,13 @@ function ModerationCase({ store, caseId, actor, setActor, onClose }: { store: Cr
   return (
     <Drawer title={`${REASON_TEXT[k.reason] ?? k.reason} · ${k.target_type === 'PROMOTION' ? 'Promotion' : 'Creator profile'}`} id={k.case_id} onClose={onClose} width={680}>
       <div className="mb-4"><ActorSwitch store={store} actor={actor} setActor={setActor} /></div>
+      {(creator || promo) && (
+        <div className="mb-4 flex items-center gap-3" data-cr-identity>
+          {promo && revisionOf(state, promo) && <PromotionThumb images={revisionOf(state, promo)!.images} title={revisionOf(state, promo)!.title} className="h-16 w-12 rounded-md text-sm" />}
+          {creator && <Portrait creator={creator} size="xs" />}
+          <div className="min-w-0 text-xs" style={{ color: TEXT }}><div className="break-words font-semibold">{promo ? revisionOf(state, promo)?.title ?? promo.promotion_id : creator?.display_name}</div><div style={{ color: MUTED }}>{creator ? `${creator.display_name} · ${creator.handle}` : ''}</div></div>
+        </div>
+      )}
       <div className="grid grid-cols-2 gap-5" data-cr-mod-detail={k.case_id} data-status={k.status}>
         <DarkField label="Status" value={`${k.status.toLowerCase()}${k.outcome ? ` · ${k.outcome.toLowerCase().replace(/_/g, ' ')}` : ''}`} /><DarkField label="Reported by" value={`${k.reporter_kind.toLowerCase()} · ${k.reports ?? 1} report${(k.reports ?? 1) === 1 ? '' : 's'} (identities withheld)`} />
         <DarkField label="Creator" value={creator ? `${creator.display_name} · ${creator.creator_id} · ${STATE_LABEL[creator.state]}` : '—'} /><DarkField label="Promotion now" value={promo ? `${promo.promotion_id} · ${statusOf(state, world, promo).state.toLowerCase()}` : '—'} />

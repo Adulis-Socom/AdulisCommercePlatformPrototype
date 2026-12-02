@@ -55,17 +55,20 @@ export function simulatedIdentities(account: string, handle: string, provider: P
     ? [
         { subject: `SIM-TT-${tag}-1`, handle: `@${base}.clips`, followers: 31200, note: 'Above the threshold' },
         { subject: `SIM-TT-${tag}-2`, handle: `@${base}.daily`, followers: 24999, note: 'One follower below the 25,000 default' },
-        { subject: 'SIM-TT-1120045', handle: '@gadgetdesk.demo', followers: 112000, note: 'Already connected to another Adulis Account (collision check)' },
+        { subject: 'sim-cre-03-tiktok', handle: '@selam_tiktok_demo', followers: 97000, note: 'Already connected to another Adulis Account (collision check)' },
       ]
     : [
         { subject: `SIM-IG-${tag}-1`, handle: `@${base}`, followers: 25000, note: 'Exactly at the 25,000 default' },
         { subject: `SIM-IG-${tag}-2`, handle: `@${base}.studio`, followers: 9400, note: 'Below the threshold' },
-        { subject: 'SIM-IG-7730144', handle: '@stylenotes.demo', followers: 21400, note: 'Already connected to another Adulis Account (collision check)' },
+        { subject: 'sim-cre-01-instagram', handle: '@amira_instagram_demo', followers: 42000, note: 'Already connected to another Adulis Account (collision check)' },
       ]
 }
 
 // ---------- the action layer ----------
 const SIM_SUBJECT = /^SIM-(TT|IG)-[A-Z0-9-]{3,40}$/
+/** The simulated subjects the founder package gives the fixture Creators (sim-cre-NN-<provider>) are valid identities too (a collision check can offer them). */
+const FIXTURE_SUBJECT = /^sim-cre-\d{2}-(tiktok|instagram)$/
+const subjectOk = (provider: Provider, subject: string) => (SIM_SUBJECT.test(subject) && subject.startsWith(`SIM-${PROVIDER_CODE[provider]}-`)) || (FIXTURE_SUBJECT.test(subject) && subject.endsWith(`-${provider.toLowerCase()}`))
 const fmt = (n: number) => n.toLocaleString('en-US')
 const EDITABLE: readonly CreatorState[] = ['DRAFT', 'NEEDS_INFORMATION', 'REJECTED']
 
@@ -83,7 +86,7 @@ export function applyAdmission(s: AdmissionState, a: AdmissionAction): Admission
     if (cur && cur.follower_threshold === a.threshold) return no('NO_CHANGE', `${cur.policy_version} already uses ${fmt(a.threshold)} followers.`)
     const version = `CRP-ET-${s.policies.filter(p => p.market === CREATOR_MARKET).length + 1}`
     const next: AdmissionPolicy = {
-      policy_version: version, market: CREATOR_MARKET, follower_threshold: a.threshold, qualifying_method: 'ONE_VERIFIED_ACCOUNT', supported_providers: ['TIKTOK', 'INSTAGRAM'],
+      policy_version: version, market: CREATOR_MARKET, follower_threshold: a.threshold, qualifying_method: 'ONE_VERIFIED_PROVIDER', supported_providers: ['TIKTOK', 'INSTAGRAM'],
       effective_at: at, status: 'ACTIVE', provenance: `Set by ${op.operator_id} (${op.title}) in this prototype session; a new version, never an edit (CPD-001, CPD-038)`,
     }
     // Policies are never edited: the old version is retired and stays in the history; applications keep the version they were judged against.
@@ -129,13 +132,13 @@ export function applyAdmission(s: AdmissionState, a: AdmissionAction): Admission
     if (creator) return no('DUPLICATE_APPLICATION', creator.state === 'CLOSED' ? 'This Account\'s Creator profile is closed; a new application is not available in this prototype.' : 'This Account already has a Creator application. One Creator profile per Account.')
     const policy = currentPolicy(s)
     if (!policy) return no('NO_POLICY', 'No admission policy is in force.')
-    const id = `CRT-${String(s.creators.length + 1).padStart(2, '0')}`
+    const id = `CRE-${String(s.creators.length + 1).padStart(2, '0')}`
     const handle = a.handle.startsWith('@') ? a.handle : `@${a.handle}`
     const profile: CreatorProfile = {
       creator_id: id, account_id: a.account, handle, public_slug: handle.slice(1).replace(/[^a-z0-9]+/gi, '-').toLowerCase(), display_name: a.display_name.trim() || handle, bio: '',
       market: CREATOR_MARKET, state: 'DRAFT', revision: 1, approved_at: null, policy_version: null, portrait_asset_id: `${id}-PORTRAIT`, created_at: at, state_changed_at: at, fictional: true,
     }
-    const draft: Application = { application_id: `APP-${id}`, creator_id: id, revision: 1, status: 'DRAFT', submitted_at: null, policy_version: policy.policy_version, threshold_snapshot: policy.follower_threshold, link_ids: [], follower_evidence: [], decision: null }
+    const draft: Application = { application_id: `${id}-APP01`, creator_id: id, revision: 1, status: 'DRAFT', submitted_at: null, policy_version: policy.policy_version, threshold_snapshot: policy.follower_threshold, link_ids: [], follower_evidence: [], decision: null }
     return yes('Draft application started. Connect a social identity, then submit.', { creators: [...s.creators, profile], applications: [...s.applications, draft] })
   }
   if (!creator) return no('NO_APPLICATION', 'Start a Creator application first.')
@@ -168,7 +171,7 @@ export function applyAdmission(s: AdmissionState, a: AdmissionAction): Admission
     const policy = currentPolicy(s)
     if (!policy?.supported_providers.includes(a.provider)) return no('PROVIDER_UNSUPPORTED', 'This provider is not supported by the admission policy.')
     // Trust boundary: only simulated subjects of the matching provider; a real provider identity can never enter the prototype.
-    if (!SIM_SUBJECT.test(a.subject) || !a.subject.startsWith(`SIM-${PROVIDER_CODE[a.provider]}-`)) return no('PROVIDER_SCOPE_MISSING', 'The simulated authorization returned no valid provider identity.')
+    if (!subjectOk(a.provider, a.subject)) return no('PROVIDER_SCOPE_MISSING', 'The simulated authorization returned no valid provider identity.')
     if (!Number.isInteger(a.followers) || a.followers < 0) return no('PROVIDER_SCOPE_MISSING', 'The simulated authorization returned no follower count.')
     const mine = s.links.find(l => l.account_id === a.account && l.provider === a.provider && l.provider_subject_id === a.subject)
     if (mine && mine.status !== 'REVOKED') return no('ALREADY_LINKED', `This ${PROVIDER_LABEL[a.provider]} identity is already connected.`)

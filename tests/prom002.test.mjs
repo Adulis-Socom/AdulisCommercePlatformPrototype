@@ -2,8 +2,8 @@
 // the REAL app on the marketplace dataset. Requests are authored through the Creator action layer (window.__ADULIS_CREATOR__.act: the editor UI is covered
 // by prom001); every decision below is made in the UI. 1) Requests: scoped consent shown, copy read-only, a non-Owner sees read-only with the reason,
 // approve -> Active -> the Creator sees ACTIVE; decline with a reason -> History and the Creator's Home. 2) Creator withdraws a pending request. 3) Seller
-// requests a revocation -> Founder Operator revokes -> the Promotion is Private (CONSENT_INVALID) for the Creator. 4) CRT-02 self-promotion: no decision in
-// Creator mode (WRONG_CONTEXT), approved after switching to Seller mode. 5) Claim: DS-11 (Draft Seller) refused; DS-15 claims PRM-026 -> CRT-04 acknowledges
+// requests a revocation -> Founder Operator revokes -> the Promotion is Private (CONSENT_INVALID) for the Creator. 4) CRE-02 self-promotion: no decision in
+// Creator mode (WRONG_CONTEXT), approved after switching to Seller mode. 5) Claim: DS-11 (Draft Seller) refused; DS-15 claims CRE-04-PR04 -> CRE-04 acknowledges
 // with DS-15 targets -> DS-15 confirms -> registered Promotion. Geometry at 1440x900, 390x844, 390x667.
 import { suite, DATASET } from './harness.mjs'
 import { drivers, sellerName } from './sim-helpers.mjs'
@@ -46,7 +46,7 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 
       t.ck(`${label}: Partnerships fits the console width (no sideways scroll, every button on screen)`, !g.sideways && g.right <= g.vw + 1 && g.btnOut === 0, g)
       t.ck(`${label}: no horizontal page overflow`, (await d.noOverflow(label)).ok)
     }
-    const creator = async (account = 'AC-CRT-01', tab = 'Home') => {
+    const creator = async (account = 'AC-CRE-01', tab = 'Home') => {
       await t.section('ADULIS MASTER DEMO'); await settle(400)
       await page.locator('[data-open-creator-mode]').click(); await settle(500)
       await page.locator('[data-creator-account]').selectOption(account); await settle(400)
@@ -68,8 +68,8 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 
     await t.open(); await settle(300)
 
     // ---------- 1. Requests: approve and decline ----------
-    const A = await author('AC-CRT-01', draft(reg('DS-01', ['DS-01-P04', 'DS-01-S04'])))
-    const B = await author('AC-CRT-01', draft(reg('DS-01', ['DS-01-P02']), { title: 'Knit top, honest notes', disclosure: 'INDEPENDENT' }))
+    const A = await author('AC-CRE-01', draft(reg('DS-01', ['DS-01-P04', 'DS-01-S04'])))
+    const B = await author('AC-CRE-01', draft(reg('DS-01', ['DS-01-P02']), { title: 'Knit top, honest notes', disclosure: 'INDEPENDENT' }))
     t.ck(`two requests sent to DS-01 (${A.id} official, ${B.id} independent)`, A.r.ok && B.r.ok, [A.r, B.r])
     await partnerships('DS-01')
     const reqA = panel().locator(`[data-request][data-promotion-id="${A.id}"]`), reqB = panel().locator(`[data-request][data-promotion-id="${B.id}"]`)
@@ -96,14 +96,14 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 
     t.ck('Performance: SYNTHETIC label, per-Creator and per-Promotion counts for DS-01 only, never sales', /SYNTHETIC/.test(await panel().locator('[data-synthetic]').innerText()) && await panel().locator('[data-perf-creator]').count() >= 1 && await panel().locator('[data-perf-promotion]').count() >= 1 && !/ETB|revenue \d|Orders? \d/i.test(await panel().locator('[data-perf-promotion]').first().innerText()) && await panel().locator('[data-seller-export-csv]').count() === 1) // CRE-ATTR-01 replaced the report seam with the aggregate CSV export
     await consoleGeometry('Partnerships Performance'); await shot('02-performance')
 
-    await creator('AC-CRT-01', 'Promotions')
+    await creator('AC-CRE-01', 'Promotions')
     t.eq(`Creator mode: ${A.id} is ACTIVE`, await frame().locator(`[data-promotion="${A.id}"]`).getAttribute('data-state'), 'ACTIVE')
     t.ck(`Creator mode: ${B.id} shows the Seller's decline and reason`, /declined: Not a fit for this season/.test(await frame().locator(`[data-promotion="${B.id}"] [data-consent-status]`).innerText()))
     await frame().locator('nav').last().getByRole('button', { name: 'Home', exact: true }).click(); await settle(250)
     t.ck('Home: Seller decisions list the decline with its reason', /declined/.test(await frame().locator(`[data-seller-decision="${(await consentOf(B.id)).consent_id}"]`).innerText()) && /Not a fit/.test(await frame().locator(`[data-seller-decision="${(await consentOf(B.id)).consent_id}"]`).innerText()))
 
     // ---------- 2. the Creator withdraws a pending request ----------
-    const C = await author('AC-CRT-01', draft(reg('DS-01', ['DS-01-P01']), { title: 'Linen for the rains' }))
+    const C = await author('AC-CRE-01', draft(reg('DS-01', ['DS-01-P01']), { title: 'Linen for the rains' }))
     await frame().locator('nav').last().getByRole('button', { name: 'Promotions', exact: true }).click(); await settle(200)
     await frame().locator('nav').last().getByRole('button', { name: 'Home', exact: true }).click(); await settle(250)
     await frame().locator(`[data-withdraw-request="${C.id}"]`).click(); await settle(300)
@@ -130,23 +130,23 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 
     await opRow.getByRole('button', { name: 'Revoke partnership' }).click(); await settle(400)
     t.ck('Founder Operator revokes it', (await result()).kind === 'ok' && (await consentOf(A.id)).status === 'REVOKED')
     t.ck('Operator panel: no horizontal page overflow', (await d.noOverflow('Partnership cases')).ok)
-    await creator('AC-CRT-01', 'Promotions')
+    await creator('AC-CRE-01', 'Promotions')
     t.ck(`Creator mode: ${A.id} is Private, consent invalid, with the revocation shown`, (await frame().locator(`[data-promotion="${A.id}"]`).getAttribute('data-state')) === 'PRIVATE' && /CONSENT_INVALID/.test(await frame().locator(`[data-promotion="${A.id}"] [data-reasons]`).getAttribute('data-reasons')) && /revoked/.test(await frame().locator(`[data-promotion="${A.id}"] [data-consent-status]`).innerText()))
     t.eq('the latch recorded it Private in the store', (await cs()).promotions.find(p => p.promotion_id === A.id).state, 'PRIVATE')
     await shot('05-revoked')
 
-    // ---------- 4. CRT-02 self-promotion: Seller context only ----------
-    const S = await author('AC-DS-14-TM01', draft(reg('DS-14', ['DS-14-P01']), { title: 'My bonnet routine', disclosure: 'SELF_PROMOTION' }))
-    await creator('AC-DS-14-TM01', 'Home')
-    t.ck(`CRT-02 Home: ${S.id} waits for its own Seller with the Seller-mode note, and Creator mode offers no approval`, await frame().locator(`[data-pending="${S.id}"] [data-own-seller]`).count() === 1 && await frame().locator('[data-approve]').count() === 0, S.r)
-    let r = await hook({ type: 'DECIDE_CONSENT', member: 'DS-14-TM01', context: 'CREATOR', consent_id: (await consentOf(S.id)).consent_id, decision: 'APPROVE' })
+    // ---------- 4. CRE-02 self-promotion: Seller context only ----------
+    const S = await author('AC-DS-19-TM01', draft(reg('DS-19', ['DS-19-P01']), { title: 'My bonnet routine', disclosure: 'SELF_PROMOTION' }))
+    await creator('AC-DS-19-TM01', 'Home')
+    t.ck(`CRE-02 Home: ${S.id} waits for its own Seller with the Seller-mode note, and Creator mode offers no approval`, await frame().locator(`[data-pending="${S.id}"] [data-own-seller]`).count() === 1 && await frame().locator('[data-approve]').count() === 0, S.r)
+    let r = await hook({ type: 'DECIDE_CONSENT', member: 'DS-19-TM01', context: 'CREATOR', consent_id: (await consentOf(S.id)).consent_id, decision: 'APPROVE' })
     t.ck('a direct decision through Creator context is refused (WRONG_CONTEXT)', !r.ok && r.code === 'WRONG_CONTEXT', r)
     await frame().locator('nav').last().getByRole('button', { name: 'You', exact: true }).click(); await settle(250)
     await frame().locator('[data-mode-switch="seller"]').click(); await settle(600)
     await frame().locator('nav').last().getByRole('button', { name: 'Profile', exact: true }).click(); await settle(300)
     const comp = frame().locator('[data-companion-partnerships]')
     await comp.scrollIntoViewIfNeeded()
-    t.ck('Seller mode (Companion, DS-14 Owner): the request shows Self-promotion', await comp.locator(`[data-request][data-promotion-id="${S.id}"] [data-self-promotion]`).count() === 1 && await comp.locator('[data-own-creator]').count() === 1)
+    t.ck('Seller mode (Companion, DS-19 Owner): the request shows Self-promotion', await comp.locator(`[data-request][data-promotion-id="${S.id}"] [data-self-promotion]`).count() === 1 && await comp.locator('[data-own-creator]').count() === 1)
     await phoneGeometry('Companion partnership request', `[data-companion-partnerships] [data-request][data-promotion-id="${S.id}"]`)
     await shot('06-companion-self-promotion')
     await comp.locator(`[data-request][data-promotion-id="${S.id}"] [data-approve]`).click(); await settle(400)
@@ -154,16 +154,16 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 
 
     // ---------- 5. verified claiming of an external business reference ----------
     await partnerships('DS-11')
-    await panel().locator('[data-claim-input] input, input[data-claim-input]').first().fill('PRM-026')
+    await panel().locator('[data-claim-input] input, input[data-claim-input]').first().fill('CRE-04-PR04')
     await panel().locator('[data-claim-send]').click(); await settle(300)
     t.ck('DS-11 (a Draft Seller still in admission) cannot claim: no registration bypass', /active, verified Adulis Seller/.test((await result(panel())).text) && (await result(panel())).kind === 'refused')
     await partnerships('DS-15')
-    await panel().locator('input[data-claim-input]').fill('https://example.test/p-prm-026')
+    await panel().locator('input[data-claim-input]').fill('https://example.test/cre-04-pr04')
     await panel().locator('[data-claim-send]').click(); await settle(300)
     const claim = (await cs()).claims.at(-1)
-    t.ck('DS-15 claims PRM-026 by its link: REQUESTED, waiting for the Creator; nothing public changes', (await result(panel())).kind === 'ok' && claim.promotion_id === 'PRM-026' && claim.claimant_seller_id === 'DS-15' && (await panel().locator(`[data-claim="${claim.claim_id}"]`).getAttribute('data-status')) === 'REQUESTED')
+    t.ck('DS-15 claims CRE-04-PR04 by its link: REQUESTED, waiting for the Creator; nothing public changes', (await result(panel())).kind === 'ok' && claim.promotion_id === 'CRE-04-PR04' && claim.claimant_seller_id === 'DS-15' && (await panel().locator(`[data-claim="${claim.claim_id}"]`).getAttribute('data-status')) === 'REQUESTED')
     await consoleGeometry('Partnerships claims')
-    await creator('AC-CRT-04', 'Home')
+    await creator('AC-CRE-04', 'Home')
     await frame().locator(`[data-review-claim="${claim.claim_id}"]`).click(); await settle(300)
     const sheet = frame().locator(`[data-claim-sheet="${claim.claim_id}"]`)
     t.ck('the claim sheet offers only DS-15 targets', (await sheet.locator('[data-claim-target]').evaluateAll(els => els.map(e => e.dataset.claimTarget))).every(k => k.includes('DS-15-')) && await sheet.locator('[data-claim-target]').count() > 0)
@@ -171,15 +171,15 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 
     await sheet.locator('[data-claim-target="PRODUCT:DS-15-P01"] input').check()
     await sheet.locator('[data-claim-disclosure]').selectOption('GIFTED')
     await sheet.locator('[data-claim-acknowledge]').click(); await settle(400)
-    t.ck('CRT-04 acknowledges: a registered revision waits for DS-15; the external reference is still public', (await result(frame())).kind === 'ok' && (await cs()).claims.find(c => c.claim_id === claim.claim_id).creator_acknowledged && (await consentOf('PRM-026')).status === 'REQUESTED')
+    t.ck('CRE-04 acknowledges: a registered revision waits for DS-15; the external reference is still public', (await result(frame())).kind === 'ok' && (await cs()).claims.find(c => c.claim_id === claim.claim_id).creator_acknowledged && (await consentOf('CRE-04-PR04')).status === 'REQUESTED')
     await partnerships('DS-15')
-    const conv = panel().locator('[data-request][data-promotion-id="PRM-026"]')
+    const conv = panel().locator('[data-request][data-promotion-id="CRE-04-PR04"]')
     t.ck('DS-15 Requests: the conversion is labelled as the business claim', await conv.locator('[data-claim-conversion]').count() === 1)
     await conv.locator('[data-approve]').click(); await settle(400)
     t.ck('DS-15 confirms: claim completed', (await result(panel())).kind === 'ok' && (await panel().locator(`[data-claim="${claim.claim_id}"]`).getAttribute('data-status')) === 'APPROVED')
-    await creator('AC-CRT-04', 'Promotions')
-    const p26 = frame().locator('[data-promotion="PRM-026"]')
-    t.ck('Creator mode: PRM-026 is ACTIVE for Scent Ledger, no longer an external business', (await p26.getAttribute('data-state')) === 'ACTIVE' && /Scent Ledger/.test(await p26.innerText()) && !/doesn't have an account/.test(await p26.innerText()))
+    await creator('AC-CRE-04', 'Promotions')
+    const p26 = frame().locator('[data-promotion="CRE-04-PR04"]')
+    t.ck('Creator mode: CRE-04-PR04 is ACTIVE for Scent Ledger, no longer an external business', (await p26.getAttribute('data-state')) === 'ACTIVE' && /Scent Ledger/.test(await p26.innerText()) && !/doesn't have an account/.test(await p26.innerText()))
     await phoneGeometry('Creator Promotions after the claim'); await shot('08-claimed')
   })
 }

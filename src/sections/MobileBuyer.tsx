@@ -1677,14 +1677,27 @@ function SignInSheet({ title, onSignIn, onClose }: { title: string; onSignIn: ()
 
 const PHONE_DIGITS = 9
 
+/** The shared ordinary-Account sign-in surface (PRESENTATION-001): the Adulis Maritime Wave background, a transparent top bar and a pinned action. */
+function AuthScreen({ onBack, children, footer }: { onBack: () => void; children: ReactNode; footer: ReactNode }) {
+  return (
+    <div data-auth-screen className="auth-maritime flex min-h-0 flex-1 flex-col">
+      <div className="flex h-13 flex-shrink-0 items-center gap-3 px-4">
+        <IconButton label="Back" onClick={onBack} dark>‹</IconButton>
+        <div className="flex-1 truncate font-display text-lg font-semibold">Sign in</div>
+      </div>
+      <div className="min-h-0 flex-1 overflow-y-auto p-5">{children}</div>
+      <div className="flex-shrink-0 p-4 pb-6">{footer}</div>
+    </div>
+  )
+}
+
 /** Prototype sign-in, step 1: phone number, then Continue (specification §12). Sign in and Create account share it. */
 function SignInPhone({ phone, setPhone, onBack, onContinue }: { phone: string; setPhone: (value: string) => void; onBack: () => void; onContinue: () => void }) {
   const [error, setError] = useState<string>()
   const digits = phone.replace(/\D/g, '')
   return (
-    <>
-      <Header title="Sign in" onBack={onBack} />
-      <div className="flex-1 overflow-y-auto p-5">
+    <AuthScreen onBack={onBack} footer={<Button size="lg" onClick={() => (digits.length === PHONE_DIGITS ? onContinue() : setError('Enter a complete phone number.'))} style={{ width: '100%' }}>Continue</Button>}>
+      <div>
         <div className="font-display text-2xl font-semibold">Sign in / Create account</div>
         <p className="mt-2 text-sm leading-relaxed text-text-secondary">Enter your phone number. We’ll send a {GUEST_STATE.otpDigits}-digit code to continue.</p>
         <div className="mt-6">
@@ -1696,10 +1709,7 @@ function SignInPhone({ phone, setPhone, onBack, onContinue }: { phone: string; s
           />
         </div>
       </div>
-      <div className="border-t border-border p-4 pb-6">
-        <Button size="lg" onClick={() => (digits.length === PHONE_DIGITS ? onContinue() : setError('Enter a complete phone number.'))} style={{ width: '100%' }}>Continue</Button>
-      </div>
-    </>
+    </AuthScreen>
   )
 }
 
@@ -1708,9 +1718,8 @@ function SignInCode({ phone, code, setCode, onBack, onVerify }: { phone: string;
   const [error, setError] = useState<string>()
   const digits = GUEST_STATE.otpDigits
   return (
-    <>
-      <Header title="Sign in" onBack={onBack} />
-      <div className="flex-1 overflow-y-auto p-5">
+    <AuthScreen onBack={onBack} footer={<Button size="lg" onClick={() => (code.length === digits ? onVerify() : setError(`Enter all ${digits} digits.`))} style={{ width: '100%' }}>Sign in</Button>}>
+      <div>
         <div className="font-display text-2xl font-semibold">Enter the {digits}-digit code</div>
         <p className="mt-2 text-sm leading-relaxed text-text-secondary">We sent a sign-in code to {phone.trim()}.</p>
         <div className="mt-6">
@@ -1726,10 +1735,7 @@ function SignInCode({ phone, code, setCode, onBack, onVerify }: { phone: string;
         </div>
         <div className="mt-5 rounded-xl bg-surface-raised p-3 text-xs leading-relaxed text-text-secondary"><span className="mb-1 block font-mono text-[10px] font-semibold uppercase tracking-wider text-text-muted">Prototype</span>No code is sent. Any {digits} digits sign in to the demo Buyer account.</div>
       </div>
-      <div className="border-t border-border p-4 pb-6">
-        <Button size="lg" onClick={() => (code.length === digits ? onVerify() : setError(`Enter all ${digits} digits.`))} style={{ width: '100%' }}>Sign in</Button>
-      </div>
-    </>
+    </AuthScreen>
   )
 }
 

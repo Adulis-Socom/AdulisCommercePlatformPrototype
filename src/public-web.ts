@@ -10,8 +10,8 @@
 //   ?surface=web&view=product&seller=DS-02&product=DS-02-P01                   Product detail (seller optional: the Product's own Seller)
 //   ?surface=web&view=seller&seller=DS-02                                      Seller public profile
 //   ?surface=web&view=collection&collection=ADCOL-07                           An editorial collection or category page (ADCOL-nn, CAT-fashion) opened from Search
-//   ?surface=web&view=creator&id=c-crt-01                                      CRE-DISCOVERY-01: a public Creator profile (id = the Creator's stable public slug)
-//   ?surface=web&view=promotion&id=p-prm-001                                   CRE-DISCOVERY-01: a public Promotion detail (id = the Promotion's stable public slug)
+//   ?surface=web&view=creator&id=amira-creator-demo                                      CRE-DISCOVERY-01: a public Creator profile (id = the Creator's stable public slug)
+//   ?surface=web&view=promotion&id=cre-01-pr01                                   CRE-DISCOVERY-01: a public Promotion detail (id = the Promotion's stable public slug)
 // `view` may be left out: it is then read from the records named (scene, product, seller, q), Home when none.
 // CRE-DISCOVERY-01: the proposed short paths `/c/<creator slug>` and `/c/<creator slug>/p/<promotion slug>` (ADU-CRE-01 p.7) open the same two views.
 
@@ -31,7 +31,7 @@ export interface PublicLink {
 const ID = /^[A-Za-z0-9][A-Za-z0-9_-]{0,39}$/
 const KEYS = ['seller', 'scene', 'product'] as const
 const VIEWS: readonly string[] = ['home', 'search', 'scene', 'product', 'seller', 'collection', 'creator', 'promotion']
-/** Public slugs are lower-case and opaque (c-crt-01, p-prm-001). */
+/** Public slugs are lower-case and opaque (amira-creator-demo, cre-01-pr01). */
 const SLUG = /^[a-z0-9][a-z0-9-]{0,39}$/
 const MAX_QUERY = 80
 

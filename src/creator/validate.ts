@@ -11,8 +11,8 @@ export interface MarketplaceInput { catalogue: { sellers: SrcSeller[]; products:
 
 const t = (iso: string) => Date.parse(iso)
 const dupes = (v: string[]) => [...new Set(v.filter((x, i) => v.indexOf(x) !== i))]
-/** Fixture safety: invented contacts must be unmistakably fictional (reserved .example hosts, +251 000 numbers, which no Ethiopian number starts with). */
-const exampleUrl = (u: string) => isSafeOutboundUrl(u) && /^https:\/\/[^/]+\.example(\/|$)/i.test(u)
+/** Fixture safety: invented contacts must be unmistakably fictional (reserved non-routable .example / .invalid hosts, +251 000 numbers, which no Ethiopian number starts with). */
+const exampleUrl = (u: string) => isSafeOutboundUrl(u) && /^https:\/\/[^/]+\.(example|invalid)(\/|$)/i.test(u)
 const samplePhone = (p: string) => /^\+251 000 \d{3} \d{3}$/.test(p)
 
 export function validateCreatorFixtures(fx: CreatorFixtures, mk: MarketplaceInput): Issue[] {
@@ -57,7 +57,7 @@ export function validateCreatorFixtures(fx: CreatorFixtures, mk: MarketplaceInpu
     if (fx.operators.some(o => o.account_id === c.account_id)) err('creator-account', c.creator_id, 'a Founder Operator principal must not double as a Creator in the fixtures')
     if (!w.marketActive(c.market)) err('market', c.creator_id, `Market ${c.market} is not active`)
     if (c.fictional !== true) err('fictional', c.creator_id, 'Creator must be marked fictional')
-    if (c.portrait_asset_id !== `CRA-${c.creator_id}-portrait`) err('asset', c.creator_id, 'portrait slot must be CRA-<creator>-portrait')
+    if (c.portrait_asset_id !== `${c.creator_id}-AVATAR`) err('asset', c.creator_id, 'portrait slot must be <creator>-AVATAR (the founder asset id)')
     const approvedLike = c.state === 'APPROVED' || c.state === 'SUSPENDED' || c.state === 'CLOSED'
     if (approvedLike !== !!c.approved_at || approvedLike !== !!c.policy_version) err('creator-state', c.creator_id, `${c.state} with approved_at=${c.approved_at}`)
     if (c.state === 'SUSPENDED' && !fx.moderation_cases.some(m => m.target_type === 'CREATOR_PROFILE' && m.target_id === c.creator_id && m.status === 'ACTIONED' && m.outcome === 'SUSPEND_CREATOR')) err('creator-state', c.creator_id, 'SUSPENDED without an actioned suspension case')
@@ -69,7 +69,7 @@ export function validateCreatorFixtures(fx: CreatorFixtures, mk: MarketplaceInpu
     const c = creators.get(l.creator_id)
     if (!c) { err('link', l.link_id, `unknown Creator ${l.creator_id}`); continue }
     if (l.account_id !== c.account_id) err('link-account', l.link_id, 'link Account differs from the Creator Account')
-    if (l.simulated !== true || l.follower_snapshot.source !== 'SIMULATED_PROVIDER' || !l.provider_subject_id.startsWith('SIM-')) err('simulated-provider', l.link_id, 'provider identities must be simulated (SIM- subject, SIMULATED_PROVIDER evidence)')
+    if (l.simulated !== true || l.follower_snapshot.source !== 'SIMULATED_PROVIDER' || !/^SIM-/i.test(l.provider_subject_id)) err('simulated-provider', l.link_id, 'provider identities must be simulated (SIM- subject, SIMULATED_PROVIDER evidence)')
     if (!exampleUrl(l.canonical_url)) err('fixture-safety', l.link_id, `canonical_url must be an https .example address: ${l.canonical_url}`)
     if ((l.status === 'VERIFIED' && !l.verified_at) || (l.status === 'PENDING' && l.verified_at)) err('link-state', l.link_id, `${l.status} with verified_at=${l.verified_at}`)
   }
@@ -145,7 +145,7 @@ export function validateCreatorFixtures(fx: CreatorFixtures, mk: MarketplaceInpu
         if (clash) err('external-business', rid, `named like the registered Seller ${clash.seller_id}: no unregistered fallback for a registered Seller`)
       }
       if (!r.images.length) err('images', rid, 'at least one image')
-      if (r.images.some((im, i) => im.ordinal !== i + 1 || im.asset_id !== `CRA-${id}-${r.revision_no}-${im.ordinal}` || !im.alt.trim())) err('images', rid, 'images: ordinals 1..n, slot CRA-<promotion>-<revision>-<n>, alt text required')
+      if (r.images.some((im, i) => im.ordinal !== i + 1 || im.asset_id !== `${id}-IMG${String(im.ordinal).padStart(2, '0')}` || !im.alt.trim())) err('images', rid, 'images: ordinals 1..n, asset <promotion>-IMG<nn> (the founder asset id), alt text required')
       if (!exampleUrl(r.source.url) || !r.source.post_ref.startsWith('SIM-')) err('fixture-safety', rid, 'source post must be a simulated .example reference')
       if (r.status !== 'DRAFT' && !fx.social_links.some(l => l.creator_id === c.creator_id && l.provider === r.source.provider && l.status === 'VERIFIED')) err('provenance', rid, `source ${r.source.provider} is not a verified linked identity of the Creator`)
       const owns = reg && r.registered ? w.ownerAccounts(r.registered.seller_id).includes(c.account_id) : false
@@ -249,6 +249,10 @@ export function validateCreatorFixtures(fx: CreatorFixtures, mk: MarketplaceInpu
   }
 
   // ---- what the founder has not supplied ----
-  gap('creator-media', 'assets', `${fx.creators.length} Creator portraits and ${fx.promotion_revisions.reduce((n, r) => n + r.images.length, 0)} Promotion image slots are placeholders: no Creator photographs supplied`)
+  const notReady = fx.promotion_revisions.flatMap(r => r.images.filter(i => i.status !== 'READY').map(i => i.asset_id))
+  if (notReady.length) gap('creator-media', 'assets', `${notReady.length} Promotion image(s) are not READY (missing or invalid Creator photographs): their Promotions cannot be public`)
+
+  // ---- founder package extras ----
+  for (const n of fx.notifications ?? []) if (!creators.has(n.creator_id) || (n.promotion_id !== null && promos.get(n.promotion_id)?.creator_id !== n.creator_id)) err('notification', n.notification_id, 'notification of an unknown Creator or of a Promotion of another Creator')
   return out
 }

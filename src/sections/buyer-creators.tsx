@@ -24,7 +24,7 @@ import { BottomSheet, Header, IconButton, Placeholder, PostRow, ProductRow, Sect
 
 export const sellerName = (id: string) => LIVE_SELLERS[id as SellerId]?.name ?? 'Seller'
 const businessOf = (x: PublicPromotion) => (x.revision.registered ? sellerName(x.revision.registered.seller_id) : x.revision.external?.business_name ?? '')
-/** The Promotion's first image, or its labelled placeholder (no Creator photographs supplied yet: never a Seller photo, CRE-DATA-01). */
+/** The Promotion's first image, or its labelled placeholder (a missing file keeps the initials placeholder: never a Seller photo, CRE-DATA-01). */
 const firstImage = (x: PublicPromotion) => [...x.revision.images].sort((a, b) => a.ordinal - b.ordinal)[0]
 
 function LabelChip({ x }: { x: PublicPromotion }) {
@@ -39,7 +39,7 @@ export function PromotionCard({ x, onOpen, footer }: { x: PublicPromotion; onOpe
   return (
     <div data-promotion-card={x.promotion.promotion_id} className="min-w-0">
       <button type="button" onClick={onOpen} className="flex w-full gap-3 rounded-xl bg-surface-raised p-2 text-left">
-        <Placeholder label={img?.alt ?? x.revision.title} initialsOf={x.revision.title} photo={img ? creatorImageUrl(img.asset_id) ?? undefined : undefined} className="h-20 w-20 flex-shrink-0 rounded-lg" />
+        <Placeholder label={img?.alt ?? x.revision.title} initialsOf={x.revision.title} photo={img ? creatorImageUrl(img.asset_id, 'thumb') ?? undefined : undefined} className="h-20 w-20 flex-shrink-0 rounded-lg" />
         <span className="min-w-0 flex-1 py-1">
           <span className="text-[10px] font-semibold uppercase tracking-wider text-brand-text">Creator Promotion</span>
           <span className="mt-1 block break-words text-sm font-semibold">{x.revision.title}</span>
@@ -166,6 +166,7 @@ export function PromotionDetailView({ slug, at, liked, saved, onLike, onSave, on
   const store = useCreators()
   const x = store ? promotionBySlug(store.state, store.world, slug) : undefined
   const [photo, setPhoto] = useState(0)
+  const [failed, setFailed] = useState<string[]>([]) // photos whose file did not load: the caption then says so (labelled placeholder)
   const [outbound, setOutbound] = useState<{ action: OutboundAction; label: string; href: string | null; text: string } | null>(null)
   if (!x) return <><Header title="Promotion" onBack={onBack} /><UnavailableView onHome={onHome} onSearch={onSearch} /></>
   const images = [...x.revision.images].sort((a, b) => a.ordinal - b.ordinal)
@@ -177,8 +178,8 @@ export function PromotionDetailView({ slug, at, liked, saved, onLike, onSave, on
       <Header title="Promotion" onBack={onBack} />
       <div data-promotion-detail={x.promotion.public_slug} data-promotion-id={x.promotion.promotion_id} className="flex-1 overflow-y-auto">
         <div role="group" aria-roledescription="carousel" aria-label={`${x.revision.title}: photos`} className="relative">
-          <Placeholder label={shown.alt} initialsOf={x.revision.title} photo={creatorImageUrl(shown.asset_id) ?? undefined} className="aspect-[4/5] w-full text-3xl" />
-          <span className="absolute bottom-3 left-3 rounded-full bg-black/60 px-2 py-1 text-[10px] font-semibold text-white" data-photo-position>Photo {photo + 1} of {images.length}{creatorImageUrl(shown.asset_id) ? '' : ' · not supplied yet'}</span>
+          <Placeholder label={shown.alt} initialsOf={x.revision.title} photo={creatorImageUrl(shown.asset_id) ?? undefined} onFail={() => setFailed(f => (f.includes(shown.asset_id) ? f : [...f, shown.asset_id]))} className="aspect-[4/5] w-full text-3xl" />
+          <span className="absolute bottom-3 left-3 rounded-full bg-black/60 px-2 py-1 text-[10px] font-semibold text-white" data-photo-position>Photo {photo + 1} of {images.length}{creatorImageUrl(shown.asset_id) && !failed.includes(shown.asset_id) ? '' : ' · photo not available'}</span>
           {images.length > 1 && <div className="absolute bottom-2 right-2 flex gap-1">
             <IconButton dark label="Previous photo" onClick={() => setPhoto(p => (p + images.length - 1) % images.length)}>‹</IconButton>
             <IconButton dark label="Next photo" onClick={() => setPhoto(p => (p + 1) % images.length)}>›</IconButton>
