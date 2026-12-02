@@ -12,7 +12,7 @@ const publicNames = new Set(cat.products.filter(p => active.has(p.seller_id) && 
 // Names that exist ONLY on non-public records (DS-23's Products and the draft Products): they must never be found by a Buyer.
 const hiddenOnly = cat.products.filter(p => (!active.has(p.seller_id) || p.publication === 'DRAFT') && !publicNames.has(p.name)).map(p => p.name)
 const main = page => page.locator('main.app-main').innerText()
-const SECTIONS = ['00 Prototype Guide', '01 Foundations', '02 Components', '03 Company Website', '04 Seller Storefront', '05 Mobile — Buyer', '06 Mobile — Seller Companion', '07 Mobile — Courier', '08 Seller Console', '09 Operator Console', '10 ADULIS MASTER DEMO', '11 System States', '12 Adulis Web App']
+const SECTIONS = ['00 Prototype Guide', '01 Foundations', '02 Components', '03 Company Website', '04 Seller Storefront', '05 Mobile — Buyer', '06 Mobile — Seller Companion', '07 Mobile — Courier', '08 Seller Console', '09 Operator Console', '10 ADULIS MASTER DEMO', '11 System States'] // WEB-PARITY-01: the public browser Buyer has no sidebar entry (checked below through the Storefront logo)
 
 for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 }]) {
   await suite('marketplace-boot', viewport, async (page, t) => {
@@ -21,7 +21,7 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 
     await t.open()
     t.ck('the default boot is the marketplace dataset (no ?dataset=legacy in the address)', !page.url().includes('dataset=legacy'))
     const sections = await page.locator('nav[aria-label="Prototype sections"] button').evaluateAll(b => b.map(x => x.getAttribute('aria-label')))
-    t.eq('the shell offers all 13 sections (the 12 earlier ones plus 12 Adulis Web App, WEB-FIX-01)', sections.length, 13)
+    t.eq('the shell offers the 12 sections 00..11 (WEB-PARITY-01 removed the Adulis Web App entry)', sections.length, 12)
     t.ck('the default section is the Master Demo and it offers no historical flow, only a labelled pointer to ?dataset=legacy', await (async () => {
       const text = await main(page)
       return /dataset=legacy/.test(text) && /not offered on this dataset/i.test(text) && (await page.getByRole('button', { name: 'Start master demo' }).count()) === 0 && !LEGACY.test(text)
@@ -37,6 +37,10 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 
       // DEMO-002: the Operator Console and System States read the marketplace dataset now, so the historical-fixture note is gone and no historical identity may appear.
       if (/^09|^11/.test(label)) t.ck(`${label} reads the marketplace dataset: no historical-fixture note, no legacy Seller`, !/MARKETPLACE DATASET/.test(text) && !LEGACY.test(text))
     }
+    // WEB-PARITY-01: the public browser Buyer, entered from the Storefront's Adulis logo
+    await t.section('04 Seller Storefront'); await t.settle(400)
+    await page.locator('.storefront-phone').getByRole('button', { name: 'Adulis Home' }).click(); await t.settle(600)
+    t.ck('the public browser Buyer renders (Storefront logo) and names no legacy Seller', (await page.locator('[data-public-buyer]').count()) === 1 && (await main(page)).trim().length > 50 && !LEGACY.test(await main(page)))
 
     // Public Storefront: ACTIVE Sellers only.
     await t.section('04 Seller Storefront'); await t.settle(400)

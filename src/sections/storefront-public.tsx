@@ -100,18 +100,12 @@ function TopBar({ onBack, label, children }: { onBack: () => void; label: string
 type Tab = 'products' | 'scenes' | 'sellers'
 
 /** Search across the whole public marketplace: the Buyer's index and ranking, its query and category facets, with no Buyer state (no recent searches). */
-export function PublicSearch({ at, onBack, onProduct, onScene, onSeller, query: given, onQuery, onCollection }: {
-  at: Moment; onBack?: () => void
-  /** The Web App opens a collection as its own page (its address); without this the collection page opens here and Back returns to the landing. */
-  onCollection?: (id: string) => void
-  /** The Web App owns the query (in its address) and its own search box: give both and the screen shows no bar of its own. */
-  query?: string; onQuery?: (q: string) => void
+export function PublicSearch({ at, onBack, onProduct, onScene, onSeller }: {
+  at: Moment; onBack: () => void
   onProduct: (seller: SellerId, id: ProductId) => void; onScene: (seller: SellerId, id: ShoppablePostId) => void; onSeller: (id: SellerId) => void
 }) {
-  const [own, setOwn] = useState('')
+  const [query, setQuery] = useState('')
   const [view, setView] = useState<string | null>(null)
-  const query = given ?? own
-  const setQuery = (q: string) => (onQuery ? onQuery(q) : setOwn(q))
   const [tab, setTab] = useState<Tab>('products')
   const [filters, setFilters] = useState<ProductFilters>(NO_FILTERS)
   const index = searchIndex(at)
@@ -126,13 +120,13 @@ export function PublicSearch({ at, onBack, onProduct, onScene, onSeller, query: 
   const empty = (what: string) => <div role="status" style={{ padding: '24px 16px', textAlign: 'center', fontSize: 13, color: 'var(--color-text-muted)' }}>No {what} match “{query}”.</div>
   return (
     <div data-public-search style={{ flex: 1, display: 'flex', flexDirection: 'column', overflow: 'hidden' }}>
-      {!onQuery && onBack && <TopBar onBack={onBack} label="Back to the Storefront">
+      <TopBar onBack={onBack} label="Back to the Storefront">
         <input autoFocus aria-label="Search Adulis" type="search" value={query} onChange={e => { setQuery(e.target.value); setFilters(NO_FILTERS) }} placeholder="Search Products, Scenes, Sellers" style={{ flex: 1, minWidth: 0, border: 'none', borderRadius: 10, background: 'var(--color-surface-raised)', padding: '9px 12px', fontSize: 13, color: 'var(--color-text-primary)' }} />
-      </TopBar>}
+      </TopBar>
       {!active ? (!isLegacy ? (
         // DISCOVERY-001: editorial discovery for a visitor: the registry in its fixed order, no recent searches, no personalisation, nothing stored.
         view && resolveView(view, at) ? <EditorialContents at={at} viewId={view} backLabel="Back to Search" onBack={() => setView(null)} onProduct={id => onProduct(PRODUCTS[id].seller, id)} onScene={id => onScene(SHOPPABLE_POSTS[id].seller, id)} />
-          : <EditorialLanding at={at} viewer={null} onView={id => (onCollection ? onCollection(id) : setView(id))} onProduct={id => onProduct(PRODUCTS[id].seller, id)} onScene={id => onScene(SHOPPABLE_POSTS[id].seller, id)} />
+          : <EditorialLanding at={at} viewer={null} onView={setView} onProduct={id => onProduct(PRODUCTS[id].seller, id)} onScene={id => onScene(SHOPPABLE_POSTS[id].seller, id)} />
       ) : (
         <div style={{ padding: '24px 18px' }}>
           <h1 style={{ fontFamily: 'var(--font-display)', fontSize: 20, fontWeight: 700, margin: 0 }}>What are you looking for?</h1>

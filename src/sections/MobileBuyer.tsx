@@ -1,4 +1,4 @@
-import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react'
+import { createContext, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react'
 import { Button } from '../components/ui/Button'
 import { PhoneInput, SearchInput, Select, Textarea, TextInput } from '../components/ui/Input'
 import { BuyerChat } from './buyer-chat'
@@ -25,7 +25,9 @@ import { useStory, useStoryMoment } from '../StoryClock'
 import { useAuthoredBuyer, type AuthoredView } from './buyer-authored'
 import { NO_FILTERS, facets, searchProducts, searchScenes, searchSellers, type ProductDoc, type ProductFilters, type SceneDoc, type SellerDoc } from '../buyer-search'
 import { findTaxonomy } from '../demo-data/taxonomy'
-import { EditorialContents, EditorialLanding } from './editorial-discovery'
+import { EditorialContents, EditorialLanding, resolveView } from './editorial-discovery'
+import { InstallPrompt, PublicShareSheet, UnavailableView } from './storefront-public'
+import { buyerLink, installFromSignIn, installMessage, publicUrl, refinesPage, resolveWebRoute, type PublicLink } from '../public-web'
 import { MAX_OPENED, MAX_SEARCHES, orderedDiscounts, orderedFollowing, orderedLocallyMade, rankedForYou, searchTieBreak, type DiscoverySignals } from '../discovery/rank'
 import {
   BUYERS, BUYER_IDS, CHATBOTS, CHECKOUT_TESTS, CLAIMS, COLLECTIONS, COLLECTION_IDS, CONTEXT_GROUPS, CONVERSATIONS, CONVERSATION_IDS, COURIERS, DELETION_CONSEQUENCES, DELETION_REASONS, DEMO_CARTS, GENERAL_CONTEXT, GUEST_STATE,
@@ -43,7 +45,7 @@ import {
 } from '../demo-data'
 import { LIVE_POSTS as SHOPPABLE_POSTS, LIVE_PRODUCTS as PRODUCTS, LIVE_SELLERS as SELLERS, isUnpublishedSeeded, livePhoto, livePhotos, liveProductDetails, liveSceneMedia, liveScenePhoto, liveVariantRow } from '../demo-data/live'
 
-import { CHECKOUT_PREVIEW_NOTICE, SimulationGate, usePrototypeMode } from '../prototype-mode'
+import { CHECKOUT_PREVIEW_NOTICE, PrototypeModeProvider, SimulationGate, usePrototypeMode } from '../prototype-mode'
 
 type TabKey = 'home' | 'shop' | 'saved' | 'orders' | 'you'
 /** Buyer Home's discovery channels (rule 2.3, specification §7). For You is the FYP; the others aren't synonyms for it. */
@@ -58,6 +60,8 @@ type Screen =
   | 'qr-verifying' | 'qr-failed' | 'delivery-confirmed' | 'otp' | 'completed' | 'review'
   | 'claim-start' | 'claim-form' | 'claim-status' | 'chats' | 'conversation'
   | 'chatbot' | 'notifications' | 'you' | 'sign-in-phone' | 'sign-in-code' | 'cart-check' | 'authored' | 'settings'
+  /** WEB-PARITY-01: the public browser Buyer's "This page is not available" (a public address that names nothing public). */
+  | 'unavailable'
   | AccountScreen
 /** The You tab's account screens (refinement PR-006), each reached from its account menu. */
 type AccountScreen = 'following-list' | 'purchased-products' | 'edit-profile' | 'appearance' | 'notification-settings' | 'privacy-security' | 'help-support' | 'delete-account'
@@ -79,7 +83,7 @@ type Intent = { screen: Screen; tab?: TabKey; channel?: Channel; then?: 'checkou
  */
 type DiscoverySheet =
   | { kind: 'reviews'; product?: ProductId } | { kind: 'more'; channel?: Channel }
-  | { kind: 'product-reviews'; compose?: ReviewEntitlement } | { kind: 'product-more' } | { kind: 'share'; product?: ProductId }
+  | { kind: 'product-reviews'; compose?: ReviewEntitlement } | { kind: 'product-more' } | { kind: 'share'; product?: ProductId; seller?: SellerId }
 /**
  * A Review written or edited in this session (PR-005), for the entitlement it uses: transient, on top of DEMO_DATA's
  * Reviews, which never change. Editing replaces it; an entitlement never holds two.
@@ -380,9 +384,58 @@ export default function MobileBuyer({ demoTarget }: { demoTarget?: string }) {
   )
 }
 
-function BuyerApp({ demoTarget, buyerId, resume, onSwitchAccount }: { demoTarget?: string; buyerId: BuyerId; resume?: Screen; onSwitchAccount: (buyer: BuyerId, resume: Screen) => void }) {
+/**
+ * WEB-PARITY-01: the public browser presentation of THIS Buyer app (section `12-web-app`, entered from the Storefront's Adulis logo). One implementation,
+ * two contexts: the ordinary Mobile Buyer (phone frame, prototype controls) and the Public Browser Visitor rendered here. The visitor is always a Guest
+ * (Guest discovery, never a demo Buyer's state), sees the same screens in a centred column with no device frame, status bar or prototype control, always
+ * in the current MVP, and every account action opens a contextual "Install Adulis" prompt that changes nothing. Its route is the address (`?surface=web`,
+ * src/public-web.ts): the app opens on the link's screen and reports each move through `onNavigate`; App.tsx remounts it on browser Back/Forward.
+ */
+export function PublicBuyer({ link, onNavigate }: { link?: PublicLink; onNavigate: (link: PublicLink, replace?: boolean) => void }) {
+  return (
+    <PrototypeModeProvider value={PUBLIC_MODE}>
+      <BuyerCtx.Provider value={SURFACE_DEFAULTS.buyer}>
+        <BuyerApp buyerId={SURFACE_DEFAULTS.buyer} onSwitchAccount={() => {}} pub={{ link, navigate: onNavigate }} />
+      </BuyerCtx.Provider>
+    </PrototypeModeProvider>
+  )
+}
+const PUBLIC_MODE = { simulation: false, setSimulation: () => {} }
+/** True inside the public browser Buyer: screens word sign-in as Install Adulis and hide prototype-only affordances. */
+const PublicView = createContext(false)
+type PublicContext = { link?: PublicLink; navigate: (link: PublicLink, replace?: boolean) => void }
+
+/** Where a public address opens the Buyer app, after the visibility checks; 'unavailable' for anything not public (never a hint of what it named). */
+function publicStart(link: PublicLink | undefined, at: Moment): { screen: Screen; post?: ShoppablePostId; product?: ProductId; seller?: SellerId; pick?: ProductId; q?: string; collection?: string } {
+  const route = resolveWebRoute(link)
+  const none = { screen: 'unavailable' as Screen }
+  const publicSeller = (id?: string) => !!id && buyerVisibleSellers().includes(id as SellerId)
+  switch (route.kind) {
+    case 'home': return { screen: 'feed' }
+    case 'search': return { screen: 'search', q: route.q }
+    case 'collection': return resolveView(route.collection, at) ? { screen: 'search', collection: route.collection } : none
+    case 'seller': return publicSeller(route.seller) ? { screen: 'seller', seller: route.seller as SellerId } : none
+    case 'product': {
+      const id = route.product as ProductId
+      if (!Object.hasOwn(PRODUCTS, id) || !isBuyerVisibleAt(id, at) || (route.seller && route.seller !== PRODUCTS[id].seller)) return none
+      return { screen: 'product', product: id, seller: PRODUCTS[id].seller }
+    }
+    case 'scene': {
+      const id = route.scene as ShoppablePostId
+      if (!Object.hasOwn(SHOPPABLE_POSTS, id)) return none
+      const post = SHOPPABLE_POSTS[id]
+      if (!isBuyerVisiblePostAt(id, at) || !publicSeller(post.seller) || (route.seller && route.seller !== post.seller) || (route.product && !post.tags.includes(route.product as ProductId))) return none
+      return { screen: 'post', post: id, seller: post.seller, pick: route.product as ProductId | undefined }
+    }
+    default: return none
+  }
+}
+
+function BuyerApp({ demoTarget, buyerId, resume, onSwitchAccount, pub }: { demoTarget?: string; buyerId: BuyerId; resume?: Screen; onSwitchAccount: (buyer: BuyerId, resume: Screen) => void; pub?: PublicContext }) {
   const BUYER = buyerId
-  const initialScreen = (demoTarget && ['start', 'feed', 'post', 'product', 'seller', 'seller-shop', 'search', 'saved', 'collection', 'seller-cart', 'multi-cart', 'checkout-coordinator', 'seller-checkout', 'payment-transition', 'payment-processing', 'payment-success', 'payment-failed', 'payment-checking', 'orders', 'order-detail', 'delegated-recipient', 'qr-scanner', 'qr-camera', 'qr-verifying', 'delivery-confirmed', 'otp', 'completed', 'review', 'claim-start', 'claim-form', 'claim-status', 'chats', 'conversation', 'chatbot', 'notifications'].includes(demoTarget) ? demoTarget : resume ?? 'start') as Screen
+  const storyAt = useStory().moment
+  const [start] = useState(() => (pub ? publicStart(pub.link, storyAt) : null))
+  const initialScreen = start ? start.screen : (demoTarget &&['start', 'feed', 'post', 'product', 'seller', 'seller-shop', 'search', 'saved', 'collection', 'seller-cart', 'multi-cart', 'checkout-coordinator', 'seller-checkout', 'payment-transition', 'payment-processing', 'payment-success', 'payment-failed', 'payment-checking', 'orders', 'order-detail', 'delegated-recipient', 'qr-scanner', 'qr-camera', 'qr-verifying', 'delivery-confirmed', 'otp', 'completed', 'review', 'claim-start', 'claim-form', 'claim-status', 'chats', 'conversation', 'chatbot', 'notifications'].includes(demoTarget) ? demoTarget : resume ?? 'start') as Screen
   const initialTab: TabKey = initialScreen === 'orders' ? 'orders' : initialScreen === 'saved' ? 'saved' : initialScreen === 'search' ? 'shop' : initialScreen === 'you' ? 'you' : 'home'
   const [screen, setScreenState] = useState<Screen>(initialScreen)
   const [activeTab, setActiveTab] = useState<TabKey>(initialTab)
@@ -396,7 +449,8 @@ function BuyerApp({ demoTarget, buyerId, resume, onSwitchAccount }: { demoTarget
   const { simulation } = usePrototypeMode()
   const scope: 'mvp' | 'isolated' = simulation || demoTarget ? 'isolated' : 'mvp'
   // The public entry screen starts anonymous; every guided-flow step shows the signed-in Buyer (DEMO_DATA › Buyer).
-  const [auth, setAuth] = useState<Auth>(initialScreen === 'start' ? 'guest' : 'signed-in')
+  // WEB-PARITY-01: the public browser visitor is always a Guest (no sign-in exists there).
+  const [auth, setAuth] = useState<Auth>(pub || initialScreen === 'start' ? 'guest' : 'signed-in')
   const signedIn = auth === 'signed-in'
   // Where this Buyer is: delivery, Nearby and the chatbot's answers read it. A guest has none, so nothing is promised on their behalf.
   setActiveGeo(signedIn ? buyerGeo(BUYER) : null)
@@ -428,12 +482,15 @@ function BuyerApp({ demoTarget, buyerId, resume, onSwitchAccount }: { demoTarget
   const setToast = (message: string | null) => { setToastAction(null); setToastRaw(message) }
   // Where an opened post or Product returns to, and each channel's scroll position, so discovery picks up where it was.
   const [postFrom, setPostFrom] = useState<Screen>('feed')
-  const [productFrom, setProductFrom] = useState<Screen>('post')
+  // A public address that opens a Product directly has no Scene behind it: Back goes Home.
+  const [productFrom, setProductFrom] = useState<Screen>(pub ? 'feed' : 'post')
   const feedScroll = useRef<Partial<Record<Channel, number>>>({})
   const [searchTab, setSearchTab] = useState<SearchTab>('top')
-  const [query, setQuery] = useState('')
+  const [query, setQuery] = useState(start?.q ?? '')
   // DISCOVERY-001: the editorial collection or category page open under Search (kept while a Product or Scene opened from it is open, so Back returns to it).
-  const [editorialView, setEditorialView] = useState<string | null>(null)
+  const [editorialView, setEditorialView] = useState<string | null>(start?.collection ?? null)
+  // WEB-PARITY-01: the public Install prompt (its sentence) and the public link Share sheet; neither exists in the ordinary Buyer.
+  const [install, setInstall] = useState<string | null>(null)
   const [addedToCart, setAddedToCart] = useState<{ product: ProductId; options: readonly string[]; quantity: number } | null>(null)
   const [reportOpen, setReportOpen] = useState(false)
   // What Report reports: the selected Scene, or the selected Product (Product More, PR-005).
@@ -451,7 +508,7 @@ function BuyerApp({ demoTarget, buyerId, resume, onSwitchAccount }: { demoTarget
   const [liked, setLiked] = listOf<ShoppablePostId>('liked')
   const followChanges: Partial<Record<SellerId, boolean>> = stored.follows ?? {}
   const [hiddenScenes, setHiddenScenes] = listOf<ShoppablePostId>('hiddenScenes')
-  const [sceneProduct, setSceneProduct] = useState<ProductId | null>(null)
+  const [sceneProduct, setSceneProduct] = useState<ProductId | null>(start?.pick ?? null)
   // The You tab's account controls (PR-006), all this session's own state: whether the account menu is open; Maya's
   // profile edits (DEMO_DATA's Buyer record never changes); her notification choices; the purchase a Buy Again started
   // from; and where Delete Account and Chats go back to.
@@ -476,9 +533,9 @@ function BuyerApp({ demoTarget, buyerId, resume, onSwitchAccount }: { demoTarget
   const [authoredFrom, setAuthoredFrom] = useState<Screen>('feed')
   // FIX-004: an authored Product or Scene opens the same screens as a seeded one.
   const openAuthored = (view: AuthoredView) => { setStorySeller(null); setDiscoverySheet(null); if (view.kind === 'product') openProduct(view.id as ProductId); else openPost(view.id as ShoppablePostId) }
-  const [postId, setPostId] = useState<ShoppablePostId>(focus?.post ?? SURFACE_DEFAULTS.post)
-  const [productId, setProductId] = useState<ProductId>(focus?.product ?? SURFACE_DEFAULTS.product)
-  const [sellerId, setSellerId] = useState<SellerId>(SHOPPABLE_POSTS[focus?.post ?? SURFACE_DEFAULTS.post].seller)
+  const [postId, setPostId] = useState<ShoppablePostId>(start?.post ?? focus?.post ?? SURFACE_DEFAULTS.post)
+  const [productId, setProductId] = useState<ProductId>(start?.product ?? focus?.product ?? SURFACE_DEFAULTS.product)
+  const [sellerId, setSellerId] = useState<SellerId>(start?.seller ?? SHOPPABLE_POSTS[focus?.post ?? SURFACE_DEFAULTS.post].seller)
   // The Seller profile's tab: Scenes when a Seller is opened (PR-002); kept while its Scenes, Products or chat are open.
   const [sellerTab, setSellerTab] = useState<SellerTab>(initialScreen === 'seller-shop' ? 'products' : 'scenes')
   const [orderId, setOrderId] = useState<OrderId>(focus?.order ?? SURFACE_DEFAULTS.order)
@@ -588,8 +645,9 @@ function BuyerApp({ demoTarget, buyerId, resume, onSwitchAccount }: { demoTarget
   const openCode = (from: Screen) => { setCodeFrom(from); setScreen('otp') }
 
   // Account-bound actions ask a guest to sign in instead of acting (rules 3.5, 3.7, 3.9); a signed-in Buyer just acts.
-  const requireSignIn = (title: string, next: Intent, act: () => void) => (signedIn ? act() : setSignInPrompt({ title, intent: next }))
-  const startSignIn = (next: Intent) => { setSignInPrompt(null); setIntent(next); setSignInFrom(screen); setPhone(''); setCode(''); setScreen('sign-in-phone') }
+  // WEB-PARITY-01: in the public browser there is no account to sign in to: the same request opens the Install prompt, worded from the same sentence, and nothing happens.
+  const requireSignIn = (title: string, next: Intent, act: () => void) => (signedIn ? act() : pub ? setInstall(installFromSignIn(title)) : setSignInPrompt({ title, intent: next }))
+  const startSignIn = (next: Intent, publicMessage = 'Install Adulis to use your account') => { if (pub) return setInstall(publicMessage); setSignInPrompt(null); setIntent(next); setSignInFrom(screen); setPhone(''); setCode(''); setScreen('sign-in-phone') }
   // Once a test run's availability race has happened (WO-006 requirement 24), its Product can't be bought in that run.
   // DEMO_DATA's Product, and every other run, keep their canonical availability.
   const raced = run?.raced ? run.test.race : undefined
@@ -939,6 +997,9 @@ function BuyerApp({ demoTarget, buyerId, resume, onSwitchAccount }: { demoTarget
   }
 
   const goTab = (key: TabKey) => {
+    // Public browser: Saved, Orders and You hold an account's own data, so their tab asks to install Adulis (the guest gate's own sentence) and stays put.
+    const gated = pub && signInGate(({ home: 'feed', shop: 'search', saved: 'saved', orders: 'orders', you: 'you' } as const)[key])
+    if (gated) return setInstall(installFromSignIn(gated.message))
     setGateFrom('feed')
     if (key === 'home' && activeTab !== 'home') setFeedEpoch(e => e + 1)
     setActiveTab(key)
@@ -955,6 +1016,7 @@ function BuyerApp({ demoTarget, buyerId, resume, onSwitchAccount }: { demoTarget
   // the on-screen Back, and on a tab other than Home it returns to Home. There is no router and no browser history.
   const frame = useRef<HTMLDivElement>(null)
   const deviceBack = () => {
+    if (install) return setInstall(null)
     if (storySeller) return setStorySeller(null)
     if (signInPrompt) return setSignInPrompt(null)
     if (collectionSheet) return setCollectionSheet(null)
@@ -968,28 +1030,37 @@ function BuyerApp({ demoTarget, buyerId, resume, onSwitchAccount }: { demoTarget
   const deviceBackRef = useRef(deviceBack)
   deviceBackRef.current = deviceBack
   useEffect(() => {
+    if (pub) return // in a real browser these keys are the browser's own Back (the address history)
     const onKey = (event: KeyboardEvent) => {
       if (event.key === 'GoBack' || event.key === 'BrowserBack' || (event.altKey && event.key === 'ArrowLeft')) { event.preventDefault(); deviceBackRef.current() }
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [])
+  }, [pub])
+  // WEB-PARITY-01: the public address follows the Buyer app's own state. The first report rewrites the opening address (normalising it); a later move adds a
+  // history entry, except a refinement of the same page (typing in Search, choosing a Product in the same Scene), which rewrites it.
+  const reported = useRef<{ first: boolean; last: PublicLink | null }>({ first: true, last: null })
+  const place = pub ? buyerLink({ screen, scene: postId, seller: screen === 'post' ? SHOPPABLE_POSTS[postId]?.seller : screen === 'product' ? PRODUCTS[productId]?.seller : sellerId, product: productId, pick: sceneProduct, q: query, collection: editorialView }) : null
+  const placeKey = place ? JSON.stringify(place) : ''
+  useEffect(() => {
+    if (!pub) return
+    const was = reported.current
+    const first = was.first
+    was.first = false
+    if (!place || (was.last && JSON.stringify(was.last) === placeKey)) return
+    const prev = was.last
+    was.last = place
+    pub.navigate(place, first || (!!prev && refinesPage(prev, place)))
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [placeKey])
   const gate = signedIn ? null : signInGate(screen)
   const shown: Screen | 'gated' | 'simulation-only' = gate ? 'gated' : !simulation && SIMULATION_SCREENS.includes(screen) ? 'simulation-only' : screen
 
-  return (
-    <PhoneFrame
-      label={`05 — MOBILE BUYER · ${signedIn ? shortName(BUYERS[BUYER].name).toUpperCase() : 'GUEST'}`}
-      clock={formatClockShort(at.at)}
-      toolbar={
-        <PrototypeSignInSwitch signedIn={signedIn} onGuest={toGuest} onSignedIn={switchSignedIn} account={signedIn ? BUYER : 'guest'} onAccount={chooseAccount}>
-          <CheckoutTestControl active={run?.test ?? null} onLoad={loadTest} onReset={resetTest} />
-        </PrototypeSignInSwitch>
-      }
-    >
+  const body = (
       <div ref={frame} className="relative flex flex-1 flex-col overflow-hidden">
         {run && <TestRunBanner label={run.test.label} />}
-        {gate && <SignInRequired title={gate.title} message={gate.message} onSignIn={() => startSignIn({ screen, tab: activeTab, then: gate.then })} />}
+        {gate && <SignInRequired title={gate.title} message={gate.message} onSignIn={() => startSignIn({ screen, tab: activeTab, then: gate.then }, installFromSignIn(gate.message))} />}
+        {shown === 'unavailable' && <UnavailableView onHome={() => goTab('home')} onSearch={() => goTab('shop')} />}
         {shown === 'start' && <AppStart onExplore={() => { setAuth('guest'); setActiveTab('home'); setScreen('feed') }} onSignIn={() => startSignIn({ screen: 'feed', tab: 'home' })} />}
         {shown === 'sign-in-phone' && <SignInPhone phone={phone} setPhone={setPhone} onBack={() => setScreen(signInFrom)} onContinue={() => setScreen('sign-in-code')} />}
         {shown === 'sign-in-code' && <SignInCode phone={phone} code={code} setCode={setCode} onBack={() => setScreen('sign-in-phone')} onVerify={signIn} />}
@@ -1013,8 +1084,8 @@ function BuyerApp({ demoTarget, buyerId, resume, onSwitchAccount }: { demoTarget
             isLiked={post => signedIn && liked.includes(post)}
             scroll={feedScroll.current}
             onScrolled={(scrolled, top) => { feedScroll.current[scrolled] = top }}
-            onSignIn={() => startSignIn({ screen: 'feed', tab: 'home', channel })}
-            onSignInFollowing={() => startSignIn({ screen: 'feed', tab: 'home', channel: 'following' })}
+            onSignIn={() => startSignIn({ screen: 'feed', tab: 'home', channel }, 'Install Adulis to save')}
+            onSignInFollowing={() => startSignIn({ screen: 'feed', tab: 'home', channel: 'following' }, 'Install Adulis to see Scenes from Sellers you follow')}
             onNotifications={() => { setNotificationsFrom('feed'); requireSignIn('Sign in to see notifications', { screen: 'notifications' }, () => setScreen('notifications')) }}
             onSearch={() => { setScreen('search'); setActiveTab('shop') }}
             onPost={openPost}
@@ -1062,7 +1133,8 @@ function BuyerApp({ demoTarget, buyerId, resume, onSwitchAccount }: { demoTarget
             onReviews={() => setDiscoverySheet({ kind: 'product-reviews' })}
             onMore={() => setDiscoverySheet({ kind: 'product-more' })}
             // Order enters the existing ordering flow: the chosen variant goes to the Seller's Cart, then Checkout (PR-005).
-            onOrder={(options, quantity) => { addToCart({ product: productId, options, quantity }); setAddedToCart({ product: productId, options, quantity }) }}
+            // Public browser: no Cart and no checkout there; the Order button asks to install Adulis and adds nothing.
+            onOrder={(options, quantity) => { if (pub) return setInstall(installMessage('cart', 'this Product')); addToCart({ product: productId, options, quantity }); setAddedToCart({ product: productId, options, quantity }) }}
             // Ask Seller opens the Buyer's one conversation with the Seller, its composer on this Product (WO-005, PR-005);
             // a Seller with a chatbot answers there first (Flow L). A guest signs in first and then arrives there.
             onAskSeller={() => {
@@ -1088,6 +1160,7 @@ function BuyerApp({ demoTarget, buyerId, resume, onSwitchAccount }: { demoTarget
               setChat({ seller: sellerId, context: GENERAL_CONTEXT, from: shown })
               requireSignIn('Sign in to chat with sellers', { screen: 'conversation' }, () => setScreen('conversation'))
             }}
+            onShare={() => setDiscoverySheet({ kind: 'share', seller: sellerId })}
             onBack={() => goBack(sellerFrom)}
             onSearch={() => setScreen('search')}
             onPost={openPost}
@@ -1271,7 +1344,15 @@ function BuyerApp({ demoTarget, buyerId, resume, onSwitchAccount }: { demoTarget
             onReport={() => { setDiscoverySheet(null); report(postId, { screen, tab: activeTab, channel: discoverySheet.channel }) }}
           />
         )}
-        {discoverySheet?.kind === 'share' && (discoverySheet.product
+        {/* Public browser: Share is the public link of the Scene or Product (copy, or the device's own share sheet). */}
+        {pub && discoverySheet?.kind === 'share' && (() => {
+          const { product, seller } = discoverySheet
+          const link: PublicLink = seller ? { surface: 'web', view: 'seller', seller } : product ? { surface: 'web', view: 'product', seller: PRODUCTS[product].seller, product } : { surface: 'web', view: 'scene', seller: SHOPPABLE_POSTS[postId].seller, scene: postId }
+          return <PublicShareSheet title={seller ? SELLERS[seller].name : product ? PRODUCTS[product].name : SHOPPABLE_POSTS[postId].title} url={publicUrl(link, location)} onClose={() => setDiscoverySheet(null)} />
+        })()}
+        {!pub && discoverySheet?.kind === 'share' && (discoverySheet.seller
+          ? <ShareSheet title={SELLERS[discoverySheet.seller].name} sellerId={discoverySheet.seller} onClose={() => setDiscoverySheet(null)} />
+          : discoverySheet.product
           ? <ShareSheet title={PRODUCTS[discoverySheet.product].name} sellerId={PRODUCTS[discoverySheet.product].seller} onClose={() => setDiscoverySheet(null)} />
           : <ShareSheet title={SHOPPABLE_POSTS[postId].title} sellerId={SHOPPABLE_POSTS[postId].seller} onClose={() => setDiscoverySheet(null)} />)}
         <Toast message={toast} action={toastAction?.label} onAction={() => { toastAction?.run(); setToastRaw(null); setToastAction(null) }} />
@@ -1305,7 +1386,30 @@ function BuyerApp({ demoTarget, buyerId, resume, onSwitchAccount }: { demoTarget
           )
         })()}
         {signInPrompt && <SignInSheet title={signInPrompt.title} onSignIn={() => startSignIn(signInPrompt.intent)} onClose={() => setSignInPrompt(null)} />}
+        {install !== null && <InstallPrompt message={install} onClose={() => setInstall(null)} />}
       </div>
+  )
+
+  // WEB-PARITY-01: the same app in a centred browser column (the phone's content width on a phone, up to 480 px on a wide screen), with no device frame,
+  // status bar or prototype control. `buyer-public` shares the phone app's touch-size rules in index.css.
+  if (pub) return (
+    <PublicView.Provider value={true}>
+      <div className="buyer-public-stage flex h-full justify-center bg-background" data-public-buyer data-public-screen={shown}>
+        <div className="buyer-public relative flex h-full w-full max-w-[480px] flex-col overflow-hidden bg-surface shadow-[0_0_0_1px_var(--color-border)]">{body}</div>
+      </div>
+    </PublicView.Provider>
+  )
+  return (
+    <PhoneFrame
+      label={`05 — MOBILE BUYER · ${signedIn ? shortName(BUYERS[BUYER].name).toUpperCase() : 'GUEST'}`}
+      clock={formatClockShort(at.at)}
+      toolbar={
+        <PrototypeSignInSwitch signedIn={signedIn} onGuest={toGuest} onSignedIn={switchSignedIn} account={signedIn ? BUYER : 'guest'} onAccount={chooseAccount}>
+          <CheckoutTestControl active={run?.test ?? null} onLoad={loadTest} onReset={resetTest} />
+        </PrototypeSignInSwitch>
+      }
+    >
+      {body}
     </PhoneFrame>
   )
 }
@@ -2234,10 +2338,11 @@ function Header({ title, onBack, onSearch, trailing }: {
 }
 
 function GuestStrip({ onSignIn }: { onSignIn: () => void }) {
+  const pub = useContext(PublicView)
   return (
     <div className="flex items-center justify-between bg-brand-muted px-4 py-2 text-xs text-brand-dark">
       <span>Browsing as guest</span>
-      <button onClick={onSignIn} className="font-semibold">Sign in to save</button>
+      <button onClick={onSignIn} className="font-semibold">{pub ? 'Install Adulis to save' : 'Sign in to save'}</button>
     </div>
   )
 }
@@ -2264,6 +2369,7 @@ function Home({ at, guest, signals, channel, onChannel, area, areaChosen, onArea
   authoredScenes: ReturnType<typeof useAuthoredBuyer>['scenes']; onAuthoredScene: (id: string) => void
 }) {
   const BUYER = useBuyer()
+  const pub = useContext(PublicView)
   // Each channel shows its own canonical list (DEMO_DATA › Buyer Home channels); no screen computes its own. A guest sees
   // the Guest/default discovery ranking: the same records, in the same order, never described as Maya's personal feed.
   // Following is the canonical list for the Sellers Maya still follows, then the public Scenes of any Seller she
@@ -2330,7 +2436,9 @@ function Home({ at, guest, signals, channel, onChannel, area, areaChosen, onArea
               <Skeleton height={112} radius="var(--radius-xl)" />
             </div>
           )}
-          {channel === 'following' && guest && <ChannelMessage message="Sign in to see Scenes from Sellers you follow." action="Sign in / Create account" onAction={onSignInFollowing} />}
+          {channel === 'following' && guest && (pub
+            ? <ChannelMessage message="Install Adulis to see Scenes from Sellers you follow." action="Install Adulis" onAction={onSignInFollowing} />
+            : <ChannelMessage message="Sign in to see Scenes from Sellers you follow." action="Sign in / Create account" onAction={onSignInFollowing} />)}
           {products && (
             <div className="px-3 py-4">
               <p className="mb-3 text-xs text-text-muted">{channel === 'discounts' ? 'Active discounts, the largest first.' : 'Products their Sellers mark as locally made.'}</p>
@@ -2757,7 +2865,7 @@ export function SceneExplorer({ postId, at, selected, onSelect, onBack, onSeller
           )
         })}
       </div>
-      {/* FR-027: Chat and Reviews together, one compact row on the photograph's lower edge, above the tagged Products. The Storefront and Web App (read-only) give neither, so no row. */}
+      {/* FR-027: Chat and Reviews together, one compact row on the photograph's lower edge, above the tagged Products. The Storefront (read-only) gives neither, so no row; the public browser Buyer is this app and keeps it (Chat asks to install). */}
       {(onChat || onReviews) && (
         <div data-explore-actions className="flex flex-shrink-0 items-center gap-2 border-t border-border bg-surface px-3 py-1.5 text-xs font-semibold">
           {onChat && <button onClick={onChat} style={ON_PHOTO} className="flex items-center gap-1.5 rounded-full border border-border-strong px-3 py-1.5 text-text-primary"><ChatBubbleIcon /> Chat</button>}
@@ -3298,13 +3406,13 @@ const SELLER_TABS: { key: SellerTab; label: string }[] = [
 
 /** The Seller profile (PR-002): the same Seller identity as its public Storefront, from the same records: its public
  * Scenes, its Products, its Seller Reviews and its About facts. */
-function SellerProfile({ sellerId, at, following, sellerReviews, tab, onTab, onFollow, onMessage, onBack, onSearch, onPost, onProduct }: {
+function SellerProfile({ sellerId, at, following, sellerReviews, tab, onTab, onFollow, onMessage, onShare, onBack, onSearch, onPost, onProduct }: {
   sellerId: SellerId; at: Moment; tab: SellerTab; onTab: (tab: SellerTab) => void
   /** Whether Maya follows this Seller: the app's one follow state (PR-004). A guest follows no one. */
   following: boolean
   /** Its Seller Reviews as every Reviews view in the app shows them, this session's included (PR-005). */
   sellerReviews: readonly ShownReview[]
-  onFollow: () => void; onMessage: () => void; onBack: () => void; onSearch: () => void
+  onFollow: () => void; onMessage: () => void; onShare: () => void; onBack: () => void; onSearch: () => void
   onPost: (id: ShoppablePostId) => void; onProduct: (id: ProductId) => void
 }) {
   const seller = SELLERS[sellerId]
@@ -3314,7 +3422,7 @@ function SellerProfile({ sellerId, at, following, sellerReviews, tab, onTab, onF
   const products = liveSellerProductsAt(sellerId, at)
   return (
     <>
-      <Header title="Seller" onBack={onBack} onSearch={onSearch} trailing={<IconButton label="Share"><ShareIcon /></IconButton>} />
+      <Header title="Seller" onBack={onBack} onSearch={onSearch} trailing={<IconButton label="Share" onClick={onShare}><ShareIcon /></IconButton>} />
       <div className="flex-1 overflow-y-auto">
         <div className="px-5 pt-5">
           <div className="flex items-center gap-4">
@@ -3492,7 +3600,8 @@ function Search({ at, recent, viewer, view, onView, onRemoveRecent, onClearRecen
   const active = query.trim().length > 0
   const index = searchIndex(at)
   // The Buyer's points only break ties between equally relevant results; a typed query's relevance order is never overridden.
-  const zeroQuery = BUYERS[useBuyer()].zeroResultQuery
+  // The zero-results preview is a prototype affordance: never in the public browser.
+  const zeroQuery = useContext(PublicView) ? undefined : BUYERS[useBuyer()].zeroResultQuery
   const tie = searchTieBreak(at, viewer)
   const matched = searchProducts(index.products, query, NO_FILTERS, tie?.product)
   const products = searchProducts(index.products, query, filters, tie?.product)
@@ -3576,13 +3685,14 @@ function SearchLanding({ recent, onQuery }: { recent: readonly string[]; onQuery
   const BUYER = useBuyer()
   // DEMO_DATA defines no browse categories, so the category tiles aren't shown. Recent searches are the signed-in Buyer's own.
   const buyer = BUYERS[BUYER]
+  const pub = useContext(PublicView) // the zero-results preview is a prototype affordance
   return (
     <div className="flex-1 overflow-y-auto p-5">
       <div className="font-display text-2xl font-semibold">What are you looking for?</div>
       <p className="mt-1 text-sm text-text-muted">Search intentionally across Products, Posts and Sellers.</p>
       {recent.length > 0 && <SectionLabel>Recent</SectionLabel>}
       {recent.map(q => <button key={q} onClick={() => onQuery(q)} className="flex w-full items-center justify-between border-b border-border py-3 text-sm"><span>↗ &nbsp;{q}</span><span className="text-text-muted">×</span></button>)}
-      <button onClick={() => onQuery(buyer.zeroResultQuery ?? '')} className="mt-6 text-xs font-semibold text-text-muted underline">Preview zero-results example</button>
+      {!pub && <button onClick={() => onQuery(buyer.zeroResultQuery ?? '')} className="mt-6 text-xs font-semibold text-text-muted underline">Preview zero-results example</button>}
     </div>
   )
 }

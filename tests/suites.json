@@ -40,7 +40,6 @@
   "comp003.test.mjs": { "runs": 2, "dataset": "marketplace" },
   "web002.test.mjs": { "runs": 2, "dataset": "marketplace" },
   "web003.test.mjs": { "runs": 2, "dataset": "marketplace" },
-  "webfix01.test.mjs": { "runs": 2, "dataset": "marketplace" },
   "design001.test.mjs": { "runs": 2, "dataset": "marketplace" },
   "design002.test.mjs": { "runs": 2, "dataset": "marketplace" },
   "op-marketplace.test.mjs": { "runs": 2, "dataset": "marketplace" },
@@ -68,5 +67,6 @@
   "buyerfix08.test.mjs": { "runs": 2, "dataset": "marketplace" },
   "compfix01.test.mjs": { "runs": 2, "dataset": "marketplace" },
   "courierfix01.test.mjs": { "runs": 2, "dataset": "marketplace" },
-  "reviews001.test.mjs": { "runs": 2, "dataset": "marketplace" }
+  "reviews001.test.mjs": { "runs": 2, "dataset": "marketplace" },
+  "webparity01.test.mjs": { "runs": 2, "dataset": "marketplace" }
 }

@@ -7,7 +7,8 @@ import { suite } from './harness.mjs'
 import { web, cat, P, S, SC, publicSellers, publicScenes, publishedProducts, hiddenScenes, draftProducts, money } from './web-helpers.mjs'
 
 const HOME_TEXT = /Discover products through the way people actually like to see them used/
-const WEB_HOME = /Discover on Adulis/
+// INTENTIONALLY UPDATED by WEB-PARITY-01 (Batch 29A): the public Home is now the Mobile Buyer app's own Guest Home (public context), not the independent Web App page.
+const WEB_HOME = /For You[\s\S]*Browsing as guest/
 const FAKE = /app store|google play|play store|apple|download|installing|progress|get adulis|redirecting|opening adulis/i
 const BUYER = 'BY-02'
 
@@ -34,7 +35,7 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 
     // ---- 1. The logo opens Adulis Home ----
     t.ck('the Storefront header has the Adulis logo as a button named "Adulis Home"', await sf().getByRole('button', { name: 'Adulis Home' }).count() === 1)
     await click(sf().getByRole('button', { name: 'Adulis Home' }), 500)
-    t.ck('clicking it opens the public Adulis Web App Home, not the Company Website (WEB-FIX-01)', (await page.locator('main.app-main').getAttribute('data-section')) === '12-web-app' && WEB_HOME.test(await page.locator('main.app-main').innerText()) && !HOME_TEXT.test(await page.locator('main.app-main').innerText()))
+    t.ck('clicking it opens the public browser Buyer Home, not the Company Website (WEB-FIX-01, WEB-PARITY-01)', (await page.locator('main.app-main').getAttribute('data-section')) === '12-web-app' && WEB_HOME.test(await page.locator('main.app-main').innerText()) && !HOME_TEXT.test(await page.locator('main.app-main').innerText()))
     t.ck('no Storefront or private surface is left open behind it', await page.locator('.storefront-phone').count() === 0)
     await w.openStorefront()
 
@@ -218,7 +219,7 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 
     t.ck('from "not available", Search Adulis opens public Search', await sf().locator('[data-public-search]').count() === 1)
     await t.open('?surface=storefront&seller=DS-23'); await w.settle(400)
     await click(sf().getByRole('button', { name: 'Adulis Home' }), 400)
-    t.ck('from "not available", Adulis Home opens the Adulis Web App Home', WEB_HOME.test(await page.locator('main.app-main').innerText()))
+    t.ck('from "not available", Adulis Home opens the public browser Buyer Home', WEB_HOME.test(await page.locator('main.app-main').innerText()))
     await t.open('?surface=home'); await w.settle(400)
     t.ck('?surface=home opens Adulis Home', (await page.locator('main.app-main').getAttribute('data-section')) === '03-website' && HOME_TEXT.test(await page.locator('main.app-main').innerText()))
     await page.evaluate(() => sessionStorage.removeItem('adulis.selected-seller.v1:marketplace'))

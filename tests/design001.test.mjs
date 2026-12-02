@@ -15,7 +15,7 @@ import { mkdirSync } from 'node:fs'
 
 const OUT = process.env.TEST_EVIDENCE || 'tests/results/evidence/design001'
 mkdirSync(OUT, { recursive: true })
-const SECTIONS = ['00 Prototype Guide', '01 Foundations', '02 Components', '03 Company Website', '04 Seller Storefront', '05 Mobile — Buyer', '06 Mobile — Seller Companion', '07 Mobile — Courier', '08 Seller Console', '09 Operator Console', '10 ADULIS MASTER DEMO', '11 System States', '12 Adulis Web App']
+const SECTIONS = ['00 Prototype Guide', '01 Foundations', '02 Components', '03 Company Website', '04 Seller Storefront', '05 Mobile — Buyer', '06 Mobile — Seller Companion', '07 Mobile — Courier', '08 Seller Console', '09 Operator Console', '10 ADULIS MASTER DEMO', '11 System States'] // WEB-PARITY-01: no Web App entry; the public browser Buyer is a stop of its own below
 const slug = s => s.replace(/[^A-Za-z0-9]+/g, '-').replace(/^-|-$/g, '').toLowerCase()
 
 // Runs in the page. Returns { fingerprint, samples, lime }.
@@ -87,6 +87,7 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 
     const w = viewport.width
     const root = name => page.evaluate(n => getComputedStyle(document.documentElement).getPropertyValue(n).trim(), name)
     const stops = [...SECTIONS.map(label => ({ label, run: () => t.section(label) })),
+      { label: '12 public browser Buyer (Storefront logo)', run: async () => { await t.section('04 Seller Storefront'); await page.locator('.storefront-phone').getByRole('button', { name: 'Adulis Home' }).click(); await t.settle(600) } },
       { label: '05 Mobile — Buyer · Home (guest)', run: async () => { await t.section('05 Mobile — Buyer'); await page.getByRole('button', { name: 'Explore as guest' }).click(); await t.settle(600) } }]
     const visit = async stop => { await stop.run(); await t.settle(500); return page.evaluate(measure) }
     const choose = async name => {

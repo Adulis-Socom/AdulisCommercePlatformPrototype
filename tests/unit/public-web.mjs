@@ -1,5 +1,5 @@
 // WEB-002: the pure public-link rules (no browser). `node tests/unit/public-web.mjs`
-import { parsePublicLink, publicUrl, installMessage, resolveWebRoute } from '../../src/public-web.ts'
+import { parsePublicLink, publicUrl, installMessage, resolveWebRoute, buyerLink, refinesPage, installFromSignIn } from '../../src/public-web.ts'
 
 let pass = 0, fail = 0
 const ck = (label, ok, detail) => { console.log(`${ok ? 'PASS' : 'FAIL'} ${label}${ok ? '' : ' — ' + JSON.stringify(detail)?.slice(0, 300)}`); ok ? pass++ : fail++ }
@@ -46,6 +46,23 @@ ck('a Web App link is built in a fixed order', webUrl === 'https://demo.example/
 ck('Web App links round-trip (Home, Search, Scene, Product, Seller)', [{ surface: 'web', view: 'home' }, { surface: 'web', view: 'search', q: 'red dress & shoes' }, { surface: 'web', view: 'scene', seller: 'DS-02', scene: 'DS-02-S03' }, { surface: 'web', view: 'product', seller: 'DS-01', product: 'DS-01-P01' }, { surface: 'web', view: 'seller', seller: 'DS-12' }].every(l => JSON.stringify(Object.entries(parsePublicLink(new URL(publicUrl(l, here)).search)).sort()) === JSON.stringify(Object.entries(l).sort())))
 ck('the dataset is kept on a Web App link', publicUrl({ surface: 'web', view: 'home' }, { ...here, search: '?dataset=legacy&surface=web' }) === 'https://demo.example/?dataset=legacy&surface=web&view=home')
 ck('Install message for opening an account page', installMessage('open', 'your Cart') === 'Install Adulis to open your Cart' && installMessage('open', 'your notifications') === 'Install Adulis to open your notifications')
+
+// WEB-PARITY-01: the public browser Buyer's address follows the Buyer app's own state
+const J = x => JSON.stringify(x)
+ck('Buyer feed -> Home', J(buyerLink({ screen: 'feed' })) === '{"surface":"web","view":"home"}')
+ck('Buyer search with a query -> Search q (trimmed, capped at 80)', J(buyerLink({ screen: 'search', q: '  dress ' })) === '{"surface":"web","view":"search","q":"dress"}' && buyerLink({ screen: 'search', q: 'y'.repeat(120) }).q.length === 80)
+ck('Buyer search with an editorial page and no query -> the collection page; the query wins over the page', J(buyerLink({ screen: 'search', q: '', collection: 'ADCOL-07' })) === '{"surface":"web","view":"collection","collection":"ADCOL-07"}' && buyerLink({ screen: 'search', q: 'x', collection: 'ADCOL-07' }).view === 'search')
+ck('Buyer search with neither -> empty Search', J(buyerLink({ screen: 'search', q: ' ', collection: null })) === '{"surface":"web","view":"search"}')
+ck('Buyer Scene -> scene with Seller, and the selected Product only when one is selected', J(buyerLink({ screen: 'post', scene: 'DS-02-S03', seller: 'DS-02', pick: null })) === '{"surface":"web","view":"scene","seller":"DS-02","scene":"DS-02-S03"}' && buyerLink({ screen: 'post', scene: 'DS-02-S03', seller: 'DS-02', pick: 'DS-02-P02' }).product === 'DS-02-P02')
+ck('Buyer Product -> product with its Seller', J(buyerLink({ screen: 'product', product: 'DS-01-P01', seller: 'DS-01' })) === '{"surface":"web","view":"product","seller":"DS-01","product":"DS-01-P01"}')
+ck('Buyer Seller profile (either tab) -> seller', buyerLink({ screen: 'seller', seller: 'DS-12' }).view === 'seller' && buyerLink({ screen: 'seller-shop', seller: 'DS-12' }).seller === 'DS-12')
+ck('any other Buyer screen has no address (null): unavailable, gates, cart, account screens', ['unavailable', 'saved', 'orders', 'you', 'seller-cart', 'conversation', 'notifications', 'start'].every(s => buyerLink({ screen: s, seller: 'DS-01', product: 'DS-01-P01', scene: 'DS-01-S01' }) === null))
+ck('every Buyer address round-trips through the parser and resolves to the same page', ['feed', 'search', 'post', 'product', 'seller'].every(s => { const l = buyerLink({ screen: s, q: s === 'search' ? 'linen' : '', scene: 'DS-02-S03', seller: 'DS-02', product: 'DS-02-P01' }); const sorted = x => J(Object.entries(x).sort()); return sorted(parsePublicLink(new URL(publicUrl(l, here)).search)) === sorted(l) && resolveWebRoute(l).kind === { feed: 'home', search: 'search', post: 'scene', product: 'product', seller: 'seller' }[s] }))
+const L = (view, extra = {}) => ({ surface: 'web', view, ...extra })
+ck('typing in Search refines the page (rewrite, no new history entry)', refinesPage(L('search'), L('search', { q: 'd' })) && refinesPage(L('search', { q: 'd' }), L('search', { q: 'dr' })))
+ck('choosing a Product in the same Scene refines it; another Scene is a new page', refinesPage(L('scene', { scene: 'A' }), L('scene', { scene: 'A', product: 'P' })) && !refinesPage(L('scene', { scene: 'A' }), L('scene', { scene: 'B' })))
+ck('moving between different pages is never a refinement', !refinesPage(L('home'), L('search')) && !refinesPage(L('search'), L('collection', { collection: 'ADCOL-01' })) && !refinesPage(L('product', { product: 'P' }), L('product', { product: 'Q' })) && !refinesPage(L('scene', { scene: 'A' }), L('product', { product: 'P' })))
+ck('the Buyer sign-in sentences become Install prompts', installFromSignIn('Sign in to follow sellers') === 'Install Adulis to follow sellers' && installFromSignIn('Sign in to save.') === 'Install Adulis to save' && installFromSignIn('Sign in to see your profile.') === 'Install Adulis to see your profile' && installFromSignIn('Sign in to chat with sellers') === 'Install Adulis to chat with sellers')
 
 console.log(`public-web: ${pass} passed, ${fail} failed`)
 if (fail) process.exit(1)

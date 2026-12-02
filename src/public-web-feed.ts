@@ -1,4 +1,4 @@
-// WEB-FIX-01: the Adulis Web App's public Home feed. ONE function, one seam: a later work order may hand it a Buyer to personalise for, but a public
+// WEB-FIX-01: the non-personalised public feed (once the independent Web App's Home; since WEB-PARITY-01 used by the editorial Search landing). ONE function, one seam: a later work order may hand it a Buyer to personalise for, but a public
 // visitor never has one, so what is returned here is non-personalised and identical for every visitor: eligible published Scenes and Products of public
 // (Active) Sellers only (the same visibility rules the Buyer reads), taken one per Seller in turn so no single Seller fills the page. Nothing here reads
 // an account, a follow, a like, a save, a search or a clock beyond the story moment.
@@ -24,7 +24,7 @@ export interface PublicHomeFeed { scenes: ShoppablePostId[]; products: ProductId
 
 /**
  * The public Home feed at a story moment. `viewer` is deliberately not accepted yet: personalisation (DISCOVERY-002) will add it here and nowhere else,
- * and the public Web App will keep calling this with none.
+ * and public visitors will keep calling this with none.
  */
 export function publicHomeFeed(at: Moment, limit = HOME_FEED_SIZE): PublicHomeFeed {
   const scenes = interleave(buyerVisiblePostsAt(at), id => LIVE_POSTS[id].seller, limit)

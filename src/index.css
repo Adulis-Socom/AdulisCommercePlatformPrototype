@@ -1012,7 +1012,9 @@ textarea {
     white-space: nowrap;
   }
 
+  /* `.buyer-public` is the public browser Buyer (WEB-PARITY-01): the same app as the Buyer phone, so the same phone rules. */
   .phone-frame button,
+  .buyer-public button,
   .website-phone-frame button,
   .storefront-phone button,
   .prototype-switch button,
@@ -1023,7 +1025,8 @@ textarea {
 
   /* A sideways-scrolling row of chips in a phone app keeps each chip at its label's width; the 44 px minimum above
      would otherwise let the chips shrink below their labels instead of letting the row scroll (WO-007). */
-  .phone-frame .overflow-x-auto > button {
+  .phone-frame .overflow-x-auto > button,
+  .buyer-public .overflow-x-auto > button {
     flex-shrink: 0;
   }
 
@@ -1331,6 +1334,9 @@ textarea {
   .phone-frame input,
   .phone-frame select,
   .phone-frame textarea,
+  .buyer-public input,
+  .buyer-public select,
+  .buyer-public textarea,
   .website-phone-frame input,
   .website-phone-frame select,
   .website-phone-frame textarea,
@@ -1440,31 +1446,3 @@ textarea {
 }
 
 .ins-grid > .ins-sim { align-self: start; }
-
-/* Adulis Web App (WEB-FIX-01): a normal browser layout. Theme Lab floats at the top right from tablet widths up, so the header keeps clear of it; on a phone Theme
-   Lab sits in the section bar, the wordmark gives way to the logo and the header's controls are 44 px. */
-@media (min-width: 641px) {
-  .web-header {
-    padding-right: 64px !important;
-  }
-}
-
-@media (max-width: 640px) {
-  .web-header {
-    gap: 8px !important;
-    padding: 8px 12px !important;
-  }
-
-  .web-header .web-wordmark {
-    display: none;
-  }
-
-  .web-header button {
-    min-width: 44px;
-    min-height: 44px;
-  }
-
-  .web-header input {
-    min-height: 44px;
-  }
-}

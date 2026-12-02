@@ -3,7 +3,7 @@
 // A public link is `?surface=storefront&seller=DS-01&scene=DS-01-S01&product=DS-01-P01`. It names records only; the app decides what is public when it
 // resolves them, so a crafted link can never reach a Draft or Suspended Seller, an unpublished Product or a hidden Scene. `?dataset=` is carried along.
 //
-// WEB-FIX-01: `?surface=web` is the Adulis Web App's route set (a normal browser layout, no phone frame). `view` picks the page:
+// WEB-FIX-01 / WEB-PARITY-01: `?surface=web` is the public browser Buyer's route set (the Mobile Buyer app itself, no phone frame). `view` picks the page:
 //   ?surface=web                                     Home (the default view)
 //   ?surface=web&view=search&q=dress                 Search (q optional)
 //   ?surface=web&view=scene&seller=DS-02&scene=DS-02-S03[&product=DS-02-P02]   Scene exploration
@@ -87,6 +87,32 @@ export function resolveWebRoute(link: PublicLink | undefined): WebRoute {
     case 'collection': return link.collection ? { kind: 'collection', collection: link.collection } : { kind: 'unavailable' }
   }
 }
+
+/**
+ * WEB-PARITY-01: where the public browser Buyer is, as the Buyer app's own state names it (its screen and the records it shows). The public Buyer is the
+ * Mobile Buyer app itself (MobileBuyer.tsx, public context), so its address is derived from that state: Home = feed, Search = search (with the query, or
+ * the editorial page open under Search), Scene = post (with the selected Product), Product = product, Seller = seller / seller-shop. Any other screen
+ * (the "not available" state, a sheet) has no address of its own: null, and the address stays as it is.
+ */
+export interface BuyerPlace { screen: string; scene?: string; seller?: string; product?: string; pick?: string | null; q?: string; collection?: string | null }
+export function buyerLink(p: BuyerPlace): PublicLink | null {
+  switch (p.screen) {
+    case 'feed': return { surface: 'web', view: 'home' }
+    case 'search': {
+      const q = (p.q ?? '').trim().slice(0, MAX_QUERY)
+      return q ? { surface: 'web', view: 'search', q } : p.collection ? { surface: 'web', view: 'collection', collection: p.collection } : { surface: 'web', view: 'search' }
+    }
+    case 'post': return p.scene ? { surface: 'web', view: 'scene', seller: p.seller, scene: p.scene, ...(p.pick ? { product: p.pick } : {}) } : null
+    case 'product': return p.product ? { surface: 'web', view: 'product', seller: p.seller, product: p.product } : null
+    case 'seller': case 'seller-shop': return p.seller ? { surface: 'web', view: 'seller', seller: p.seller } : null
+    default: return null
+  }
+}
+/** A move that refines the page already open (typing in Search, choosing a Product in the same Scene) rewrites its history entry instead of adding one. */
+export const refinesPage = (prev: PublicLink, next: PublicLink): boolean =>
+  (prev.view === 'search' && next.view === 'search') || (prev.view === 'scene' && next.view === 'scene' && prev.scene === next.scene)
+/** The Buyer app's own sign-in sentence ("Sign in to follow sellers", "Sign in to save.") as the public Install prompt words it. */
+export const installFromSignIn = (text: string): string => text.replace(/^Sign in to /, 'Install Adulis to ').replace(/\.$/, '')
 
 /** What a public page cannot do without an account, and the sentence the Install prompt opens with. Nothing is created by any of them. */
 export type InstallAction = 'like' | 'save' | 'follow' | 'chat' | 'cart' | 'open'

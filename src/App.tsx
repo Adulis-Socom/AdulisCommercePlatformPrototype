@@ -4,12 +4,11 @@ import Foundations from './sections/Foundations'
 import Components from './sections/Components'
 import CompanyWebsite from './sections/CompanyWebsite'
 import SellerStorefront from './sections/SellerStorefront'
-import MobileBuyer from './sections/MobileBuyer'
+import MobileBuyer, { PublicBuyer } from './sections/MobileBuyer'
 import MobileSellerCompanion from './sections/MobileSellerCompanion'
 import MobileCourier from './sections/MobileCourier'
 import SellerConsole from './sections/SellerConsole'
 import OperatorConsole from './sections/OperatorConsole'
-import WebApp from './sections/WebApp'
 import DemoFlows, { FLOW_DEFINITIONS, type FlowId } from './sections/DemoFlows'
 import SystemStates from './sections/SystemStates'
 import { stageFor } from './demo-data'
@@ -33,6 +32,7 @@ export type SectionKey =
   | '09-operator-console'
   | '10-demo-flows'
   | '11-system-states'
+  /** WEB-PARITY-01: the public browser Buyer (the Mobile Buyer app without its phone). Not a sidebar entry: the Storefront's Adulis logo and its address open it. */
   | '12-web-app'
 
 const SECTIONS: { key: SectionKey; label: string; short: string }[] = [
@@ -48,11 +48,9 @@ const SECTIONS: { key: SectionKey; label: string; short: string }[] = [
   { key: '09-operator-console',label: '09 — Operator Console',          short: '09' },
   { key: '10-demo-flows',      label: '10 — ADULIS MASTER DEMO',        short: '10' },
   { key: '11-system-states',   label: '11 — System States',              short: '11' },
-  // WEB-FIX-01: appended, so no earlier section's number, label or guided-flow key changes.
-  { key: '12-web-app',         label: '12 — Adulis Web App',            short: '12' },
 ]
 
-function SectionContent({ active, onNavigate, demoTarget, onStartFlow, link, onHome, onWebNavigate, onOpenStorefront }: { active: SectionKey; onNavigate: (s: string) => void; demoTarget?: string; onStartFlow: (id: FlowId) => void; link?: PublicLink; onHome: () => void; onWebNavigate: (link: PublicLink, replace?: boolean) => void; onOpenStorefront: (seller: string) => void }) {
+function SectionContent({ active, onNavigate, demoTarget, onStartFlow, link, onHome, onWebNavigate }: { active: SectionKey; onNavigate: (s: string) => void; demoTarget?: string; onStartFlow: (id: FlowId) => void; link?: PublicLink; onHome: () => void; onWebNavigate: (link: PublicLink, replace?: boolean) => void }) {
   switch (active) {
     case '00-guide':            return <PrototypeGuide onNavigate={onNavigate} />
     case '01-foundations':      return <Foundations />
@@ -66,7 +64,7 @@ function SectionContent({ active, onNavigate, demoTarget, onStartFlow, link, onH
     case '09-operator-console': return <OperatorConsole demoTarget={demoTarget} />
     case '10-demo-flows':       return <DemoFlows onStart={onStartFlow} />
     case '11-system-states':    return <SystemStates />
-    case '12-web-app':          return <WebApp link={link} onNavigate={onWebNavigate} onOpenStorefront={onOpenStorefront} />
+    case '12-web-app':          return <PublicBuyer link={link} onNavigate={onWebNavigate} />
   }
 }
 
@@ -143,8 +141,8 @@ export default function App() {
   const mainArea = useRef<HTMLElement>(null)
   useThemeLabClearOfWebsiteHeader(themeLabSlot, mainArea, active)
 
-  // WEB-FIX-01: the Adulis Web App is the only surface with URL state (History API). Its address is its route (src/public-web.ts), so a refresh reopens the
-  // same page and Back/Forward walk the pages. `webOrigin` is where the prototype was when the Web App was entered, so Back out of it returns there.
+  // WEB-FIX-01 / WEB-PARITY-01: the public browser Buyer is the only surface with URL state (History API). Its address is its route (src/public-web.ts), so a
+  // refresh reopens the same page and Back/Forward walk the pages. `webOrigin` is where the prototype was when it was entered, so Back out of it returns there.
   const activeNow = useRef(active)
   activeNow.current = active
   const webOrigin = useRef<SectionKey>('10-demo-flows')
@@ -234,7 +232,7 @@ export default function App() {
             return (
               <button
                 key={s.key}
-                onClick={() => { if (s.key === '12-web-app') { enterWeb(); return } setJourney(null); setPublicLink(undefined); setActive(s.key) }}
+                onClick={() => { setJourney(null); setPublicLink(undefined); setActive(s.key) }}
                 aria-current={isActive ? 'page' : undefined}
                 aria-label={`${s.short} ${s.label.replace(/^\d+ — /, '')}`}
                 className="w-full flex items-center gap-3 px-3 py-2 text-left transition-colors rounded-lg mx-1 mb-0.5"
@@ -297,9 +295,10 @@ export default function App() {
       {/* Main content. `data-section` lets index.css's responsive rules address a section without changing it. */}
       <main ref={mainArea} data-section={active} data-simulation={simulation ? 'on' : undefined} className={`app-main relative flex-1 overflow-y-auto ${active === '09-operator-console' ? 'operator-viewport' : ''}`}>
         <StoryProvider stage={stageFor(journey?.id, journey?.stage ?? 0)}>
-          <SectionContent key={`${active}-${journey?.stage ?? 'standard'}${active === '12-web-app' ? `-${popped}` : ''}`} active={active} onNavigate={(s) => { setJourney(null); setActive(s as SectionKey) }} demoTarget={flowStage?.target} onStartFlow={startFlow} link={publicLink} onHome={() => enterWeb()} onWebNavigate={webNavigate} onOpenStorefront={seller => { setJourney(null); setPublicLink({ surface: 'storefront', seller }); setActive('04-storefront') }} />
+          <SectionContent key={`${active}-${journey?.stage ?? 'standard'}${active === '12-web-app' ? `-${popped}` : ''}`} active={active} onNavigate={(s) => { setJourney(null); setActive(s as SectionKey) }} demoTarget={flowStage?.target} onStartFlow={startFlow} link={publicLink} onHome={() => enterWeb()} onWebNavigate={webNavigate} />
         </StoryProvider>
-        <SimulationBadge />
+        {/* The public browser Buyer always shows the current MVP (PublicBuyer), so the simulation badge stays out of it. */}
+        {active !== '12-web-app' && <SimulationBadge />}
       </main>
 
       {/* The guided-flow card. On desktop it floats over the bottom-right corner. Below desktop widths index.css docks it

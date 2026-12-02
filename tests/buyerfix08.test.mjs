@@ -146,6 +146,7 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 
 
     // ======================= the read-only public pages keep no Buyer-only controls =======================
     await t.open(`?surface=web&view=scene&seller=${scene.seller_id}&scene=${scene.scene_id}`)
-    t.ck('Web App scene page: no Chat/Reviews action row (read-only, prompts only)', (await page.locator('[data-explore-actions]').count()) === 0 && (await page.getByRole('button', { name: /^Reviews$/ }).count()) === 0)
+    // INTENTIONALLY UPDATED by WEB-PARITY-01: the public browser Scene page is the Buyer's own Explore the Scene, so it has the same action row (Chat asks to install Adulis).
+    t.ck('public browser Scene page: the Buyer action row (Chat, Reviews), as in the Buyer app', (await page.locator('[data-public-buyer] [data-explore-actions]').count()) === 1 && (await page.locator('[data-public-buyer]').getByRole('button', { name: /^Reviews$/ }).count()) === 1)
   })
 }

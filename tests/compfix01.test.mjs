@@ -107,7 +107,8 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 
     await t.section('04 Seller Storefront'); await settle(400)
 
     await t.open(`?surface=web&view=product&product=${SIMPLE.product_id}&seller=DS-03`)
-    t.ck('the public Product page reads Out of Stock', /out of stock/i.test(await page.locator('body').innerText()), (await page.locator('body').innerText()).slice(0, 200))
+    // INTENTIONALLY UPDATED by WEB-PARITY-01: the public Product page is the Buyer's own, which words Out of Stock as "Currently unavailable".
+    t.ck('the public Product page reads Out of Stock (Buyer wording: Currently unavailable)', /out of stock|currently unavailable/i.test(await page.locator('[data-public-buyer]').innerText()), (await page.locator('body').innerText()).slice(0, 200))
     await page.screenshot({ path: `${OUT}/public-out-of-stock-${w}.png` })
 
     // ---- chatbot reads the same effective stock ----
