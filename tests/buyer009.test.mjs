@@ -63,7 +63,9 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 
     t.ck('the placeholder is labelled "Photo pending"', /photo pending/i.test(await media.innerText()))
     const gaps = await articles().evaluateAll(els => els.slice(0, 4).map((e, i, a) => i ? Math.round(e.getBoundingClientRect().top - a[i - 1].getBoundingClientRect().bottom) : 0).slice(1))
     t.ck('items follow one another at one consistent, small spacing (seamless)', new Set(gaps).size === 1 && gaps[0] >= 0 && gaps[0] <= 8, gaps)
-    t.ck('no image in the feed has a fixed height that distorts it', await articles().evaluateAll(els => els.every(e => [...e.querySelectorAll('img')].every(i => getComputedStyle(i).objectFit !== 'fill' || (i.naturalHeight && Math.abs(i.clientWidth / i.clientHeight - i.naturalWidth / i.naturalHeight) < 0.02)))))
+    // INTENTIONALLY UPDATED by ASSET-IMPORT-02: Scenes now carry photographs (lazy-loaded; 404 under the harness, then the placeholder), so an off-screen
+    // image that has not loaded yet has no natural size to compare and is skipped; a loaded one must keep its proportions.
+    t.ck('no image in the feed has a fixed height that distorts it', await articles().evaluateAll(els => els.every(e => [...e.querySelectorAll('img')].every(i => getComputedStyle(i).objectFit !== 'fill' || !i.naturalHeight || Math.abs(i.clientWidth / i.clientHeight - i.naturalWidth / i.naturalHeight) < 0.02))))
 
     // ---- Scene-only For You, dataset Scenes only ----
     const forYou = await labels()

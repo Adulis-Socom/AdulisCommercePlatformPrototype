@@ -11,6 +11,7 @@ import {
 } from '../demo-data/index.ts'
 import type { Moment, ProductId, SellerId, ShoppablePostId, Santim } from '../demo-data/index.ts'
 import { LIVE_POSTS, LIVE_PRODUCTS, authoredPostIds, liveProductDetails } from '../demo-data/live.ts'
+import { collectionCoverUrl } from '../marketplace/assets.ts'
 
 /** A Seller counts as new for Fresh Finds and for bounded new-Seller exploration while it joined Adulis this many days ago or fewer (the Seller's own joined date). */
 export const NEW_SELLER_DAYS = 60
@@ -181,9 +182,10 @@ export function categoryMembers(major: string, at: Moment): CollectionMembers {
 
 // ---------- covers ----------
 
-/** Cover pictures the founder will supply: `public/demo-assets/marketplace/editorial/<adcol-id>.<ext>`. Until a file is named here the tile shows a placeholder. */
-export const EDITORIAL_COVER_DIR = '/demo-assets/marketplace/editorial/'
+/**
+ * ASSET-IMPORT-02: the founder's supplied cover per collection, from the asset manifest (`ADCOL-##-COVER`, src/marketplace/assets.ts); null = none supplied
+ * (or the legacy dataset). The file itself is private and may be absent: the tile falls back to its labelled "Cover pending" placeholder when it fails to load.
+ */
 export const EDITORIAL_COVER_STATUS = 'pending founder supply' as const
-/** Filename (with extension) of the supplied cover per collection; null = not supplied yet. Edit only this when the files arrive. */
-export const EDITORIAL_COVER_FILES: Readonly<Record<string, string | null>> = Object.fromEntries(EDITORIAL_COLLECTIONS.map(c => [c.id, null]))
-export const coverUrl = (id: string): string | null => (EDITORIAL_COVER_FILES[id] ? `${EDITORIAL_COVER_DIR}${EDITORIAL_COVER_FILES[id]}` : null)
+export const coverUrl = (id: string, size: 'full' | 'thumb' = 'full'): string | null => collectionCoverUrl(id, size) ?? null
+export const EDITORIAL_COVER_FILES: Readonly<Record<string, string | null>> = Object.fromEntries(EDITORIAL_COLLECTIONS.map(c => [c.id, coverUrl(c.id)]))

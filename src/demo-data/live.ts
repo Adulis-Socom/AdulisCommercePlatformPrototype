@@ -8,6 +8,7 @@ import type { ShoppablePostId, ShoppablePostRecord } from './records/posts.ts'
 import type { SellerId, SellerRecord } from './records/sellers.ts'
 import { BASE_EXTRAS, PRODUCTS, PRODUCT_IDS, SELLERS, SHOPPABLE_POSTS, SHOPPABLE_POST_IDS } from './base.ts' // the ACTIVE dataset's base records
 import type { Availability } from './types.ts'
+import { productPhotoUrls, scenePhotoUrl } from '../marketplace/assets.ts'
 
 export interface ProductOverlay {
   published: boolean; name: string; description: string
@@ -121,12 +122,14 @@ function livePost(id: ShoppablePostId): ShoppablePostRecord {
 }
 export const LIVE_POSTS = proxy<ShoppablePostId, ShoppablePostRecord>(SHOPPABLE_POSTS, livePost, id => id in authored.scenes)
 export const LIVE_SELLERS = proxy<SellerId, SellerRecord>(SELLERS, liveSeller)
-/** The first photo the Seller added to a seeded Product, if any. */
-export const livePhoto = (id: ProductId) => authored.products[id]?.photos[0] ?? products[id]?.photos[0]
-/** Every photo the Seller added to a Product (authored or seeded), in the Seller's order. */
-export const livePhotos = (id: ProductId): readonly string[] => authored.products[id]?.photos ?? products[id]?.photos ?? []
-/** The Scene's own photo (authored Scenes), if any. */
-export const liveScenePhoto = (id: ShoppablePostId) => authored.scenes[id]?.image ?? undefined
+// ASSET-IMPORT-02: a Seller's own photos win; otherwise the founder-supplied photographs in the asset manifest (marketplace dataset only). Those files may
+// be absent (clean checkout), so every reader falls back to its placeholder when a picture fails to load.
+/** The Product's first photo (the 480 px derivative for a manifest photo): the Seller's own, else the supplied cover. */
+export const livePhoto = (id: ProductId) => authored.products[id]?.photos[0] ?? products[id]?.photos[0] ?? productPhotoUrls(id, 'thumb')[0]
+/** Every photo of a Product in order: the Seller's own (authored or seeded), else the supplied gallery (cover, detail, ...). */
+export const livePhotos = (id: ProductId): readonly string[] => authored.products[id]?.photos ?? (products[id]?.photos.length ? products[id].photos : productPhotoUrls(id))
+/** The Scene's photo: an authored Scene's own, else the supplied photograph of a dataset Scene (still unpositioned: no coordinates exist). */
+export const liveScenePhoto = (id: ShoppablePostId) => authored.scenes[id]?.image ?? scenePhotoUrl(id)
 /** The exact price (santim) of the chosen options, from the Variants the Seller listed; null when the Product keeps no such row. */
 export function liveVariantRow(id: string, options: readonly string[]) {
   const own = liveProductDetails(id)

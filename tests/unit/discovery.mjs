@@ -1,6 +1,7 @@
 // DISCOVERY-001/002 (FR-020): the editorial collection registry and the Buyer-aware ranking, over the REAL marketplace data (no browser).
 // `node tests/unit/discovery.mjs`. Expected values are recomputed here from the generated source JSON, never copied from the code under test.
-import { readFileSync, readdirSync } from 'node:fs'
+import { readFileSync } from 'node:fs'
+import { spawnSync } from 'node:child_process'
 import { BUYER_IDS, DEFAULT_SNAPSHOT, buyerVisiblePostsAt, buyerVisibleProductsAt, discountsAt, followingAt, forYouAt, locallyMadeAt, activeDiscount } from '../../src/demo-data/index.ts'
 import { LIVE_POSTS, LIVE_PRODUCTS, setLiveOverlay } from '../../src/demo-data/live.ts'
 import { EDITORIAL_COLLECTIONS, EDITORIAL_COVER_FILES, NEW_SELLER_DAYS, categoryCounts, categoryMembers, collectionMembers, coverUrl } from '../../src/editorial/collections.ts'
@@ -99,11 +100,14 @@ ck('a discount stays only while the Product record carries it (Holiday Discounts
 setLiveOverlay({}, {})
 ck('clearing the overlay restores the seeded membership', same(members('ADCOL-07').products, under) && members('ADCOL-12').products.includes(catMember))
 
-// Covers: optional assets, never invented.
-const editorialDir = new URL('../../public/demo-assets/marketplace/editorial/', import.meta.url)
-let folder = []; try { folder = readdirSync(editorialDir) } catch { /* absent is fine too */ }
-ck('no cover file is bundled: the folder holds only README.md (placeholders until the founder supplies pictures)', folder.every(f => f === 'README.md'), folder)
-ck('every cover is "pending founder supply" (null) and coverUrl is null', Object.values(EDITORIAL_COVER_FILES).every(v => v === null) && EDITORIAL_COLLECTIONS.every(c => coverUrl(c.id) === null) && Object.keys(EDITORIAL_COVER_FILES).length === 20)
+// Covers: INTENTIONALLY UPDATED by ASSET-IMPORT-02. They were all pending; now each comes from the asset manifest (the founder's supplied ADCOL cover), never
+// invented, and no image file is tracked by Git (the files are private; the tile falls back to "Cover pending" when one is absent).
+const manifest = JSON.parse(readFileSync(new URL('../../src/marketplace/asset-manifest.json', import.meta.url), 'utf8'))
+const coverEntry = id => manifest.entries.find(e => e.assetId === `${id}-COVER` && e.role === 'collection-cover')
+ck('each of the 20 covers is exactly its manifest ADCOL cover (null when not available)', Object.keys(EDITORIAL_COVER_FILES).length === 20
+  && EDITORIAL_COLLECTIONS.every(c => coverUrl(c.id) === (coverEntry(c.id)?.availability === 'available' ? coverEntry(c.id).path : null)))
+const tracked = spawnSync('git', ['ls-files', 'public/demo-assets'], { encoding: 'utf8' }).stdout.split('\n').filter(Boolean)
+ck('no photograph under public/demo-assets is tracked by Git', tracked.every(f => !/\.(jpe?g|png|webp|avif|gif)$/i.test(f)), tracked)
 
 // ---------- DISCOVERY-002: ranking ----------
 ck('the weights are an explicit table', Object.keys(WEIGHTS).length >= 15 && WEIGHTS.follow === 50 && WEIGHTS.sameArea > WEIGHTS.sameCity)

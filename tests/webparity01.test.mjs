@@ -124,7 +124,10 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 
     const steps = ['home', 'search', 'scene', 'scene-product', 'product', 'seller']
     const walk = async (body, sel, shoot) => {
       const out = {}
-      const snap = async name => { await page.mouse.move(1, 1); await settle(250); out[name] = await capture(sel); if (shoot) out[name].png = await page.screenshot({ clip: { x: out[name].rect.x, y: out[name].rect.y, width: out[name].rect.w, height: Math.min(out[name].rect.h, viewport.height - out[name].rect.y) } }) }
+      // ASSET-IMPORT-02: wait until no marketplace photograph is still on screen as an <img> (the harness 404s them; each falls back to its placeholder),
+      // so both sides are captured in the same settled state.
+      const photosSettled = () => page.waitForFunction(() => ![...document.images].some(i => { const b = i.getBoundingClientRect(); return i.src.includes('/demo-assets/marketplace/') && b.width > 0 && b.bottom > 0 && b.top < innerHeight }), null, { timeout: 2500 }).catch(() => {})
+      const snap = async name => { await page.mouse.move(1, 1); await settle(250); await photosSettled(); out[name] = await capture(sel); if (shoot) out[name].png = await page.screenshot({ clip: { x: out[name].rect.x, y: out[name].rect.y, width: out[name].rect.w, height: Math.min(out[name].rect.h, viewport.height - out[name].rect.y) } }) }
       await snap('home')
       out.order = await body().getByRole('button', { name: /^Explore the Scene: / }).evaluateAll(b => b.map(x => x.getAttribute('aria-label')))
       await click(body().locator('nav').getByRole('button', { name: 'Shop', exact: true }), 400); await snap('search')

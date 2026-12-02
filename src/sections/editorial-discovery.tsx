@@ -10,6 +10,7 @@ import { isLegacy } from '../marketplace/registry'
 import { COLLECTION_BY_ID, categoryCounts, categoryMembers, collectionMembers, coverUrl, EDITORIAL_COVER_STATUS, type CollectionMembers } from '../editorial/collections'
 import { featuredCollection, mixedDiscovery, orderedCollections, type DiscoverySignals } from '../discovery/rank'
 import { publicHomeFeed } from '../public-web-feed'
+import { usePhoto } from './ShellHelpers'
 
 /** A collection or category page's id: `ADCOL-07` or `CAT-fashion`. */
 export const categoryViewId = (major: string) => `CAT-${major}`
@@ -31,12 +32,13 @@ const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`
 // ---------- tiles ----------
 
 /** A collection's cover: the supplied picture when one is named in the registry and loads, else a member's own photo (only if one really exists), else a labelled placeholder. */
-function Cover({ id, title, at, className }: { id: string; title: string; at: Moment; className: string }) {
-  const [failed, setFailed] = useState(false)
+function Cover({ id, title, at, className, featured }: { id: string; title: string; at: Moment; className: string; featured?: boolean }) {
+  // Candidates in order; one that fails to load (supplied photographs are absent on a clean checkout) is skipped, none left = the placeholder.
+  const [failed, setFailed] = useState<readonly string[]>([])
   const members = id.startsWith('ADCOL-') ? collectionMembers(id, at) : { products: [], scenes: [] }
   const provisional = members.products.map(p => livePhoto(p)).find(Boolean) ?? members.scenes.map(s => liveScenePhoto(s)).find(Boolean)
-  const src = !failed ? coverUrl(id) ?? provisional : provisional
-  if (src) return <img src={src} alt="" onError={() => setFailed(true)} className={`object-cover ${className}`} />
+  const src = [coverUrl(id, featured ? 'full' : 'thumb'), provisional].find(s => s && !failed.includes(s))
+  if (src) return <img src={src} alt="" onError={() => setFailed(f => [...f, src])} className={`object-cover ${className}`} />
   return (
     <div data-cover-placeholder={EDITORIAL_COVER_STATUS} aria-hidden="true" className={`flex flex-col items-center justify-center gap-1 bg-gradient-to-br from-brand-muted to-surface-raised font-display font-bold text-brand-dark ${className}`}>
       <span className="text-2xl">{initialsOf(title)}</span>
@@ -49,7 +51,7 @@ function CollectionTile({ id, title, blurb, count, at, featured, onOpen }: { id:
   return (
     <button onClick={onOpen} data-collection={id} {...(featured ? { 'data-featured-collection': id } : {})} aria-label={`${title}, ${count ? plural(count, 'item') : 'no items right now'}`}
       className={`block overflow-hidden rounded-xl border border-border bg-surface text-left ${featured ? 'w-full' : 'w-36 flex-shrink-0'}`}>
-      <Cover id={id} title={title} at={at} className={`w-full ${featured ? 'h-40' : 'h-24'}`} />
+      <Cover id={id} title={title} at={at} featured={featured} className={`w-full ${featured ? 'h-40' : 'h-24'}`} />
       <span className="block px-3 pb-3 pt-2">
         <span className={`block font-display font-semibold leading-snug text-text-primary ${featured ? 'text-lg' : 'text-sm'}`}>{title}</span>
         <span className={`mt-0.5 block text-text-muted ${featured ? 'text-xs leading-relaxed' : 'line-clamp-2 text-[11px] leading-snug'}`}>{blurb}</span>
@@ -62,10 +64,10 @@ function CollectionTile({ id, title, blurb, count, at, featured, onOpen }: { id:
 export function ProductTile({ id, onOpen, attr = 'data-collection-product' }: { id: ProductId; onOpen: () => void; attr?: string }) {
   const product = LIVE_PRODUCTS[id]
   const out = product.availability === 'Out of Stock'
-  const photo = livePhoto(id)
+  const [photo, failed] = usePhoto(livePhoto(id))
   return (
     <button onClick={onOpen} {...{ [attr]: id }} className={`block w-full min-w-0 overflow-hidden rounded-xl border border-border bg-surface text-left ${out ? 'opacity-70' : ''}`}>
-      {photo ? <img src={photo} alt={product.name} className="aspect-[4/5] w-full object-cover" />
+      {photo ? <img src={photo} alt={product.name} loading="lazy" onError={failed} className="aspect-[4/5] w-full object-cover" />
         : <div role="img" aria-label={product.name} className="flex aspect-[4/5] w-full items-center justify-center bg-surface-raised font-display text-2xl font-bold text-text-muted">{initialsOf(product.name)}</div>}
       <span className="block px-2.5 pb-2.5 pt-2">
         <span className="block break-words text-xs font-semibold leading-snug text-text-primary">{product.name}</span>
@@ -80,10 +82,10 @@ export function ProductTile({ id, onOpen, attr = 'data-collection-product' }: { 
 
 export function SceneTile({ id, onOpen, attr = 'data-collection-scene' }: { id: ShoppablePostId; onOpen: () => void; attr?: string }) {
   const post = LIVE_POSTS[id]
-  const photo = liveScenePhoto(id)
+  const [photo, failed] = usePhoto(liveScenePhoto(id))
   return (
     <button onClick={onOpen} aria-label={`Scene: ${post.title}`} {...{ [attr]: id }} className="relative block w-full min-w-0 overflow-hidden rounded-xl text-left">
-      {photo ? <img src={photo} alt="" className="aspect-[4/5] w-full object-cover" />
+      {photo ? <img src={photo} alt="" loading="lazy" onError={failed} className="aspect-[4/5] w-full object-cover" />
         : <div aria-hidden="true" className="flex aspect-[4/5] w-full flex-col items-center justify-center gap-1 bg-gradient-to-br from-[#6B5444] to-[#2E2520] font-display text-2xl font-bold text-white/25">{initialsOf(post.title)}{!isLegacy && post.positioned === false && <span className="font-sans text-[10px] font-semibold uppercase tracking-wider text-white/75">Photo pending</span>}</div>}
       <span className="absolute left-2 top-2 rounded-full bg-black/60 px-2 py-0.5 text-[10px] font-semibold text-white">{post.tags.length === 0 ? 'Scene' : plural(post.tags.length, 'product') + ' tagged'}</span>
       <span className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/70 to-transparent px-2.5 pb-2 pt-8">

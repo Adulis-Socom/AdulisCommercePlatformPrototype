@@ -42,7 +42,14 @@ async function runOne(name, viewport, fn) {
   const errors = []
   const requests = []
   const expectedErrors = []
-  await page.route('**/*', r => { const u = new URL(r.request().url()); requests.push(u.host); return ALLOWED.has(u.hostname) ? r.continue() : r.abort() })
+  // ASSET-IMPORT-02: the founder's photographs are private local files (gitignored). Every suite sees a clean checkout (404) by default, so results do not
+  // depend on which machine has them; a suite that checks the photographs calls `t.founderPhotos(true)` before opening the app.
+  let photos = false
+  await page.route('**/*', r => {
+    const u = new URL(r.request().url()); requests.push(u.host)
+    if (!photos && u.pathname.startsWith('/demo-assets/marketplace/')) return r.fulfill({ status: 404, body: '' })
+    return ALLOWED.has(u.hostname) ? r.continue() : r.abort()
+  })
   page.on('pageerror', e => errors.push(String(e)))
   page.on('console', m => { if (m.type() === 'error' && !/Failed to load resource/.test(m.text())) errors.push(m.text()) })
   let pass = 0, fail = 0, gaps = 0, crashed = false
@@ -50,6 +57,8 @@ async function runOne(name, viewport, fn) {
     page, requests, errors,
     /** Declare a console error the test provokes on purpose; an unlisted error fails the suite. */
     expectError: pattern => expectedErrors.push(pattern),
+    /** Serve (true) or 404 (false, the default) the local founder photographs under /demo-assets/marketplace/. */
+    founderPhotos: on => { photos = on },
     open: async (path = '') => { await page.goto(BASE + withDataset(path), { waitUntil: 'networkidle' }); await page.waitForTimeout(300) },
     section: async label => { await page.getByRole('button', { name: label }).first().click(); await page.waitForTimeout(350) },
     settle: (ms = 250) => page.waitForTimeout(ms),

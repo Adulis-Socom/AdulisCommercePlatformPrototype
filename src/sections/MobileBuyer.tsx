@@ -19,8 +19,9 @@ import { Skeleton } from '../components/ui/Overlay'
 import { VerificationFailed } from '../components/ui/Handoff'
 import {
   PhoneFrame, BottomNav, IconHome, IconShop, IconHeart, IconOrders, IconUser,
-  IconSearch, IconChevronDown, IconChevronRight,
+  IconSearch, IconChevronDown, IconChevronRight, usePhoto,
 } from './ShellHelpers'
+import { photoSize } from '../marketplace/assets'
 import { useStory, useStoryMoment } from '../StoryClock'
 import { useAuthoredBuyer, type AuthoredView } from './buyer-authored'
 import { NO_FILTERS, facets, searchProducts, searchScenes, searchSellers, type ProductDoc, type ProductFilters, type SceneDoc, type SellerDoc } from '../buyer-search'
@@ -337,9 +338,13 @@ function upcomingClaim(orderId: OrderId, at: Moment): ClaimId | undefined {
   return claimsForOrder(orderId).find(id => !happenedBefore(claimSubmitted(id), at))
 }
 
-/** A neutral stand-in for a Product or post image: DEMO_DATA defines no imagery, so it shows the record's initials. */
-function Placeholder({ label, initialsOf, className, dark, photo, pending }: { label: string; initialsOf?: string; className: string; dark?: boolean; photo?: string; pending?: boolean }) {
-  if (photo) return <img src={photo} alt={label} className={`object-cover ${className}`} />
+/**
+ * A Product or Scene picture, or a neutral stand-in showing the record's initials when there is none or it fails to load (ASSET-IMPORT-02: supplied
+ * photographs are absent on a clean checkout). `imgClassName` replaces the image's classes (e.g. natural proportions); `onFail` tells the caller.
+ */
+function Placeholder({ label, initialsOf, className, dark, photo, pending, imgClassName, onFail }: { label: string; initialsOf?: string; className: string; dark?: boolean; photo?: string; pending?: boolean; imgClassName?: string; onFail?: () => void }) {
+  const [shown, failed] = usePhoto(photo)
+  if (shown) return <img src={shown} alt={label} loading="lazy" decoding="async" {...photoSize(shown)} onError={() => { failed(); onFail?.() }} className={imgClassName ?? `object-cover ${className}`} />
   // BUYER-009: a feed placeholder takes the shape its photo will have (the caller sets an aspect ratio) and says so visibly.
   return (
     <div role="img" aria-label={label} className={`flex items-center justify-center font-display font-bold ${pending ? 'flex-col gap-1' : ''} ${dark ? 'text-white/20' : 'bg-surface-raised text-text-muted'} ${className}`}>
@@ -2660,9 +2665,7 @@ function ShoppablePostUnit({ postId, at, following, liked, saved, onExplore, onS
       {/* The feed's media stays clean: no hotspots here. A Buyer enters Explore the Scene on purpose before choosing exact Product locations
           (Engagement System & Metrics Knowledge Base v1.0). The photo opens Explore the Scene; its focus outline is drawn inside the edge. */}
       <div className="relative w-full" style={{ background: SCENE_MEDIA }}>
-        {photo
-          ? <img src={photo} alt={label} className="block h-auto w-full" />
-          : <Placeholder label={label} initialsOf={post.title} dark pending className="aspect-[4/5] w-full text-6xl" />}
+        <Placeholder label={label} initialsOf={post.title} dark pending photo={photo} imgClassName="block h-auto w-full" className="aspect-[4/5] w-full text-6xl" />
         <button onClick={onExplore} aria-label={`Explore the Scene: ${post.title}, by ${seller.name}`} style={{ ...ON_PHOTO, ...INSET_FOCUS }} className="absolute inset-0 h-full w-full" />
       </div>
       {/* The Scene's actions. Like and Save are toggles (Like is the Scene's, never its Products'; Save keeps the Scene itself); no counts are shown.
@@ -2715,7 +2718,10 @@ function ProductPostCard({ productId, at, ends, onOpen }: { productId: ProductId
  * view inside the phone (zoom in/out, scroll to pan, Escape or Close to leave). One photo shows no navigation. The first photo keeps the Product's name as its alt text.
  */
 function ProductGallery({ productId, name }: { productId: ProductId; name: string }) {
-  const photos = livePhotos(productId)
+  // ASSET-IMPORT-02: a photo that fails to load (supplied photographs are absent on a clean checkout) leaves the gallery; none left = the placeholder.
+  const [failed, setFailed] = useState<readonly string[]>([])
+  const photos = livePhotos(productId).filter(src => !failed.includes(src))
+  const drop = (src: string) => () => setFailed(f => [...f, src])
   const [index, setIndex] = useState(0)
   const [zoom, setZoom] = useState<number | null>(null)
   const opener = useRef<HTMLButtonElement>(null)
@@ -2735,7 +2741,7 @@ function ProductGallery({ productId, name }: { productId: ProductId; name: strin
     <>
       <div role="group" aria-roledescription="carousel" aria-label={`${name} photos`} onKeyDown={e => { if (n > 1 && e.key === 'ArrowLeft') go(-1); if (n > 1 && e.key === 'ArrowRight') go(1) }}>
         <div className="relative">
-          <button ref={opener} type="button" onClick={() => setZoom(1)} aria-label={`Zoom photo ${current + 1} of ${n}`} className="block w-full"><img src={photos[current]} alt={alt(current)} className="h-80 w-full object-cover" /></button>
+          <button ref={opener} type="button" onClick={() => setZoom(1)} aria-label={`Zoom photo ${current + 1} of ${n}`} className="block w-full"><img src={photos[current]} alt={alt(current)} onError={drop(photos[current])} className="h-80 w-full object-cover" /></button>
           {n > 1 && (
             <>
               <button type="button" onClick={() => go(-1)} aria-label="Previous photo" className="absolute left-2 top-1/2 flex h-10 w-10 -translate-y-1/2 items-center justify-center rounded-full bg-black/50 text-white">‹</button>
@@ -2747,7 +2753,7 @@ function ProductGallery({ productId, name }: { productId: ProductId; name: strin
         {n > 1 && (
           <ul className="flex gap-2 overflow-x-auto px-5 pt-3" aria-label="Photo thumbnails">
             {photos.map((src, i) => (
-              <li key={i}><button type="button" onClick={() => setIndex(i)} aria-label={`Show photo ${i + 1} of ${n}`} aria-current={i === current} className={`block h-14 w-14 overflow-hidden rounded-lg border-2 ${i === current ? 'border-brand' : 'border-transparent'}`}><img src={src} alt="" className="h-full w-full object-cover" /></button></li>
+              <li key={i}><button type="button" onClick={() => setIndex(i)} aria-label={`Show photo ${i + 1} of ${n}`} aria-current={i === current} className={`block h-14 w-14 overflow-hidden rounded-lg border-2 ${i === current ? 'border-brand' : 'border-transparent'}`}><img src={src} alt="" loading="lazy" onError={drop(src)} className="h-full w-full object-cover" /></button></li>
             ))}
           </ul>
         )}
@@ -2763,7 +2769,7 @@ function ProductGallery({ productId, name }: { productId: ProductId; name: strin
             </span>
           </div>
           <div className="relative flex-1 overflow-auto" tabIndex={0} aria-label="Zoomed photo, scroll to move around">
-            <img src={photos[current]} alt={alt(current)} style={{ width: `${zoom * 100}%`, maxWidth: 'none', height: zoom === 1 ? '100%' : 'auto' }} className="object-contain" />
+            <img src={photos[current]} alt={alt(current)} onError={drop(photos[current])} style={{ width: `${zoom * 100}%`, maxWidth: 'none', height: zoom === 1 ? '100%' : 'auto' }} className="object-contain" />
           </div>
           {n > 1 && (
             <div className="flex items-center justify-between p-3 text-white">
@@ -2825,6 +2831,8 @@ export function SceneExplorer({ postId, at, selected, onSelect, onBack, onSeller
   // The canonical hotspot count, hotspot n tied to the nth tagged Product. DEMO_DATA gives no coordinates, so where they
   // sit on the placeholder is illustrative; the list numbers its Products to match.
   const media = liveSceneMedia(postId)
+  const scenePhoto = liveScenePhoto(postId)
+  const [photoFailed, setPhotoFailed] = useState<string | null>(null)
   const markers = media ? media.spots.filter(sp => post.tags.includes(sp.product as ProductId)).map(sp => ({ product: sp.product as ProductId, n: sp.n, style: { left: `${sp.x}%`, top: `${sp.y}%`, transform: 'translate(-50%, -50%)' } as const }))
     : post.tags.slice(0, post.hotspots).map((product, i) => ({ product, n: i + 1, style: EXPANDED_SPOTS[i] as CSSProperties }))
   const current = selected && post.tags.includes(selected) ? selected : null
@@ -2846,8 +2854,9 @@ export function SceneExplorer({ postId, at, selected, onSelect, onBack, onSeller
         {onMore && <IconButton label="More options" onClick={onMore}>•••</IconButton>}
       </div>
       <div className="relative min-h-0 flex-[70]" style={{ background: SCENE_MEDIA }}>
-        <Placeholder label={`${seller.name} Scene: ${post.title}`} initialsOf={post.title} dark photo={liveScenePhoto(postId)} className="absolute inset-0 h-full w-full text-6xl" />
-        {post.positioned === false && <span role="status" className="absolute left-3 top-3 rounded-full bg-black/60 px-2.5 py-1 text-[11px] font-semibold text-white">Photo pending · tagged Products are listed below</span>}
+        <Placeholder label={`${seller.name} Scene: ${post.title}`} initialsOf={post.title} dark photo={scenePhoto} onFail={() => setPhotoFailed(scenePhoto ?? null)} className="absolute inset-0 h-full w-full text-6xl" />
+        {/* ASSET-IMPORT-02: a supplied photograph has no hotspot coordinates yet (none are invented), so the note no longer says "Photo pending" while it shows. */}
+        {post.positioned === false && <span role="status" className="absolute left-3 top-3 rounded-full bg-black/60 px-2.5 py-1 text-[11px] font-semibold text-white">{scenePhoto && scenePhoto !== photoFailed ? 'Tagged Products are listed below' : 'Photo pending · tagged Products are listed below'}</span>}
         {markers.map(marker => {
           const { product } = marker
           const on = product === current

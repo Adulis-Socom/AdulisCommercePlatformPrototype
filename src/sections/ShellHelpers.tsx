@@ -5,6 +5,15 @@ import { initials } from '../demo-data'
 
 /* ─── Phone Frame ─── */
 /** `clock` is the status-bar time: the story moment the surface shows ('10:25'). */
+/**
+ * ASSET-IMPORT-02: a picture that may be missing (the founder's photographs are private and absent on a clean checkout). Returns the source to show,
+ * undefined once it failed to load, and the onError handler; the caller then renders its own labelled placeholder in the same slot.
+ */
+export function usePhoto(src: string | undefined): [string | undefined, () => void] {
+  const [failed, setFailed] = useState<string | null>(null)
+  return [src && src !== failed ? src : undefined, () => setFailed(src ?? null)]
+}
+
 export function PhoneFrame({ children, label, clock, toolbar }: { children: ReactNode; label?: string; clock: string; toolbar?: ReactNode }) {
   return (
     <div className="phone-stage flex flex-col items-center py-10" style={{ background: 'var(--color-background)', minHeight: '100%' }}>
