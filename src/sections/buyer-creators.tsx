@@ -10,6 +10,7 @@ import { newInteractionId, useCreators } from '../creator/store'
 import { creatorImageUrl } from '../creator/data'
 import { LABEL_TEXT, creatorBySlug, onReferral, promotionBySlug, promotionLabel, publicProfilePromotions, publicPromotion, type PublicPromotion, type ReferralSeam, type ReferralStep } from '../creator/discovery'
 import { isSafeOutboundUrl } from '../creator/rules'
+import { REASON_TEXT, REPORT_REASONS, type ReportReason, type ReportTarget } from '../creator/moderation'
 import { PROVIDER_LABEL, linksOf } from '../creator/admission'
 import type { CreatorProfile } from '../creator/types'
 import { LIVE_SELLERS } from '../demo-data/live'
@@ -83,9 +84,41 @@ export function usePromotionTitle() {
   return (id: string) => (store && publicPromotion(store.state, store.world, id)?.revision.title) || 'Unavailable Promotion'
 }
 
+// ---------- Report a Creator or a Promotion (CRE-OPS-01; ADU-PROM-01 p.9) ----------
+export interface CreatorReportTarget { target_type: ReportTarget; target_id: string; subject: string }
+/** The signed-in Buyer's report (the Buyer app gates it: Guests get the sign-in sheet, public visitors the Install prompt). The moderation layer decides. */
+export function CreatorReportSheet({ target, account, onClose }: { target: CreatorReportTarget; account: string; onClose: () => void }) {
+  const store = useCreators()!
+  const [reason, setReason] = useState<ReportReason | ''>('')
+  const [details, setDetails] = useState('')
+  const [done, setDone] = useState<{ ok: boolean; message: string } | null>(null)
+  const submit = () => { if (reason) { const r = store.act({ type: 'REPORT', role: 'BUYER', actor: account, target_type: target.target_type, target_id: target.target_id, reason, details }); setDone({ ok: r.ok, message: r.message }) } }
+  return (
+    <BottomSheet title={target.target_type === 'PROMOTION' ? 'Report Promotion' : 'Report Creator'} onClose={onClose}>
+      {dismiss => done ? (
+        <div className="py-2" data-report-result={done.ok ? 'ok' : 'refused'} role="status">
+          <p className="font-display text-lg font-semibold">{done.ok ? 'Report submitted' : 'Not submitted'}</p>
+          <p className="mt-1 text-sm text-text-secondary">{done.message}</p>
+          <Button variant="tertiary" onClick={dismiss} style={{ marginTop: 12 }}>Done</Button>
+        </div>
+      ) : (
+        <div data-creator-report={target.target_type}>
+          <p className="text-xs text-text-muted">{target.subject} · Reports are confidential: the Creator never learns who reported.</p>
+          <div className="mt-3 flex flex-col gap-2">{REPORT_REASONS.BUYER[target.target_type].map(v => <button key={v} type="button" data-report-reason={v} aria-pressed={reason === v} onClick={() => setReason(v)} className={`rounded-xl border p-3 text-left text-sm font-semibold ${reason === v ? 'border-brand bg-brand-muted' : 'border-border'}`}>{REASON_TEXT[v]}</button>)}</div>
+          <label className="mt-3 block text-xs font-semibold text-text-secondary">What is wrong? (optional)
+            <textarea rows={2} maxLength={300} value={details} onChange={e => setDetails(e.target.value)} className="mt-1 block w-full rounded-xl border border-border bg-surface p-2 text-sm text-text-primary" />
+          </label>
+          <Button disabled={!reason} onClick={submit} data-report-submit style={{ width: '100%', marginTop: 12 }}>Submit report</Button>
+        </div>
+      )}
+    </BottomSheet>
+  )
+}
+
 // ---------- public Creator profile (ADU-CRE-01 p.7) ----------
-export function CreatorProfileView({ slug, following, onFollow, onBack, onShare, onPromotion, onHome, onSearch }: {
+export function CreatorProfileView({ slug, following, onFollow, onBack, onShare, onReport, onPromotion, onHome, onSearch }: {
   slug: string; following: boolean; onFollow: (creator: CreatorProfile) => void; onBack: () => void; onShare: (creator: CreatorProfile) => void
+  onReport: (target: CreatorReportTarget) => void
   onPromotion: (x: PublicPromotion) => void; onHome: () => void; onSearch: () => void
 }) {
   const store = useCreators()
@@ -108,6 +141,7 @@ export function CreatorProfileView({ slug, following, onFollow, onBack, onShare,
         {creator.bio && <p className="mt-3 text-sm leading-relaxed text-text-secondary">{creator.bio}</p>}
         {links.length > 0 && <p data-creator-links className="mt-2 text-xs text-text-muted">{links.map(l => `${PROVIDER_LABEL[l.provider]} ${l.handle}`).join(' · ')} · verified (simulated)</p>}
         <Button size="sm" variant={following ? 'secondary' : 'primary'} aria-pressed={following} data-follow-creator={following ? 'on' : 'off'} onClick={() => onFollow(creator)} style={{ marginTop: 12 }}>{following ? 'Following' : 'Follow'}</Button>
+        <Button size="sm" variant="tertiary" data-report-creator onClick={() => onReport({ target_type: 'CREATOR_PROFILE', target_id: creator.creator_id, subject: creator.display_name })} style={{ marginTop: 12, marginLeft: 8 }}>Report</Button>
         <SectionLabel>Promotions</SectionLabel>
         {promotions.length === 0
           ? <p role="status" className="rounded-xl bg-surface-raised p-4 text-sm text-text-secondary">No public Promotions right now.</p>
@@ -121,9 +155,9 @@ export function CreatorProfileView({ slug, following, onFollow, onBack, onShare,
 // ---------- Promotion detail (ADU-CRE-01 p.7, ADU-PROM-01 p.9) ----------
 export type OutboundAction = 'PHONE' | 'WEBSITE' | 'SOCIAL' | 'ADDRESS' | 'ORIGINAL_POST'
 const PHONE = /^\+\d[\d ]{7,17}$/
-export function PromotionDetailView({ slug, at, liked, saved, onLike, onSave, onShare, onBack, onCreator, onProduct, onScene, onSeller, onAskSeller, onOutbound, onHome, onSearch }: {
+export function PromotionDetailView({ slug, at, liked, saved, onLike, onSave, onShare, onReport, onBack, onCreator, onProduct, onScene, onSeller, onAskSeller, onOutbound, onHome, onSearch }: {
   slug: string; at: Moment; liked: boolean; saved: boolean
-  onLike: (x: PublicPromotion) => void; onSave: (x: PublicPromotion) => void; onShare: (x: PublicPromotion) => void; onBack: () => void; onCreator: (x: PublicPromotion) => void
+  onLike: (x: PublicPromotion) => void; onSave: (x: PublicPromotion) => void; onShare: (x: PublicPromotion) => void; onReport: (target: CreatorReportTarget) => void; onBack: () => void; onCreator: (x: PublicPromotion) => void
   onProduct: (x: PublicPromotion, id: ProductId) => void; onScene: (x: PublicPromotion, id: ShoppablePostId) => void; onSeller: (x: PublicPromotion, id: SellerId) => void; onAskSeller: (x: PublicPromotion, id: SellerId) => void
   /** An explicit external action the Buyer confirmed (29H records it for the Creator only, never as a registered Seller referral). */
   onOutbound: (x: PublicPromotion, action: OutboundAction) => void
@@ -161,10 +195,11 @@ export function PromotionDetailView({ slug, at, liked, saved, onLike, onSave, on
           {src.availability === 'AVAILABLE' && isSafeOutboundUrl(src.url)
             ? <button type="button" data-original-post onClick={() => setOutbound({ action: 'ORIGINAL_POST', label: `Original post on ${PROVIDER_LABEL[src.provider]}`, href: src.url, text: src.url })} className="mt-2 min-h-11 text-xs font-semibold text-brand-text underline">Original post on {PROVIDER_LABEL[src.provider]}</button>
             : <p data-original-post="unavailable" className="mt-2 text-xs text-text-muted">Original post unavailable</p>}
-          <div role="group" aria-label="Promotion actions" className="mt-3 flex gap-2">
+          <div role="group" aria-label="Promotion actions" className="mt-3 flex flex-wrap gap-2">
             <Button size="sm" variant={liked ? 'secondary' : 'tertiary'} aria-pressed={liked} data-like-promotion={liked ? 'on' : 'off'} onClick={() => onLike(x)}>{liked ? 'Liked' : 'Like'}</Button>
             <Button size="sm" variant={saved ? 'secondary' : 'tertiary'} aria-pressed={saved} data-save-promotion={saved ? 'on' : 'off'} onClick={() => onSave(x)}>{saved ? 'Saved' : 'Save'}</Button>
             <Button size="sm" variant="tertiary" data-share-promotion onClick={() => onShare(x)}>Share</Button>
+            <Button size="sm" variant="tertiary" data-report-promotion onClick={() => onReport({ target_type: 'PROMOTION', target_id: x.promotion.promotion_id, subject: x.revision.title })}>Report</Button>
           </div>
 
           {r && (

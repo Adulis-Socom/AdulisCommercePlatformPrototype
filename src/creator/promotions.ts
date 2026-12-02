@@ -8,6 +8,7 @@
 import { isoAt } from '../simulation/clock.ts'
 import { applyAdmission, creatorOf, type AdmissionAction, type AdmissionResult, type AdmissionState } from './admission.ts'
 import { AUTHORING_ACTIONS, applyAuthoring, republish, statusOf, type AuthoringAction } from './authoring.ts'
+import { MODERATION_ACTIONS, applyModeration, withAudit, type ModerationAction } from './moderation.ts'
 import { creatorCan, eligibilityReasons, replayWorld, type World } from './rules.ts'
 import type { Promotion, PromotionRevision } from './types.ts'
 export { statusOf }
@@ -21,7 +22,7 @@ export type PromotionAction =
   /** Explicit revalidation of a Private Promotion: it returns only when every current check passes (no automatic restoration, CPD-014). */
   | { type: 'REPUBLISH'; account: string; promotion_id: string }
   | { type: 'ARCHIVE'; account: string; promotion_id: string }
-export type CreatorAction = AdmissionAction | PromotionAction | AuthoringAction
+export type CreatorAction = AdmissionAction | PromotionAction | AuthoringAction | ModerationAction
 const PROMOTION_ACTIONS: readonly string[] = ['PIN', 'UNPIN', 'PIN_UP', 'WITHDRAW', 'REPUBLISH', 'ARCHIVE']
 
 // ---------- reads ----------
@@ -103,9 +104,11 @@ export function applyPromotion(s: AdmissionState, a: PromotionAction, w: World):
   return yes(`"${title}" is archived: it is no longer public and leaves your profile.`, compact(set({ state: 'ARCHIVED', archived_at: at, pin_rank: null, state_changed_at: at }), creator.creator_id), { consents })
 }
 
-/** The one action entry point of the Creator store: admission (admission.ts) or Promotion management (above). */
-export const applyCreator = (s: AdmissionState, a: CreatorAction, w: World): AdmissionResult =>
-  PROMOTION_ACTIONS.includes(a.type) ? applyPromotion(s, a as PromotionAction, w) : AUTHORING_ACTIONS.includes(a.type) ? applyAuthoring(s, a as AuthoringAction, w) : applyAdmission(s, a as AdmissionAction)
+/** The one action entry point of the Creator store: admission (admission.ts), Promotion management (above), authoring, or moderation (29I); every
+ *  case-changing result gets its append-only audit entry (`withAudit`). */
+export const applyCreator = (s: AdmissionState, a: CreatorAction, w: World): AdmissionResult => withAudit(s,
+  PROMOTION_ACTIONS.includes(a.type) ? applyPromotion(s, a as PromotionAction, w) : AUTHORING_ACTIONS.includes(a.type) ? applyAuthoring(s, a as AuthoringAction, w) : MODERATION_ACTIONS.includes(a.type) ? applyModeration(s, a as ModerationAction, w) : applyAdmission(s, a as AdmissionAction),
+  a as { type: string })
 
 /**
  * Fold a saved log over the seed as HISTORY (BUG-29F-3): time-dependent effective facts are not re-checked (`replayWorld`), so a Promotion published while

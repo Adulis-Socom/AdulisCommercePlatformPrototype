@@ -316,6 +316,8 @@ export function applyAuthoring(s: AdmissionState, a: AuthoringAction, w: World):
     const promo = s.promotions.find(p => p.promotion_id === a.promotion_id)
     const cur = promo && currentRevision(s, promo)
     if (!promo || !cur?.external) return no('NOT_EXTERNAL', 'Only a published external business Promotion has contact data to correct.')
+    // CRE-OPS-01: separation of duties, as every moderation decision (no Operator corrects a Promotion of an Account they hold).
+    if (s.creators.find(c => c.creator_id === promo.creator_id)?.account_id === op.account_id) return no('SELF_DECISION', 'You hold the Creator\'s Account, so another Founder Operator must make this correction.')
     if (!a.reason.trim()) return no('REASON_REQUIRED', 'Record why the contact data is corrected.')
     const external: ExternalBusiness = { ...a.external, business_name: a.external.business_name.trim(), contact_created_at: cur.external.contact_created_at, last_contact_edit_at: cur.external.last_contact_edit_at }
     const ps = externalProblems(external)

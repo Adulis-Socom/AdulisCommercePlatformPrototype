@@ -38,7 +38,7 @@ import { useCreators, type CreatorStore } from '../creator/store'
 import { CREATOR_DATA } from '../creator/data'
 import { creatorBySlug, followedPromotions, followingFeed, onReferral, promotionBySlug, promotionSaveKey, referralSeam, sceneLeads, searchCreators, searchPromotions, type PublicPromotion, type ReferralSeam } from '../creator/discovery'
 import type { CreatorProfile, SourceSurface } from '../creator/types'
-import { CreatorProfileView, CreatorRow, FollowingPromotion, ForYouAttribution, ForYouExperimentSwitch, PromotionCard, PromotionDetailView, ReferralTrack, SavedPromotion, sellerName as creatorSellerName, usePromotionTitle } from './buyer-creators'
+import { CreatorProfileView, CreatorReportSheet, CreatorRow, type CreatorReportTarget, FollowingPromotion, ForYouAttribution, ForYouExperimentSwitch, PromotionCard, PromotionDetailView, ReferralTrack, SavedPromotion, sellerName as creatorSellerName, usePromotionTitle } from './buyer-creators'
 import {
   BUYERS, BUYER_IDS, CHATBOTS, CHECKOUT_TESTS, CLAIMS, COLLECTIONS, COLLECTION_IDS, CONTEXT_GROUPS, CONVERSATIONS, CONVERSATION_IDS, COURIERS, DELETION_CONSEQUENCES, DELETION_REASONS, DEMO_CARTS, GENERAL_CONTEXT, GUEST_STATE,
   MARKET, MODERATION_CASES, ORDERS, ORDER_TIMELINES, REVIEWS, REVIEW_IDS, SURFACE_DEFAULTS,
@@ -532,6 +532,8 @@ function BuyerApp({ demoTarget, buyerId, resume, onSwitchAccount, onCreatorMode,
   const [reportOpen, setReportOpen] = useState(false)
   // What Report reports: the selected Scene, or the selected Product (Product More, PR-005).
   const [reportKind, setReportKind] = useState<'scene' | 'product'>('scene')
+  // CRE-OPS-01: a Creator or Promotion report (signed-in Buyers only; the moderation layer opens or joins the case).
+  const [creatorReport, setCreatorReport] = useState<CreatorReportTarget | null>(null)
   // Reviews written or edited in this session (PR-005), by entitlement key.
   const [myReviews, setMyReviews] = useState<Partial<Record<string, SessionReview>>>({})
   // Seller Stories (PR-003): the Seller whose Stories are open, and the Stories seen in this session (transient).
@@ -928,6 +930,7 @@ function BuyerApp({ demoTarget, buyerId, resume, onSwitchAccount, onCreatorMode,
   // Hide takes the Scene out of every Home channel for this session; Not Interested is For You only.
   const hideScene = (post: ShoppablePostId, from: Intent) => requireSignIn("Sign in to hide content you're not interested in", from, () => { setHiddenScenes(posts => (posts.includes(post) ? posts : [...posts, post])); setToast('Scene hidden for this session') })
   const report = (post: ShoppablePostId, from: Intent) => { setPostId(post); setReportKind('scene'); requireSignIn('Sign in to report this Scene', { ...from, then: 'report' }, () => setReportOpen(true)) }
+  const reportCreator = (target: CreatorReportTarget, from: Intent) => requireSignIn(target.target_type === 'PROMOTION' ? 'Sign in to report this Promotion' : 'Sign in to report this Creator', from, () => setCreatorReport(target))
   const reportProduct = () => { setReportKind('product'); requireSignIn('Sign in to report this Product', { screen: 'product', then: 'report' }, () => setReportOpen(true)) }
   // The Reviews Maya may write now (PR-005): only from her Orders' Review Grants, never from signing in, viewing,
   // saving or an incomplete Order. A guest has none, and reads Reviews without any writing controls.
@@ -1099,6 +1102,7 @@ function BuyerApp({ demoTarget, buyerId, resume, onSwitchAccount, onCreatorMode,
     if (collectionSheet) return setCollectionSheet(null)
     if (addedToCart) return setAddedToCart(null)
     if (reportOpen) return setReportOpen(false)
+    if (creatorReport) return setCreatorReport(null)
     if (discoverySheet) return setDiscoverySheet(null)
     const back = frame.current?.querySelector<HTMLButtonElement>('button[aria-label="Back"]')
     if (back) return back.click()
@@ -1280,6 +1284,7 @@ function BuyerApp({ demoTarget, buyerId, resume, onSwitchAccount, onCreatorMode,
             onFollow={creator => followCreator(creator, { screen: 'creator' })}
             onBack={() => goBack('feed')}
             onShare={creator => setDiscoverySheet({ kind: 'share', creator: creator.public_slug })}
+            onReport={t => reportCreator(t, { screen: 'creator' })}
             onPromotion={x => openPromotion(x, 'CREATOR_PROFILE')}
             onHome={() => goTab('home')}
             onSearch={() => goTab('shop')}
@@ -1295,6 +1300,7 @@ function BuyerApp({ demoTarget, buyerId, resume, onSwitchAccount, onCreatorMode,
             onLike={x => likePromotion(x, { screen: 'promotion' })}
             onSave={x => toggleSave(promotionSaveKey(x.promotion.promotion_id), { screen: 'promotion' })}
             onShare={x => setDiscoverySheet({ kind: 'share', promotion: x.promotion.public_slug })}
+            onReport={t => reportCreator(t, { screen: 'promotion' })}
             onBack={() => goBack('feed')}
             onCreator={x => openCreator(x.creator.public_slug)}
             onProduct={(x, id) => { viaPromotion(x, { type: 'PRODUCT', id }); openProduct(id) }}
@@ -1502,6 +1508,7 @@ function BuyerApp({ demoTarget, buyerId, resume, onSwitchAccount, onCreatorMode,
             onCart={() => { setAddedToCart(null); setScreen('seller-cart') }}
           />
         )}
+        {creatorReport && signedIn && !pub && <CreatorReportSheet target={creatorReport} account={buyerAccount(BUYER)} onClose={() => setCreatorReport(null)} />}
         {reportOpen && (reportKind === 'product'
           ? <ReportSheet title="Report Product" subject={PRODUCTS[productId].name} onClose={() => setReportOpen(false)} />
           // The moderation case DEMO_DATA records for this Scene's report; a report on another Scene is transient.

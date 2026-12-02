@@ -208,14 +208,22 @@ function Claims({ store, sellerId, memberId }: { store: CreatorStore; sellerId: 
     const r = store.act({ type: 'REQUEST_CLAIM', member: memberId, context: 'SELLER', promotion_id: id })
     setMsg({ ok: r.ok, text: r.message }); if (r.ok) setRef('')
   }
+  // CRE-OPS-01: a complaint that a Creator published this business's contact details without consent (ADU-PROM-01 p.10): taken down while Adulis investigates.
+  const complain = () => {
+    const id = /prm-\d{3}\b/i.exec(ref)?.[0].toUpperCase()
+    if (!id || !memberId) return setMsg({ ok: false, text: 'Enter the Promotion reference exactly, for example PRM-030 or its shared link.' })
+    const r = store.act({ type: 'REPORT', role: 'SELLER', actor: memberId, context: 'SELLER', target_type: 'PROMOTION', target_id: id, reason: 'UNAUTHORIZED_BUSINESS_CONTACT' })
+    setMsg({ ok: r.ok, text: r.message }); if (r.ok) setRef('')
+  }
   const label: Record<string, string> = { REQUESTED: 'Waiting for the Creator', APPROVED: 'Converted to your Products and Scenes', REJECTED: 'Rejected', DISPUTED: 'Disputed by the Creator: Adulis reviews it' }
   return (
     <section className="mt-8 border-t border-border pt-5" data-claims>
       <h2 className="font-display text-lg font-semibold">Business claims</h2>
-      <p className="mt-1 text-xs leading-relaxed text-text-muted">A Creator promoted your business before it was on Adulis? Name that one Promotion. The Creator acknowledges it and tags your Products or Scenes, then you confirm. Adulis never links other references to your business by name.</p>
+      <p className="mt-1 text-xs leading-relaxed text-text-muted">A Creator promoted your business before it was on Adulis? Name that one Promotion. The Creator acknowledges it and tags your Products or Scenes, then you confirm. Adulis never links other references to your business by name. If a Creator published your contact details without your consent, report it instead: Adulis hides it while investigating.</p>
       <div className="mt-3 flex flex-col gap-2 sm:flex-row sm:items-end" data-claim-form>
         <div className="min-w-0 flex-1"><TextInput label="Promotion reference" value={ref} onChange={e => setRef(e.target.value)} placeholder="PRM-030 or the shared link" data-claim-input /></div>
         <Button variant="secondary" onClick={send} data-claim-send>Send claim</Button>
+        <Button variant="tertiary" onClick={complain} data-contact-complaint>Report unauthorized contact</Button>
       </div>
       <Result msg={msg} />
       <ul className="mt-3 flex flex-col gap-2">

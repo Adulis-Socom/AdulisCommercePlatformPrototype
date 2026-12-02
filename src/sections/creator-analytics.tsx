@@ -212,6 +212,8 @@ export function CreatorAnalytics({ creator }: { creator: CreatorProfile }) {
           <li key={`${r.promotion_id}#${r.revision_no}`} data-promotion-metrics={r.promotion_id} data-revision={r.revision_no} data-state={r.state} className="rounded-xl bg-surface-raised p-3 text-xs">
             <span className="block text-sm font-semibold">{r.title}</span>
             <span className="block text-text-muted">Revision {r.revision_no} · {r.kind} · {PROMOTION_STATE_LABEL[r.state]}{HISTORICAL.includes(r.state) ? ' · historical campaign' : ''}</span>
+            {/* CRE-OPS-01 (CPD-097): the owner keeps its historical aggregates of a moderated Promotion, labelled; a restriction earns no new credit. */}
+            {r.state === 'RESTRICTED' && <span className="mt-1 block text-text-secondary" data-restricted-figures>Restricted by Adulis moderation: historical figures only; it earns no new referral credit while restricted.</span>}
             <span className="mt-1 block" data-row-source="measured">Session: {r.m ? line(r.m, rep.keys.filter(k => k !== 'profile_visits')) : 'no measured activity'}</span>
             <span className="mt-0.5 block text-text-secondary" data-row-source="baseline">Baseline: {r.b ? line(r.b, BASELINE_KEYS.filter(k => k !== 'profile_visits')) : 'no baseline rows'}</span>
           </li>

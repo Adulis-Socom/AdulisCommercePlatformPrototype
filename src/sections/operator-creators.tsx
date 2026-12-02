@@ -7,6 +7,9 @@ import { Textarea } from '../components/ui/Input'
 import { useCreators, type CreatorStore } from '../creator/store'
 import { applicationsOf, currentPolicy, latestApplication, openIdentityCases, policyHistory, PROVIDER_LABEL, type Decision } from '../creator/admission'
 import { CREATOR_STATES, type CreatorState } from '../creator/types'
+import { REASON_TEXT, caseCreator, isModerationCase } from '../creator/moderation'
+import { revisionOf, statusOf, type CreatorAction } from '../creator/promotions'
+import { currentRevision } from '../creator/authoring'
 import { STATE_LABEL } from './creator-application'
 import { Block, Drawer, Line } from './operator-marketplace'
 import { ACCENT, BG, BORDER, DarkField, MUTED, OperatorButton, OperatorHeader, OperatorState, RAISED, SURFACE, TEXT } from './OperatorConsole'
@@ -147,6 +150,7 @@ export function PartnershipCasesPanel() {
   const disputed = state.claims.filter(c => c.status === 'DISPUTED' || (c.status === 'REQUESTED' && !c.creator_acknowledged))
   const title = (pid: string) => { const p = state.promotions.find(x => x.promotion_id === pid); return state.revisions.find(r => r.promotion_id === pid && r.revision_no === (p?.current_revision ?? p?.draft_revision))?.title ?? pid }
   const resolve = (consent_id: string, decision: 'REVOKE' | 'KEEP') => { const r = store.act({ type: 'RESOLVE_REVOCATION', operator: actor, consent_id, decision, reason: reason[consent_id] ?? '' }); setMsg({ ok: r.ok, text: r.message }) }
+  const claimReview = (claim_id: string, decision: 'REJECT_CLAIM' | 'REOPEN_CLAIM') => { const r = store.act({ type: 'RESOLVE_CLAIM', operator: actor, claim_id, decision, reason: reason[claim_id] ?? '' }); setMsg({ ok: r.ok, text: r.message }) }
   return (
     <div className="mx-auto max-w-5xl p-8" data-op-panel="partnership-cases">
       <OperatorHeader title="Partnership cases" description={`${pending.length} revocation request${pending.length === 1 ? '' : 's'} · ${disputed.length} open business claim${disputed.length === 1 ? '' : 's'} · fictional demonstration data`} />
@@ -171,10 +175,152 @@ export function PartnershipCasesPanel() {
       <section className="mt-5 rounded-2xl border p-5" style={{ borderColor: BORDER, background: SURFACE }} data-op-claims={disputed.length}>
         <h2 className="text-xs font-semibold uppercase tracking-wider" style={{ color: MUTED }}>External business claims</h2>
         {disputed.length === 0 && <Line>None open.</Line>}
-        {disputed.map(k => <p key={k.claim_id} data-op-claim={k.claim_id} data-status={k.status} className="mt-2 text-xs leading-relaxed" style={{ color: TEXT }}><span className="font-mono font-semibold" style={{ color: ACCENT }}>{k.claim_id}</span> · {k.case_id} · {k.claimant_seller_id} claims {k.promotion_id} "{title(k.promotion_id)}" · {k.status === 'DISPUTED' ? `disputed by the Creator: ${k.dispute_reason}` : 'waiting for the Creator'}</p>)}
-        <p className="mt-3 text-[11px]" style={{ color: MUTED }}>Undisputed claims complete when the Creator acknowledges and the Seller confirms. Review of disputed claims arrives with Creator moderation.</p>
+        {disputed.map(k => (
+          <div key={k.claim_id} data-op-claim={k.claim_id} data-status={k.status} className="mt-3 border-t pt-3 text-xs leading-relaxed" style={{ borderColor: BORDER, color: TEXT }}>
+            <p><span className="font-mono font-semibold" style={{ color: ACCENT }}>{k.claim_id}</span> · {k.case_id} · {k.claimant_seller_id} claims {k.promotion_id} "{title(k.promotion_id)}" · {k.status === 'DISPUTED' ? `disputed by the Creator: ${k.dispute_reason}` : 'waiting for the Creator'}</p>
+            {/* CRE-OPS-01: Operator review of a disputed claim (RESOLVE_CLAIM; separation of duties and the reason are enforced in src/creator/moderation.ts). */}
+            {k.status === 'DISPUTED' && <>
+              <div className="mt-2 max-w-xl"><Textarea label="Review reason (required)" rows={2} value={reason[k.claim_id] ?? ''} onChange={e => setReason(r => ({ ...r, [k.claim_id]: e.target.value }))} /></div>
+              <div className="mt-2 flex flex-wrap gap-2">
+                <OperatorButton variant="secondary" onClick={() => claimReview(k.claim_id, 'REOPEN_CLAIM')}>Claim is valid: ask the Creator again</OperatorButton>
+                <OperatorButton variant="secondary" onClick={() => claimReview(k.claim_id, 'REJECT_CLAIM')}>Reject claim</OperatorButton>
+              </div>
+            </>}
+          </div>
+        ))}
+        <p className="mt-3 text-[11px]" style={{ color: MUTED }}>Undisputed claims complete when the Creator acknowledges and the Seller confirms. A disputed claim is rejected (the external reference stays) or reopened for the Creator's acknowledgement; Adulis never converts a Creator's Promotion without the Creator and the Seller.</p>
       </section>
     </div>
+  )
+}
+
+/**
+ * CRE-OPS-01 (29I): the report-driven Creator moderation queue (CREATOR_PROFILE and PROMOTION cases from Buyer reports and Seller complaints, plus the
+ * fixtures' cases). No pre-approval queue of Promotions exists: publication is structural, review starts from a report (ADU-PROM-01 p.10). Restrict,
+ * suspend, dismiss, appeal review, restoration after a current recheck and the audited contact correction all run through src/creator/moderation.ts.
+ * The reporter is shown as a role only (BUYER / SELLER / BUSINESS / SYSTEM), never an identity.
+ */
+const CASE_TONE: Record<string, 'danger' | 'warning' | 'success' | 'neutral'> = { OPEN: 'warning', APPEALED: 'warning', ACTIONED: 'danger', DISMISSED: 'neutral' }
+export function CreatorModerationPanel() {
+  const store = useCreators()!
+  const { state } = store
+  const [actor, setActor] = useState(state.operators[0]?.operator_id ?? '')
+  const [filter, setFilter] = useState<'Open' | 'All'>('Open')
+  const [open, setOpen] = useState<string | null>(null)
+  const all = state.cases.filter(isModerationCase)
+  const rows = all.filter(k => filter === 'All' || k.status === 'OPEN' || k.status === 'APPEALED').sort((a, b) => Number(b.status === 'OPEN' || b.status === 'APPEALED') - Number(a.status === 'OPEN' || a.status === 'APPEALED') || Date.parse(b.opened_at) - Date.parse(a.opened_at))
+  const waiting = all.filter(k => k.status === 'OPEN' || k.status === 'APPEALED').length
+  const cols = 'grid-cols-[64px_1.3fr_1fr_90px_60px_100px_100px_84px]'
+  return (
+    <div className="mx-auto max-w-[1500px] p-8" data-op-panel="creator-moderation">
+      <OperatorHeader title="Creator moderation" description={`${all.length} cases · ${waiting} waiting (open or appealed) · report-driven: Promotions are never pre-approved one by one · fictional demonstration data`} />
+      <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
+        <ActorSwitch store={store} actor={actor} setActor={setActor} />
+        <div role="group" aria-label="Case filter" className="flex rounded-lg p-1" style={{ background: RAISED }}>{(['Open', 'All'] as const).map(v => <button key={v} type="button" aria-pressed={filter === v} onClick={() => setFilter(v)} className="rounded px-3 py-2 text-xs font-semibold" style={{ background: filter === v ? SURFACE : 'transparent', color: filter === v ? ACCENT : MUTED }}>{v === 'Open' ? 'Waiting' : 'All'}</button>)}</div>
+      </div>
+      <div className="rtable rtable-scroll overflow-hidden rounded-2xl border" style={{ borderColor: BORDER, background: SURFACE, '--rtable-min': '900px' } as CSSProperties}>
+        <div className={`rtable-head grid ${cols} gap-3 px-4 py-3 ${th}`} style={{ background: RAISED, color: MUTED }}><span>Case</span><span>Target</span><span>Reason</span><span>Reported by</span><span>Reports</span><span>Status</span><span>Opened</span><span>Review</span></div>
+        {rows.map(k => {
+          const creator = caseCreator(state, k)
+          return (
+            <div key={k.case_id} data-cr-mod={k.case_id} data-status={k.status} data-outcome={k.outcome ?? ''} className={`rtable-row grid ${cols} items-center gap-3 border-t px-4 py-3 text-xs`} style={{ borderColor: BORDER, color: TEXT }}>
+              <span className="rtable-primary font-mono font-semibold" style={{ color: ACCENT }}>{k.case_id}</span>
+              <span data-label="Target" className="rtable-wide"><span className="block font-semibold">{k.target_type === 'PROMOTION' ? `${k.target_id} · ${titleOf(store, k.target_id)}` : creator?.display_name ?? k.target_id}</span><span style={{ color: MUTED }}>{k.target_type === 'PROMOTION' ? `Promotion by ${creator?.display_name ?? '—'}` : `Creator profile · ${creator?.handle ?? ''}`}</span></span>
+              <span data-label="Reason">{REASON_TEXT[k.reason] ?? k.reason}</span>
+              <span data-label="Reported by">{k.reporter_kind.toLowerCase()}</span>
+              <span data-label="Reports" className="font-mono">{k.reports ?? 1}</span>
+              <span data-label="Status"><OperatorState tone={CASE_TONE[k.status]}>{k.status.toLowerCase()}{k.outcome ? ` · ${k.outcome.toLowerCase().replace(/_/g, ' ')}` : ''}</OperatorState></span>
+              <span data-label="Opened" className="font-mono">{when(k.opened_at)}</span>
+              <span className="rtable-wide"><OperatorButton variant={k.status === 'OPEN' || k.status === 'APPEALED' ? 'primary' : 'secondary'} onClick={() => setOpen(k.case_id)}>{k.status === 'OPEN' || k.status === 'APPEALED' ? 'Review' : 'Open'}</OperatorButton></span>
+            </div>
+          )
+        })}
+      </div>
+      {rows.length === 0 && <p data-op-empty className="mt-4 text-xs" style={{ color: MUTED }}>No cases waiting.</p>}
+      <p className="mt-3 text-[11px]" style={{ color: MUTED }}>Restriction and suspension remove every public projection at once (Search, profile, Promotion detail, Following, Collections, For You, shared links). Restoration re-checks eligibility now and returns Promotions only through the Creator's revalidation. An Operator who holds an Account concerned cannot decide; an appeal goes to the other Founder Operator. Staff Operators are not active.</p>
+      {open && <ModerationCase key={open} store={store} caseId={open} actor={actor} setActor={setActor} onClose={() => setOpen(null)} />}
+    </div>
+  )
+}
+const titleOf = (store: CreatorStore, pid: string) => { const p = store.state.promotions.find(x => x.promotion_id === pid); return p ? revisionOf(store.state, p)?.title ?? pid : pid }
+
+function ModerationCase({ store, caseId, actor, setActor, onClose }: { store: CreatorStore; caseId: string; actor: string; setActor: (id: string) => void; onClose: () => void }) {
+  const { state, world } = store
+  const k = state.cases.find(x => x.case_id === caseId)!
+  const creator = caseCreator(state, k)
+  const promo = k.target_type === 'PROMOTION' ? state.promotions.find(p => p.promotion_id === k.target_id) : undefined
+  const [reason, setReason] = useState('')
+  const [msg, setMsg] = useState<Msg>(null)
+  const run = (a: CreatorAction) => { const r = store.act(a); setMsg({ ok: r.ok, text: r.message }); if (r.ok) setReason('') }
+  const ev = k.evidence
+  const restorable = (k.status === 'ACTIONED' || k.status === 'APPEALED') && (k.outcome === 'RESTRICT_PROMOTION' || k.outcome === 'SUSPEND_CREATOR')
+  return (
+    <Drawer title={`${REASON_TEXT[k.reason] ?? k.reason} · ${k.target_type === 'PROMOTION' ? 'Promotion' : 'Creator profile'}`} id={k.case_id} onClose={onClose} width={680}>
+      <div className="mb-4"><ActorSwitch store={store} actor={actor} setActor={setActor} /></div>
+      <div className="grid grid-cols-2 gap-5" data-cr-mod-detail={k.case_id} data-status={k.status}>
+        <DarkField label="Status" value={`${k.status.toLowerCase()}${k.outcome ? ` · ${k.outcome.toLowerCase().replace(/_/g, ' ')}` : ''}`} /><DarkField label="Reported by" value={`${k.reporter_kind.toLowerCase()} · ${k.reports ?? 1} report${(k.reports ?? 1) === 1 ? '' : 's'} (identities withheld)`} />
+        <DarkField label="Creator" value={creator ? `${creator.display_name} · ${creator.creator_id} · ${STATE_LABEL[creator.state]}` : '—'} /><DarkField label="Promotion now" value={promo ? `${promo.promotion_id} · ${statusOf(state, world, promo).state.toLowerCase()}` : '—'} />
+        <DarkField label="Opened" value={when(k.opened_at)} /><DarkField label="Decided" value={k.decided_at ? `${when(k.decided_at)} by ${k.operator_id}` : '—'} />
+      </div>
+      <Block title="Evidence snapshot (taken at intake, immutable)">
+        {ev ? <div data-cr-evidence-snapshot={ev.content_hash ?? ev.creator_id} className="text-xs leading-relaxed" style={{ color: TEXT }}>
+          <p>Creator {ev.display_name} ({ev.handle}) · {ev.creator_state.toLowerCase()} at {when(ev.captured_at)}</p>
+          {ev.promotion_id && <p>{ev.promotion_id} revision {ev.revision_no} · hash <span className="font-mono">{ev.content_hash}</span> · {ev.promotion_state?.toLowerCase()} · "{ev.title}"</p>}
+          {ev.promotion_id && <p>{ev.target_kind === 'EXTERNAL_BUSINESS' ? `External business: ${ev.business}` : `Seller ${ev.business} · targets ${ev.targets.join(', ') || '—'}`}</p>}
+          <p style={{ color: MUTED }}>Reporter's words: {ev.details || '—'}</p>
+        </div> : <Line>{k.note}</Line>}
+      </Block>
+      {k.appeal && <Block title="Creator's appeal"><p data-cr-appeal={k.appeal.outcome ?? 'pending'} className="text-xs leading-relaxed" style={{ color: TEXT }}>{when(k.appeal.at)} · {k.appeal.statement}{k.appeal.outcome ? ` · ${k.appeal.outcome.toLowerCase()} by ${k.appeal.operator_id}: ${k.appeal.reason}` : ' · waiting for review by the other Founder Operator'}</p></Block>}
+      <Block title="History (append-only)">
+        <ol data-cr-history={(k.history ?? []).length}>
+          {(k.history ?? []).length === 0 && <Line>Recorded before this session: {k.note}</Line>}
+          {(k.history ?? []).map((e, i) => <li key={i} data-cr-event={e.action} className="text-xs leading-relaxed" style={{ color: TEXT }}>{when(e.at)} · <span className="font-mono">{e.actor}</span> · {e.action.toLowerCase().replace(/_/g, ' ')} → {e.status.toLowerCase()}{e.outcome ? ` (${e.outcome.toLowerCase().replace(/_/g, ' ')})` : ''}{e.note ? ` · ${e.note}` : ''}</li>)}
+        </ol>
+      </Block>
+      {(k.status === 'OPEN' || k.status === 'APPEALED' || restorable) && (
+        <div className="mt-5" data-cr-mod-actions>
+          <Textarea label="Decision reason (required; shown to the Creator without the reporter)" rows={3} value={reason} onChange={e => setReason(e.target.value)} />
+          <div className="mt-3 flex flex-wrap gap-2">
+            {k.status === 'OPEN' && promo && <OperatorButton onClick={() => run({ type: 'DECIDE_CASE', operator: actor, case_id: k.case_id, decision: 'RESTRICT_PROMOTION', reason })}>Restrict Promotion</OperatorButton>}
+            {k.status === 'OPEN' && <OperatorButton variant={promo ? 'secondary' : 'primary'} onClick={() => run({ type: 'DECIDE_CASE', operator: actor, case_id: k.case_id, decision: 'SUSPEND_CREATOR', reason })}>Suspend Creator</OperatorButton>}
+            {k.status === 'OPEN' && <OperatorButton variant="secondary" onClick={() => run({ type: 'DECIDE_CASE', operator: actor, case_id: k.case_id, decision: 'DISMISS', reason })}>Dismiss</OperatorButton>}
+            {restorable && <OperatorButton variant={k.status === 'APPEALED' ? 'primary' : 'secondary'} onClick={() => run({ type: 'RESTORE', operator: actor, case_id: k.case_id, reason })}>{k.outcome === 'SUSPEND_CREATOR' ? 'Restore Creator (recheck now)' : 'Lift restriction (recheck now)'}</OperatorButton>}
+            {k.status === 'APPEALED' && <OperatorButton variant="secondary" onClick={() => run({ type: 'UPHOLD', operator: actor, case_id: k.case_id, reason })}>Uphold decision</OperatorButton>}
+          </div>
+        </div>
+      )}
+      {promo && <ContactCorrection store={store} promotionId={promo.promotion_id} actor={actor} onResult={setMsg} />}
+      <Result msg={msg} />
+    </Drawer>
+  )
+}
+
+/** The audited Founder Operator safety correction of external business contact data (CORRECT_CONTACT, 29F action; outside the Creator's monthly limit). */
+function ContactCorrection({ store, promotionId, actor, onResult }: { store: CreatorStore; promotionId: string; actor: string; onResult: (m: Msg) => void }) {
+  const promo = store.state.promotions.find(p => p.promotion_id === promotionId)!
+  const ext = currentRevision(store.state, promo)?.external
+  const [phones, setPhones] = useState(ext?.phones.join(', ') ?? '')
+  const [website, setWebsite] = useState(ext?.website ?? '')
+  const [address, setAddress] = useState(ext?.address ?? '')
+  const [socials, setSocials] = useState(ext?.social_links.join(', ') ?? '')
+  const [why, setWhy] = useState('')
+  if (!ext) return null
+  const list = (v: string) => v.split(',').map(x => x.trim()).filter(Boolean)
+  const save = () => { const r = store.act({ type: 'CORRECT_CONTACT', operator: actor, promotion_id: promotionId, external: { business_name: ext.business_name, phones: list(phones), website: website.trim() || null, address: address.trim() || null, social_links: list(socials) }, reason: why }); onResult({ ok: r.ok, text: r.message }); if (r.ok) setWhy('') }
+  const field = (label: string, value: string, set: (v: string) => void, hook: string) => (
+    <label className="flex flex-col text-[9px] font-semibold uppercase tracking-wider" style={{ color: MUTED }}>{label}
+      <input value={value} onChange={e => set(e.target.value)} data-cr-correct-field={hook} className="mt-1 h-10 rounded-lg border px-3 text-sm normal-case tracking-normal" style={{ borderColor: BORDER, background: BG, color: TEXT }} />
+    </label>
+  )
+  return (
+    <Block title={`Contact correction · ${ext.business_name}`}>
+      <div className="grid gap-3" data-cr-correct={promotionId}>
+        {field('Phones (comma separated)', phones, setPhones, 'phones')}{field('Website', website, setWebsite, 'website')}{field('Address', address, setAddress, 'address')}{field('Social links (comma separated)', socials, setSocials, 'social')}
+        <Textarea label="Why (required, audited)" rows={2} value={why} onChange={e => setWhy(e.target.value)} />
+        <div><OperatorButton variant="secondary" onClick={save}>Publish corrected contact data</OperatorButton></div>
+      </div>
+      <p className="mt-2 text-[11px]" style={{ color: MUTED }}>A safety correction publishes a new revision at once and is recorded as its own audited case; the previous revision stays as evidence and the Creator's monthly contact allowance is unchanged.</p>
+    </Block>
   )
 }
 

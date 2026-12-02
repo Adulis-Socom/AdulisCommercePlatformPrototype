@@ -30,13 +30,14 @@ import { WORLD, useSimOrNull } from '../simulation/store'
 import { MODE_LABEL, STATUS_LABEL as ORDER_STATUS, sortNewest, type SimState } from '../simulation/orders'
 import { OPERATIONS } from '../marketplace/import'
 import { useCreators } from '../creator/store'
-import { CreatorApplicationsPanel, CreatorPolicyPanel, PartnershipCasesPanel } from './operator-creators'
+import { isModerationCase } from '../creator/moderation'
+import { CreatorApplicationsPanel, CreatorModerationPanel, CreatorPolicyPanel, PartnershipCasesPanel } from './operator-creators'
 
 type NavKey =
   | 'overview'
   | 'work-queue' | 'wq-support' | 'wq-moderation' | 'wq-claims' | 'wq-verification' | 'wq-trust-appeals' | 'wq-handoff'
   | 'dir-sellers' | 'dir-couriers' | 'dir-orders'
-  | 'cr-applications' | 'cr-policy' | 'cr-partnerships'
+  | 'cr-applications' | 'cr-policy' | 'cr-partnerships' | 'cr-moderation'
   | 'search-global' | 'search-sellers' | 'search-accounts'
   | 'gov-config' | 'gov-taxonomy' | 'gov-chatbot' | 'gov-reputation' | 'gov-access' | 'gov-approvals' | 'gov-audit' | 'gov-health'
 
@@ -75,6 +76,8 @@ const NAV_STRUCTURE: { group?: string; items: NavItem[] }[] = [
       { key: 'cr-policy' as const, label: 'Admission policy', icon: <IconShield size={14} /> },
       // PROM-002 (29F): Seller revocation requests (Founder Operator resolution) and open business claims.
       { key: 'cr-partnerships' as const, label: 'Partnership cases', icon: <IconFlag size={14} /> },
+      // CRE-OPS-01 (29I): report-driven Creator / Promotion moderation (restrict, suspend, appeals, restoration, contact correction).
+      { key: 'cr-moderation' as const, label: 'Creator moderation', icon: <IconShield size={14} /> },
     ],
   }]),
   {
@@ -223,6 +226,7 @@ export default function OperatorConsole({ demoTarget }: { demoTarget?: string })
     'gov-approvals': pendingDecisions(at).length,
     'cr-applications': creators?.state.creators.filter(c => c.state === 'PENDING_REVIEW').length,
     'cr-partnerships': creators?.state.consents.filter(c => c.status === 'REVOCATION_REQUESTED').length,
+    'cr-moderation': creators?.state.cases.filter(k => isModerationCase(k) && (k.status === 'OPEN' || k.status === 'APPEALED')).length,
   }
   // Solo Coverage at the story moment, derived rather than stored, so it is never shown active outside its period.
   const live = liveSoloCoverage(at, session)
@@ -268,6 +272,7 @@ export default function OperatorConsole({ demoTarget }: { demoTarget?: string })
           {activeNav === 'cr-applications' && creators && <CreatorApplicationsPanel />}
           {activeNav === 'cr-policy' && creators && <CreatorPolicyPanel />}
           {activeNav === 'cr-partnerships' && creators && <PartnershipCasesPanel />}
+          {activeNav === 'cr-moderation' && creators && <CreatorModerationPanel />}
           {activeNav === 'search-global' && <SearchPanel at={at} mode="global" />}
           {activeNav === 'search-sellers' && <SearchPanel at={at} mode="seller" />}
           {activeNav === 'search-accounts' && <SearchPanel at={at} mode="account" />}

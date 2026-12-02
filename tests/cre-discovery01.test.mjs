@@ -121,8 +121,9 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 
     t.ck('Save: the Promotion joins the default Saved Collection as a promotion: key (Products and Scenes untouched)', (await save().getAttribute('data-save-promotion')) === 'on' && cols.find(c => c.isDefault)?.items.includes('promotion:PRM-001'))
     const actions = await page.locator('[data-promotion-detail] [role="group"][aria-label="Promotion actions"] button').evaluateAll(b => b.map(x => { const r = x.getBoundingClientRect(); return [r.left, r.right, r.height] }))
     const col = await appBody().boundingBox()
+    // CRE-OPS-01: Like, Save, Share and Report (four actions)
     const minH = viewport.width <= 640 ? 44 : 32 // the phone touch-size rule (index.css) applies at phone widths only
-    t.ck(`Promotion actions sit inside the app column and are at least ${minH} px tall`, actions.length === 3 && actions.every(([l, r, h]) => l >= col.x - 1 && r <= col.x + col.width + 1 && h >= minH), { actions, col })
+    t.ck(`Promotion actions sit inside the app column and are at least ${minH} px tall`, actions.length === 4 && actions.every(([l, r, h]) => l >= col.x - 1 && r <= col.x + col.width + 1 && h >= minH), { actions, col })
     t.ck('Registered destination: no Add to Cart on the Promotion itself', (await appBody().getByRole('button', { name: /add to cart|order/i }).count()) === 0)
     await shot('promotion-registered')
     // Product target

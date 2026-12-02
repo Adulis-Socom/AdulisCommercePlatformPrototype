@@ -11,6 +11,7 @@ import { useCreators } from '../creator/store'
 import { creatorOf, linksOf, currentPolicy, PROVIDER_LABEL } from '../creator/admission'
 import { pinned, profileOrder, promotionsOf, revisionOf, statusOf, REASON_LABEL, type CreatorAction } from '../creator/promotions'
 import { creatorCan } from '../creator/rules'
+import { creatorNotices } from '../creator/notices'
 import { CREATOR_DATA, creatorImageUrl } from '../creator/data'
 import { DISCLOSURES, PROMOTION_STATES, type CreatorProfile, type Disclosure, type Promotion, type PromotionState, type Provider } from '../creator/types'
 import { LIVE_POSTS, LIVE_PRODUCTS } from '../demo-data/live'
@@ -179,6 +180,8 @@ function HomeTab({ creator, onTab }: { creator: CreatorProfile; onTab: (t: Tab) 
       </div>
       {creatorCan(creator.account_id, creator, 'SHOW_BADGE').allowed && <div className="mt-2"><CreatorBadge /></div>}
 
+      <Notices creator={creator} onTab={onTab} />
+
       <Label>Promotions</Label>
       <div className="grid grid-cols-4 gap-1.5" data-promotion-summary>
         {PROMOTION_STATES.map(s => (
@@ -258,6 +261,44 @@ function HomeTab({ creator, onTab }: { creator: CreatorProfile; onTab: (t: Tab) 
       <SyntheticNote />
       {claim && <ClaimSheet creator={creator} claimId={claim} onClose={m => { setClaim(null); if (m) setMsg({ ok: true, text: m }) }} />}
     </div>
+  )
+}
+
+/**
+ * CRE-OPS-01 (29I): scoped, action-focused notices derived from the Creator's records (src/creator/notices.ts; provisional, CRE-D02 OPEN). In-app only:
+ * no push, SMS or engagement notices. A notice grants nothing: "Appeal" opens a form whose APPEAL action the moderation layer re-checks.
+ */
+function Notices({ creator, onTab }: { creator: CreatorProfile; onTab: (t: Tab) => void }) {
+  const store = useCreators()!
+  const [appeal, setAppeal] = useState<string | null>(null)
+  const [statement, setStatement] = useState('')
+  const [msg, setMsg] = useState<Msg>(null)
+  const notices = creatorNotices(store.state, store.world, creator.creator_id, sellerName, r => REASON_LABEL[r] ?? r).slice(0, 12)
+  const send = (caseId: string) => { const r = store.act({ type: 'APPEAL', account: creator.account_id, case_id: caseId, statement }); setMsg({ ok: r.ok, text: r.message }); if (r.ok) { setAppeal(null); setStatement('') } }
+  return (
+    <>
+      <Label>Notices</Label>
+      <Result msg={msg} />
+      <ul data-creator-notices={notices.length} className="flex flex-col gap-2">
+        {notices.length === 0 && <li className="text-sm text-text-muted">No notices. Adulis only tells you about decisions and things that need your action.</li>}
+        {notices.map(n => (
+          <li key={n.id} data-notice={n.kind} data-notice-id={n.id} className={`rounded-xl p-3 text-sm ${n.kind === 'MODERATION_DECISION' || n.kind === 'PUBLICATION_FAILED' || n.kind === 'REAUTH_REQUIRED' ? 'border border-warning bg-warning-bg' : 'bg-surface-raised'}`}>
+            <span className="block break-words font-semibold">{n.title}</span>
+            <span className="block text-[11px] text-text-muted">{dayTime(n.at)}</span>
+            {n.body && <span className="mt-1 block break-words text-xs leading-relaxed text-text-secondary">{n.body}</span>}
+            {n.action === 'PROMOTIONS' && <button type="button" onClick={() => onTab('promotions')} className="mt-2 min-h-9 rounded-lg border border-border px-2.5 text-xs font-semibold">Open Promotions</button>}
+            {n.action === 'YOU' && <button type="button" onClick={() => onTab('you')} className="mt-2 min-h-9 rounded-lg border border-border px-2.5 text-xs font-semibold">Open You</button>}
+            {n.action === 'APPEAL' && appeal !== n.case_id && <button type="button" data-appeal={n.case_id} onClick={() => { setMsg(null); setAppeal(n.case_id!) }} className="mt-2 min-h-9 rounded-lg border border-border px-2.5 text-xs font-semibold">Appeal</button>}
+            {n.action === 'APPEAL' && appeal === n.case_id && (
+              <div className="mt-2" data-appeal-form={n.case_id}>
+                <Textarea label="Why should Adulis change this decision?" rows={3} maxLength={500} value={statement} onChange={e => setStatement(e.target.value)} />
+                <div className="mt-2 flex gap-2"><Button size="sm" onClick={() => send(n.case_id!)} data-appeal-submit>Send appeal</Button><Button size="sm" variant="tertiary" onClick={() => setAppeal(null)}>Cancel</Button></div>
+              </div>
+            )}
+          </li>
+        ))}
+      </ul>
+    </>
   )
 }
 

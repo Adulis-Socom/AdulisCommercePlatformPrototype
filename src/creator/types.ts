@@ -35,7 +35,8 @@ export type ImageState = (typeof IMAGE_STATES)[number]
 export const CASE_TARGETS = ['CREATOR_PROFILE', 'PROMOTION', 'SOCIAL_IDENTITY', 'EXTERNAL_BUSINESS_CLAIM'] as const
 export const CASE_REASONS = ['IMPERSONATION', 'FRAUDULENT_BUSINESS', 'MISLEADING_PROMOTION', 'PROHIBITED_CONTENT', 'UNAUTHORIZED_BUSINESS_CONTACT', 'INTELLECTUAL_PROPERTY', 'PROVIDER_IDENTITY_CONFLICT', 'CONSENT_REVOCATION', 'BUSINESS_CLAIM', 'OTHER'] as const
 /** CONTACT_CORRECTED (29F): an audited Operator safety correction of external business contact data (ADU-PROM-01 p.5, PROM-D03). */
-export const CASE_OUTCOMES = ['RESTRICT_PROMOTION', 'TEMPORARY_SUPPRESSION', 'SUSPEND_CREATOR', 'REVOKE_CONSENT', 'NO_ACTION', 'CONTACT_CORRECTED', 'CLAIM_CONVERTED'] as const
+/** RESTORED (29I): an Operator lifted a restriction or suspension after a current eligibility recheck (the original decision stays in the case history). */
+export const CASE_OUTCOMES = ['RESTRICT_PROMOTION', 'TEMPORARY_SUPPRESSION', 'SUSPEND_CREATOR', 'REVOKE_CONSENT', 'NO_ACTION', 'CONTACT_CORRECTED', 'CLAIM_CONVERTED', 'RESTORED'] as const
 export const SOURCE_SURFACES = ['CREATOR_PROFILE', 'PROMOTION_DETAIL', 'PROMOTION_DISCOVERY', 'SEARCH', 'FOLLOWING', 'COLLECTION', 'SHARED_LINK', 'FYP'] as const
 export type SourceSurface = (typeof SOURCE_SURFACES)[number]
 
@@ -120,6 +121,24 @@ export interface ModerationCase {
   reporter_kind: 'BUYER' | 'SELLER' | 'BUSINESS' | 'SYSTEM'
   status: 'OPEN' | 'ACTIONED' | 'DISMISSED' | 'APPEALED'; outcome: (typeof CASE_OUTCOMES)[number] | null
   opened_at: string; decided_at: string | null; operator_id: string | null; note: string
+  // ---- CRE-OPS-01 (29I); absent on the 29C fixtures ----
+  /** Append-only audit trail: every accepted action that touches the case adds one entry; entries are never edited or removed. */
+  history?: CaseEvent[]
+  /** Immutable snapshot of what was reported, taken at intake (revision, hash, targets, states). Never the reporter's identity. */
+  evidence?: CaseEvidence
+  /** Deduplicated report count, and the reporters' ordinary Accounts in restricted storage (dedupe + no self-decision); never displayed. */
+  reports?: number; reporter_accounts?: string[]
+  /** The reason the Creator is shown for a decision (never the report text or the reporter). */
+  decision_reason?: string | null
+  appeal?: { at: string; statement: string; resolved_at: string | null; outcome: 'RESTORED' | 'UPHELD' | null; operator_id: string | null; reason: string | null }
+}
+export interface CaseEvent { at: string; actor: string; action: string; status: ModerationCase['status']; outcome: ModerationCase['outcome']; note?: string }
+export interface CaseEvidence {
+  captured_at: string; creator_id: string; creator_state: CreatorState; display_name: string; handle: string
+  promotion_id: string | null; revision_no: number | null; content_hash: string | null; title: string | null; target_kind: string | null; targets: string[]; business: string | null
+  promotion_state: PromotionState | null
+  /** What the reporter wrote (Operator-only, trimmed). */
+  details: string
 }
 /** PROM-003 (29F part 2): DISPUTED = the Creator did not acknowledge; the open case waits for Operator review (Batch 29I). APPROVED = converted. */
 export interface BusinessClaim {
