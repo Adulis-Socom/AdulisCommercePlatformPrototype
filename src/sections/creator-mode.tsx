@@ -24,6 +24,8 @@ import { initials } from '../demo-data'
 import { BottomNav, IconChart, IconGrid, IconHome, IconUser, PhoneFrame, Pic } from './ShellHelpers'
 import { CreatorBadge, STATE_LABEL, SimulatedAuthorization, Result } from './creator-application'
 import { DISCLOSURE_LABEL, PromotionEditor } from './creator-promotion-editor'
+// Circular on purpose (render time only): the analytics tab reads PROMOTION_STATE_LABEL from this file.
+import { CreatorAnalytics } from './creator-analytics'
 
 type Tab = 'home' | 'promotions' | 'analytics' | 'you'
 export interface ModeSwitch { key: 'buyer' | 'seller'; label: string; go: () => void }
@@ -90,7 +92,7 @@ export function CreatorApp({ account, switches }: { account: string; switches: M
         {suspended && <p role="status" data-creator-suspended className="mb-4 rounded-xl bg-danger-bg p-3 text-xs leading-relaxed text-text-primary">Your Creator profile is suspended. Your Promotions and public profile are hidden from Buyers and you can't change them. Your Buyer and Seller accounts are not affected.</p>}
         {tab === 'home' && <HomeTab creator={creator} onTab={setTab} />}
         {tab === 'promotions' && <PromotionsTab account={account} creator={creator} />}
-        {tab === 'analytics' && <AnalyticsTab creator={creator} />}
+        {tab === 'analytics' && <CreatorAnalytics creator={creator} />}
         {tab === 'you' && <YouTab account={account} creator={creator} switches={switches} />}
       </div>
       <BottomNav
@@ -389,46 +391,6 @@ function PromotionsTab({ account, creator }: { account: string; creator: Creator
   )
 }
 
-// ---------- Analytics ----------
-function AnalyticsTab({ creator }: { creator: CreatorProfile }) {
-  const { state } = useCreators()!
-  const a = CREATOR_DATA!.analytics
-  const promos = promotionsOf(state, creator.creator_id)
-  const totals = totalsFor(creator.creator_id, promos.map(p => p.promotion_id))
-  const weekly = a.weeks.map(w => ({ ...w, visits: a.creator_weekly.find(x => x.creator_id === creator.creator_id && x.week_start === w.start)?.profile_visits ?? 0 }))
-  const top = Math.max(1, ...weekly.map(w => w.visits))
-  const perPromotion = promos.map(p => ({ p, t: totalsFor('', [p.promotion_id]) })).filter(x => x.t.detail_views > 0).sort((x, y) => y.t.detail_views - x.t.detail_views)
-  return (
-    <div data-creator-analytics>
-      <p data-freshness className="text-xs leading-relaxed text-text-secondary">Weeks {day(a.weeks[0].start)} to {day(a.weeks.at(-1)!.end)} · metric version {a.metric_version} · a fixed baseline, not live measurement.</p>
-      <SyntheticNote />
-      <Label>Overview</Label>
-      <dl className="grid grid-cols-2 gap-2">
-        {METRICS.map(([k, label]) => <div key={k} className="rounded-xl bg-surface-raised p-3"><dt className="text-[10px] font-semibold uppercase tracking-wider text-text-muted">{label}</dt><dd className="font-display text-lg font-semibold" data-analytics-metric={k}>{fmt(totals[k])}</dd></div>)}
-      </dl>
-      <Label>Profile visits by week</Label>
-      <ul className="flex flex-col gap-1.5" data-weekly>
-        {weekly.map(w => (
-          <li key={w.start} className="flex items-center gap-2 text-xs" data-week={w.start}>
-            <span className="w-14 flex-shrink-0 text-text-muted">{day(w.start).slice(0, -5)}</span>
-            <span className="h-2.5 flex-1 overflow-hidden rounded-full bg-surface-raised"><span className="block h-full rounded-full bg-brand" style={{ width: `${(w.visits / top) * 100}%` }} /></span>
-            <span className="w-10 flex-shrink-0 text-right font-semibold">{fmt(w.visits)}</span>
-          </li>
-        ))}
-      </ul>
-      <Label>By Promotion</Label>
-      <ul className="flex flex-col gap-2" data-per-promotion>
-        {perPromotion.length === 0 && <li className="text-sm text-text-muted">No Promotion activity in this period.</li>}
-        {perPromotion.map(({ p, t }) => <li key={p.promotion_id} data-promotion-metrics={p.promotion_id} className="rounded-xl bg-surface-raised p-3 text-xs"><span className="block text-sm font-semibold">{revisionOf(state, p)?.title ?? p.promotion_id}</span><span className="block text-text-muted">{fmt(t.detail_views)} detail views · {fmt(t.product_clicks)} Product clicks · {fmt(t.scene_clicks)} Scene clicks · {fmt(t.seller_arrivals)} Seller arrivals · {fmt(t.external_taps)} external taps</span></li>)}
-      </ul>
-      {/* Seam for Batch 29H (CRE-ATTR-01): date ranges, time series, CSV and printable PDF exports replace this note. */}
-      <div className="mt-4 rounded-xl border border-border p-3 text-xs text-text-secondary" data-export-seam>
-        <span className="block font-semibold text-text-primary">Export</span>
-        CSV and printable PDF reports, date ranges and individual Promotion trends arrive with referral analytics. No revenue, Order or commission figures are ever shown here.
-      </div>
-    </div>
-  )
-}
 
 // ---------- You ----------
 function YouTab({ account, creator, switches }: { account: string; creator: CreatorProfile; switches: ModeSwitch[] }) {

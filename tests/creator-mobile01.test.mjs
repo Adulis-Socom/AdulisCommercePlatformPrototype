@@ -97,8 +97,9 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 
     // ---------- 3. Analytics ----------
     await tab('Analytics'); await geometry('Creator Analytics')
     const an = frame().locator('[data-creator-analytics]')
-    t.ck('Analytics: freshness line, SYNTHETIC label, six action counts, eight weeks, per-Promotion rows', /fixed baseline, not live/.test(await an.locator('[data-freshness]').innerText()) && await an.locator('[data-synthetic]').count() === 1 && await an.locator('[data-analytics-metric]').count() === 6 && await an.locator('[data-week]').count() === 8 && await an.locator('[data-promotion-metrics]').count() > 0)
-    t.ck('Analytics: the export seam (CSV/PDF arrive with CRE-ATTR-01) and no revenue figure', await an.locator('[data-export-seam]').count() === 1 && !/ETB/.test(await an.innerText()))
+    // CRE-ATTR-01 (29H) replaced the export seam: seven baseline counts (phone taps now apart from other outbound), the CSV and printable report controls.
+    t.ck('Analytics: freshness line, SYNTHETIC label, seven baseline action counts, eight weeks, per-Promotion rows', /fixed baseline, not live/.test(await an.locator('[data-freshness]').innerText()) && await an.locator('[data-synthetic]').count() === 1 && await an.locator('[data-analytics-metric]').count() === 7 && await an.locator('[data-week]').count() === 8 && await an.locator('[data-promotion-metrics]').count() > 0)
+    t.ck('Analytics: CSV and printable report exports (CRE-ATTR-01) and no revenue figure', await an.locator('[data-export-csv]').count() === 1 && await an.locator('[data-open-report]').count() === 1 && !/ETB/.test(await an.innerText()))
     await shot('03-analytics')
 
     // ---------- 4. You ----------

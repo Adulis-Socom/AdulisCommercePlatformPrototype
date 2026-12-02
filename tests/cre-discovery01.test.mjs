@@ -28,7 +28,8 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 
     // Detail screens have no bottom navigation: Back until a tab's root screen shows it again (the Buyer's own history).
     const toRoot = async () => { for (let i = 0; i < 6 && !(await navBtn('Home').isVisible().catch(() => false)); i++) await back() }
     const store = () => page.evaluate(() => JSON.parse(sessionStorage.getItem('adulis.seller-workspace.v1:marketplace') ?? '{}')?.buyers?.['marketplace|mvp|BY-01'] ?? {})
-    const storage = () => page.evaluate(() => JSON.stringify([Object.entries(sessionStorage).sort(), Object.entries(localStorage).sort()]))
+    // CRE-ATTR-01: the referral attribution log (session measurement, not Buyer or account state) is left out; account actions must change nothing else.
+    const storage = () => page.evaluate(() => JSON.stringify([Object.entries(sessionStorage).filter(([k]) => !k.endsWith('|attribution')).sort(), Object.entries(localStorage).sort()]))
     const noOverflow = async label => t.ck(`${label}: no horizontal page overflow`, await page.evaluate(() => { const m = document.querySelector('main.app-main'); return !m || m.scrollWidth <= m.clientWidth + 1 }))
     const search = async q => {
       const box = page.getByPlaceholder('Search Products, Scenes, Sellers')

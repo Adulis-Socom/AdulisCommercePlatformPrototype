@@ -14,6 +14,9 @@ import { seedAdmission, type AdmissionResult, type AdmissionState } from './admi
 import { suppressions } from './authoring'
 import { applyCreator, replayLog, type CreatorAction } from './promotions'
 import { worldFromMarketplace, type World } from './rules'
+import { emptyAttribution, issueContext, record, type AttrInput, type AttrState } from './attribution'
+import { onReferral, setReferralHandler, type ReferralHandler, type ReferralSeam, type ReferralStep } from './discovery'
+import { isoAt } from '../simulation/clock'
 
 export const CREATOR_STORAGE_KEY = `${datasetKey('adulis.creator.v1')}|creator`
 let seeded: AdmissionState | null = null
@@ -48,7 +51,38 @@ function load(): { log: CreatorAction[]; state: AdmissionState } {
   } catch { try { sessionStorage.removeItem(CREATOR_STORAGE_KEY) } catch { /* storage unavailable: start from the seed */ } return { log: [], state: seed() } }
 }
 
-export interface CreatorStore { state: AdmissionState; world: World; act: (action: CreatorAction) => AdmissionResult; reset: () => void }
+// ---------- CRE-ATTR-01 (29H): referral attribution, a second slice of the same store ----------
+// The accepted EVENTS (not commands) are kept under their own key, so nothing is re-validated on reload; Reset clears them with the Creator log.
+export const ATTRIBUTION_STORAGE_KEY = `${CREATOR_STORAGE_KEY}|attribution`
+const COUNT_AUTOMATION_KEY = 'adulis.attribution.count-automation' // dev-only test seam (see __ADULIS_ATTR__ below)
+/** `offset` = simulated minutes added to the Creator clock by the dev-only test hook (contexts expire, the baseline turns stale); `unavailable` = the
+ *  stored log could not be read: measurement shows as unavailable and records nothing until Reset (browsing is never blocked, ADU-ATTR-01 p.9). */
+interface AttrSlice { state: AttrState; offset: number; unavailable: boolean }
+function loadAttr(): AttrSlice {
+  try {
+    const raw = sessionStorage.getItem(ATTRIBUTION_STORAGE_KEY)
+    if (raw === null) return { state: emptyAttribution(), offset: 0, unavailable: false }
+    const saved = JSON.parse(raw) as Partial<AttrSlice>
+    const s = saved.state
+    if (!s || !Array.isArray(s.contexts) || !Array.isArray(s.events) || !Array.isArray(s.rejections) || typeof saved.offset !== 'number') throw new Error('unreadable attribution log')
+    return { state: s, offset: saved.offset, unavailable: false }
+  } catch { return { state: emptyAttribution(), offset: 0, unavailable: true } }
+}
+const randomHex = () => [...crypto.getRandomValues(new Uint8Array(8))].map(b => b.toString(16).padStart(2, '0')).join('')
+/** An opaque interaction id (view, action, visit, context). Random, never derived from the device or the person. */
+export const newInteractionId = (prefix: string) => `${prefix}-${randomHex()}`
+/** The browser harness and other automation: `navigator.webdriver`, or the flag the test harness sets. Their events never count as genuine. */
+function automated(): boolean {
+  if (typeof window === 'undefined') return false
+  if (import.meta.env.DEV) { try { if (sessionStorage.getItem(COUNT_AUTOMATION_KEY) === '1') return false } catch { /* no storage */ } }
+  return navigator.webdriver === true || (window as unknown as { __ADULIS_AUTOMATED_TEST__?: boolean }).__ADULIS_AUTOMATED_TEST__ === true
+}
+
+export interface CreatorStore {
+  state: AdmissionState; world: World; act: (action: CreatorAction) => AdmissionResult; reset: () => void
+  /** CRE-ATTR-01: the session's accepted referral events, issued contexts and rejections; the attribution clock (simulated) and whether the log is unreadable. */
+  attribution: AttrState; attributionNow: string; attributionUnavailable: boolean
+}
 const Ctx = createContext<CreatorStore | null>(null)
 
 export function CreatorProvider({ children }: { children: ReactNode }) {
@@ -69,11 +103,48 @@ function CreatorStoreProvider({ children }: { children: ReactNode }) {
     }
     return result
   }, [])
+  // CRE-ATTR-01: the attribution slice. The handler reads refs, so it always sees the current Creator state and log.
+  const [attr, setAttr] = useState(loadAttr)
+  const attrLive = useRef(attr)
+  attrLive.current = attr
+  const saveAttr = useCallback((next: AttrSlice) => {
+    attrLive.current = next
+    setAttr(next)
+    try { sessionStorage.setItem(ATTRIBUTION_STORAGE_KEY, JSON.stringify({ state: next.state, offset: next.offset })) } catch { /* not persisted */ }
+  }, [])
+  const attrNow = () => isoAt(live.current.state.now + attrLive.current.offset)
+  const handler = useCallback<ReferralHandler>((context, step, viewer) => {
+    const a = attrLive.current
+    if (a.unavailable) return step.kind === 'PROMOTION_OPENED' ? null : context
+    const cs = live.current.state, w = creatorWorld(), now = attrNow(), o = { viewer, automated: automated() }
+    if (step.kind === 'PROMOTION_OPENED') {
+      if (!context) return null
+      const r = issueContext(a.state, cs, w, context, newInteractionId('RC'), now)
+      if (r.state !== a.state) saveAttr({ ...a, state: r.state })
+      return r.context
+    }
+    let input: AttrInput | null = null
+    if (step.kind === 'TARGET_OPENED' && (step.target.type === 'PRODUCT' || step.target.type === 'SCENE')) input = { kind: 'DESTINATION', id: step.id ?? newInteractionId('A'), promotion_id: step.promotion_id, target: { type: step.target.type, id: step.target.id }, context }
+    // A Seller tap is not a visit (the arrival is recorded where the Seller profile renders); a chatbot open and an original-post open are not metrics.
+    if (step.kind === 'EXTERNAL_ACTION' && step.action !== 'ORIGINAL_POST') input = { kind: 'EXTERNAL', id: step.id ?? newInteractionId('A'), promotion_id: step.promotion_id, action: step.action, context }
+    if (step.kind === 'SELLER_ARRIVED') input = { kind: 'SELLER_ARRIVAL', id: step.id, seller_id: step.seller_id, context }
+    if (step.kind === 'PROMOTION_VIEWED') input = { kind: 'PROMOTION_VIEW', id: step.id, promotion_id: step.promotion_id, context }
+    if (step.kind === 'PROFILE_VIEWED') input = { kind: 'PROFILE_VISIT', id: step.id, creator_id: step.creator_id }
+    if (step.kind === 'PLACEMENT_SEEN') input = { kind: 'PLACEMENT_IMPRESSION', id: step.id, promotion_id: step.promotion_id, scene_id: step.scene_id, configured: step.configured }
+    if (input) { const r = record(a.state, cs, w, input, now, o); if (r.state !== a.state) saveAttr({ ...a, state: r.state }) }
+    return context
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [saveAttr])
+  // Installed during render, not in an effect: children's mount effects (a shared-link open, a view) run before this provider's effects would.
+  if (onReferral !== handler) setReferralHandler(handler)
   const reset = useCallback(() => {
-    try { sessionStorage.removeItem(CREATOR_STORAGE_KEY) } catch { /* nothing stored */ }
+    try { sessionStorage.removeItem(CREATOR_STORAGE_KEY); sessionStorage.removeItem(ATTRIBUTION_STORAGE_KEY) } catch { /* nothing stored */ }
     const next = { log: [] as CreatorAction[], state: seed() }
     live.current = next
     setStore(next)
+    const clean = { state: emptyAttribution(), offset: 0, unavailable: false }
+    attrLive.current = clean
+    setAttr(clean)
   }, [])
   // PROM-003: the dependency-invalidation job. When a Seller edit (or a publication) makes a SCHEDULED/ACTIVE Promotion ineligible, latch it Private with
   // its reasons, so it never comes back on its own when the facts return (strict any-unavailable-target rule, explicit revalidation: CPD-013, CPD-014).
@@ -83,9 +154,20 @@ function CreatorStoreProvider({ children }: { children: ReactNode }) {
     if (due.length) act({ type: 'SUPPRESS', promotions: due })
   }, [workspace, store.state, act])
   // Development and tests only: a DIRECT call into the same action layer the controls use (as window.__ADULIS_SIM__), so a test can prove a refusal the UI never offers.
-  if (import.meta.env.DEV && typeof window !== 'undefined') (window as unknown as { __ADULIS_CREATOR__?: unknown }).__ADULIS_CREATOR__ = { act, state: () => live.current.state, reset }
+  if (import.meta.env.DEV && typeof window !== 'undefined') {
+    (window as unknown as { __ADULIS_CREATOR__?: unknown }).__ADULIS_CREATOR__ = { act, state: () => live.current.state, reset }
+    // CRE-ATTR-01 dev-only test seam: read the raw event log, move the attribution clock (expiry, staleness), present a context exactly as the Buyer app
+    // would (forgery and stale checks through the real handler) and, for the scripted reconciliation journey only, count this automated session as genuine.
+    ;(window as unknown as { __ADULIS_ATTR__?: unknown }).__ADULIS_ATTR__ = {
+      state: () => attrLive.current.state,
+      now: () => attrNow(),
+      advance: (minutes: number) => saveAttr({ ...attrLive.current, offset: attrLive.current.offset + minutes }),
+      step: (context: ReferralSeam | null, step: ReferralStep, viewer?: string) => onReferral(context, step, viewer),
+      countAutomation: (on: boolean) => { try { if (on) sessionStorage.setItem(COUNT_AUTOMATION_KEY, '1'); else sessionStorage.removeItem(COUNT_AUTOMATION_KEY) } catch { /* no storage */ } },
+    }
+  }
   // `workspace` in the deps: a Seller edit re-renders Creator screens, which read the same effective facts through `world`.
-  const value = useMemo(() => ({ state: store.state, world: creatorWorld(), act, reset }), [store, act, reset, workspace])
+  const value = useMemo(() => ({ state: store.state, world: creatorWorld(), act, reset, attribution: attr.state, attributionNow: isoAt(store.state.now + attr.offset), attributionUnavailable: attr.unavailable }), [store, act, reset, workspace, attr])
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>
 }
 

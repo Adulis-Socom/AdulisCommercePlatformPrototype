@@ -11,7 +11,6 @@ import { useCreators, type CreatorStore } from '../creator/store'
 import { acknowledgedClaim, currentRevision } from '../creator/authoring'
 import { revisionOf, statusOf, type CreatorAction } from '../creator/promotions'
 import { canDecideConsent } from '../creator/rules'
-import { CREATOR_DATA } from '../creator/data'
 import type { Consent, ConsentState } from '../creator/types'
 import { LIVE_POSTS, LIVE_PRODUCTS } from '../demo-data/live'
 import type { ProductId } from '../demo-data/records/products'
@@ -22,11 +21,11 @@ import { useActing } from './companion-team'
 import { CONSENT_LABEL, PROMOTION_STATE_LABEL } from './creator-mode'
 import { DISCLOSURE_LABEL, dayTime } from './creator-promotion-editor'
 import { Result } from './creator-application'
+import { SellerReferralPerformance } from './creator-analytics'
 
 type Msg = { ok: boolean; text: string } | null
 type Tab = 'requests' | 'active' | 'history' | 'performance'
 const STATUS_LABEL: Record<ConsentState, string> = { REQUESTED: 'Requested', APPROVED: 'Approved', DECLINED: 'Declined', WITHDRAWN: 'Withdrawn by the Creator', REVOCATION_REQUESTED: 'Revocation requested', REVOKED: 'Revoked', SUPERSEDED: 'Superseded by a newer revision' }
-const fmt = (n: number) => n.toLocaleString('en-US')
 const targetName = (t: { type: string; id: string }) => (t.type === 'PRODUCT' ? LIVE_PRODUCTS[t.id as ProductId]?.name : LIVE_POSTS[t.id as ShoppablePostId]?.title) ?? t.id
 const NOT_OWNER = 'Only the Seller\'s Owner can decide partnerships in this prototype: no team permission for partnerships has been approved yet.'
 
@@ -137,7 +136,7 @@ export function SellerPartnerships({ sellerId }: { sellerId: string }) {
         {tab === 'requests' && <><PartnershipRequests sellerId={sellerId} memberId={memberId} /><Claims store={store} sellerId={sellerId} memberId={memberId} /></>}
         {tab === 'active' && <Active store={store} list={mine.filter(c => c.status === 'APPROVED' || c.status === 'REVOCATION_REQUESTED')} memberId={memberId} />}
         {tab === 'history' && <History store={store} list={mine.filter(c => c.status !== 'REQUESTED')} />}
-        {tab === 'performance' && <Performance store={store} sellerId={sellerId} />}
+        {tab === 'performance' && <SellerReferralPerformance store={store} sellerId={sellerId} />}
       </div>
     </div>
   )
@@ -230,31 +229,3 @@ function Claims({ store, sellerId, memberId }: { store: CreatorStore; sellerId: 
   )
 }
 
-/** Non-financial, SYNTHETIC counts for this Seller only: the registered revisions that tagged it (external contact taps never credit a Seller). */
-function Performance({ store, sellerId }: { store: CreatorStore; sellerId: string }) {
-  const a = CREATOR_DATA!.analytics
-  const ours = (pid: string, no: number) => store.state.revisions.find(r => r.promotion_id === pid && r.revision_no === no)?.registered?.seller_id === sellerId
-  const rows = a.promotion_weekly.filter(w => ours(w.promotion_id, w.revision_no))
-  const KEYS = [['detail_views', 'Promotion detail views'], ['product_clicks', 'Product clicks'], ['scene_clicks', 'Scene clicks'], ['seller_arrivals', 'Validated Seller arrivals']] as const
-  const sum = (list: typeof rows) => Object.fromEntries(KEYS.map(([k]) => [k, list.reduce((n, r) => n + r[k], 0)])) as Record<(typeof KEYS)[number][0], number>
-  const byPromotion = [...new Set(rows.map(r => r.promotion_id))].map(pid => ({ pid, t: sum(rows.filter(r => r.promotion_id === pid)) }))
-  const creatorOf = (pid: string) => store.state.promotions.find(p => p.promotion_id === pid)?.creator_id ?? ''
-  const byCreator = [...new Set(byPromotion.map(x => creatorOf(x.pid)))].map(cid => ({ cid, t: sum(rows.filter(r => creatorOf(r.promotion_id) === cid)) }))
-  const line = (t: Record<string, number>) => KEYS.map(([k, l]) => `${fmt(t[k])} ${l.toLowerCase()}`).join(' · ')
-  return (
-    <div data-performance>
-      <p data-synthetic className="rounded-lg bg-warning-bg p-2.5 text-xs leading-snug text-text-primary">{a.label}. Counts are actions, not unique people, and never sales, Orders or revenue. Weeks {a.weeks[0].start} to {a.weeks.at(-1)!.end}.</p>
-      <h2 className="mb-2 mt-5 text-xs font-semibold uppercase tracking-wider text-text-muted">By Creator</h2>
-      <ul className="flex flex-col gap-2">
-        {byCreator.length === 0 && <li className="text-sm text-text-muted">No Creator referral activity for this Seller.</li>}
-        {byCreator.map(({ cid, t }) => { const c = store.state.creators.find(x => x.creator_id === cid); return <li key={cid} data-perf-creator={cid} className="rounded-xl bg-surface-raised p-3 text-xs"><span className="block text-sm font-semibold">{c?.display_name ?? cid}</span><span className="text-text-secondary">{line(t)}</span></li> })}
-      </ul>
-      <h2 className="mb-2 mt-5 text-xs font-semibold uppercase tracking-wider text-text-muted">By Promotion</h2>
-      <ul className="flex flex-col gap-2">
-        {byPromotion.map(({ pid, t }) => { const p = store.state.promotions.find(x => x.promotion_id === pid); return <li key={pid} data-perf-promotion={pid} className="rounded-xl bg-surface-raised p-3 text-xs"><span className="block text-sm font-semibold">{(p && revisionOf(store.state, p)?.title) ?? pid}</span><span className="text-text-secondary">{line(t)}</span></li> })}
-      </ul>
-      {/* Seam for Batch 29H (CRE-ATTR-01): date ranges, time series, freshness and aggregate CSV/PDF exports for this Seller only replace this note. */}
-      <p className="mt-4 rounded-xl border border-border p-3 text-xs text-text-secondary" data-seller-report-seam>Date ranges, trends and aggregate exports arrive with referral analytics. Only this Seller's data is shown; no Buyer identities.</p>
-    </div>
-  )
-}

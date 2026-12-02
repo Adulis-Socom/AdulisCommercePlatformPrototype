@@ -4,11 +4,11 @@
 // `statusOf(...).public`), at every render, so a Promotion that becomes Private, expires or is restricted turns into the safe unavailable state at once.
 // Engagement (follow, like, save) is decided by the Buyer app (account actions: a Guest gets the sign-in / Install prompt and nothing changes); these
 // components only call back. Registered destinations open the existing Buyer screens; external businesses get an explicit outbound-contact warning.
-import { useState, type ReactNode } from 'react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { Button } from '../components/ui/Button'
-import { useCreators } from '../creator/store'
+import { newInteractionId, useCreators } from '../creator/store'
 import { creatorImageUrl } from '../creator/data'
-import { LABEL_TEXT, creatorBySlug, promotionBySlug, promotionLabel, publicProfilePromotions, publicPromotion, type PublicPromotion } from '../creator/discovery'
+import { LABEL_TEXT, creatorBySlug, onReferral, promotionBySlug, promotionLabel, publicProfilePromotions, publicPromotion, type PublicPromotion, type ReferralSeam, type ReferralStep } from '../creator/discovery'
 import { isSafeOutboundUrl } from '../creator/rules'
 import { PROVIDER_LABEL, linksOf } from '../creator/admission'
 import type { CreatorProfile } from '../creator/types'
@@ -187,7 +187,8 @@ export function PromotionDetailView({ slug, at, liked, saved, onLike, onSave, on
                 {ext.phones.filter(p => PHONE.test(p)).map(p => <Button key={p} size="sm" variant="secondary" data-outbound="PHONE" onClick={() => setOutbound({ action: 'PHONE', label: `Call ${ext.business_name}`, href: `tel:${p.replace(/\s+/g, '')}`, text: p })}>Call {p}</Button>)}
                 {ext.website && isSafeOutboundUrl(ext.website) && <Button size="sm" variant="secondary" data-outbound="WEBSITE" onClick={() => setOutbound({ action: 'WEBSITE', label: 'Open website', href: ext.website, text: ext.website! })}>Website</Button>}
                 {ext.social_links.filter(isSafeOutboundUrl).map(u => <Button key={u} size="sm" variant="secondary" data-outbound="SOCIAL" onClick={() => setOutbound({ action: 'SOCIAL', label: 'Open social page', href: u, text: u })}>{new URL(u).hostname}</Button>)}
-                {ext.address && <Button size="sm" variant="secondary" data-outbound="ADDRESS" onClick={() => setOutbound({ action: 'ADDRESS', label: 'Address', href: null, text: ext.address! })}>Address</Button>}
+                {/* The address has no link to confirm: revealing it is the explicit action (counted for the Creator only, CRE-ATTR-01). */}
+                {ext.address && <Button size="sm" variant="secondary" data-outbound="ADDRESS" onClick={() => { setOutbound({ action: 'ADDRESS', label: 'Address', href: null, text: ext.address! }); onOutbound(x, 'ADDRESS') }}>Address</Button>}
               </div>
             </div>
           )}
@@ -214,17 +215,42 @@ export function PromotionDetailView({ slug, at, liked, saved, onLike, onSave, on
 
 // ---------- For You (prototype experiment, disabled by default) ----------
 /** The distinct Creator attribution on a canonical Seller Scene unit; it opens the Promotion. The Scene below stays the feed unit (ADU-PROM-01 p.8). */
-export function ForYouAttribution({ promotionId, onOpen }: { promotionId: string; onOpen: (x: PublicPromotion) => void }) {
+export function ForYouAttribution({ promotionId, onOpen, onSeen }: { promotionId: string; onOpen: (x: PublicPromotion) => void; onSeen?: (id: string) => void }) {
   const store = useCreators()
   const x = store ? publicPromotion(store.state, store.world, promotionId) : undefined
+  // CRE-ATTR-01: a delivered (rendered) attribution is NOT an impression. A qualified placement impression = at least half of it visible, once per
+  // placement instance (CPD-083: an illustrative threshold; ATTR-D03 leaves the real dwell/viewport policy OPEN).
+  const ref = useRef<HTMLDivElement>(null)
+  const [id] = useState(() => newInteractionId('PI'))
+  const visible = !!x
+  useEffect(() => {
+    const el = ref.current
+    if (!el || !visible || !onSeen || typeof IntersectionObserver === 'undefined') return
+    const io = new IntersectionObserver(entries => { if (entries.some(e => e.intersectionRatio >= 0.5)) { onSeen(id); io.disconnect() } }, { threshold: 0.5 })
+    io.observe(el)
+    return () => io.disconnect()
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [visible, id])
   if (!x) return null
   return (
-    <div data-fyp-placement={promotionId} className="flex items-center gap-2 border-t border-border bg-surface px-4 py-2">
+    <div ref={ref} data-fyp-placement={promotionId} className="flex items-center gap-2 border-t border-border bg-surface px-4 py-2">
       <span className="min-w-0 flex-1 truncate text-xs text-text-secondary"><span className="font-semibold text-text-primary">Creator Promotion</span> · {x.creator.display_name} features this Scene</span>
       <button type="button" onClick={() => onOpen(x)} className="min-h-9 flex-shrink-0 rounded-full border border-border px-3 text-xs font-semibold text-brand-text">View Promotion</button>
     </div>
   )
 }
+// ---------- CRE-ATTR-01: one measured screen instance ----------
+type TrackStep = { kind: 'SELLER_ARRIVED'; seller_id: string } | { kind: 'PROMOTION_VIEWED'; promotion_id: string } | { kind: 'PROFILE_VIEWED'; creator_id: string }
+/**
+ * Reports a profile visit, a Promotion detail view or a Seller arrival ONCE per mounted screen instance. The id is fixed at mount, so React's development
+ * double effect (or any retry of the same instance) is a DUPLICATE, while a genuine repeat visit (a new mount) counts again (ADU-ATTR-01 p.10).
+ */
+export function ReferralTrack({ context, step, viewer }: { context: ReferralSeam | null; step: TrackStep; viewer?: string }) {
+  const [id] = useState(() => newInteractionId(step.kind === 'SELLER_ARRIVED' ? 'SV' : 'V'))
+  useEffect(() => { onReferral(context, { ...step, id } as ReferralStep, viewer) }, []) // eslint-disable-line react-hooks/exhaustive-deps
+  return null
+}
+
 /** Prototype control (ordinary Mobile Buyer toolbar only, never the public browser): the unresolved For You placement experiment, off by default (CPD-074). */
 export function ForYouExperimentSwitch({ on, onChange }: { on: boolean; onChange: (on: boolean) => void }) {
   return (

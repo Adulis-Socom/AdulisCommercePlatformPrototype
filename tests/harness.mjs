@@ -39,6 +39,8 @@ async function runOne(name, viewport, fn) {
   console.log(`SUITE-START ${label} commit ${TESTED_SHA.slice(0, 12)}${TESTED_DIRTY ? ' (dirty tree)' : ''} base ${BASE} dataset ${DATASET}`)
   const browser = await chromium.launch({ channel: 'msedge', headless: true })
   const page = await (await browser.newContext({ viewport })).newPage()
+  // CRE-ATTR-01: mark every harness page as automated traffic, so its referral events never count as genuine measurement (navigator.webdriver also does).
+  await page.addInitScript(() => { window.__ADULIS_AUTOMATED_TEST__ = true })
   const errors = []
   const requests = []
   const expectedErrors = []

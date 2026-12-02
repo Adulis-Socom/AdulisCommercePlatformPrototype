@@ -1446,3 +1446,14 @@ textarea {
 }
 
 .ins-grid > .ins-sim { align-self: start; }
+
+/* CRE-ATTR-01: the printable Creator campaign report (creator-analytics.tsx). A copy is portalled into <body>; on screen it is hidden, and printing
+   shows only it, on white, so "Save as PDF" in the browser's print dialog produces the report alone. */
+[data-print-report] { display: none; }
+@media print {
+  body > :not([data-print-report]) { display: none !important; }
+  body { background: #fff !important; }
+  [data-print-report] { display: block !important; color: #000; background: #fff; padding: 12mm; font-size: 10pt; line-height: 1.4; }
+  [data-print-report] table { page-break-inside: auto; }
+  [data-print-report] tr { page-break-inside: avoid; }
+}

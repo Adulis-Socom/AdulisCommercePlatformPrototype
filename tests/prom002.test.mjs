@@ -93,7 +93,7 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 
     await tabTo('history')
     t.ck(`History: ${B.id} Declined with its reason, ${A.id} Approved`, /Not a fit for this season/.test(await panel().locator(`[data-history="${(await consentOf(B.id)).consent_id}"]`).innerText()) && (await panel().locator(`[data-history="${(await consentOf(A.id)).consent_id}"]`).getAttribute('data-status')) === 'APPROVED')
     await tabTo('performance')
-    t.ck('Performance: SYNTHETIC label, per-Creator and per-Promotion counts for DS-01 only, never sales', /SYNTHETIC/.test(await panel().locator('[data-synthetic]').innerText()) && await panel().locator('[data-perf-creator]').count() >= 1 && await panel().locator('[data-perf-promotion]').count() >= 1 && !/ETB|revenue \d|Orders? \d/i.test(await panel().locator('[data-perf-promotion]').first().innerText()) && await panel().locator('[data-seller-report-seam]').count() === 1)
+    t.ck('Performance: SYNTHETIC label, per-Creator and per-Promotion counts for DS-01 only, never sales', /SYNTHETIC/.test(await panel().locator('[data-synthetic]').innerText()) && await panel().locator('[data-perf-creator]').count() >= 1 && await panel().locator('[data-perf-promotion]').count() >= 1 && !/ETB|revenue \d|Orders? \d/i.test(await panel().locator('[data-perf-promotion]').first().innerText()) && await panel().locator('[data-seller-export-csv]').count() === 1) // CRE-ATTR-01 replaced the report seam with the aggregate CSV export
     await consoleGeometry('Partnerships Performance'); await shot('02-performance')
 
     await creator('AC-CRT-01', 'Promotions')

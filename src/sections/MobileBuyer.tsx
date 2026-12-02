@@ -38,7 +38,7 @@ import { useCreators, type CreatorStore } from '../creator/store'
 import { CREATOR_DATA } from '../creator/data'
 import { creatorBySlug, followedPromotions, followingFeed, onReferral, promotionBySlug, promotionSaveKey, referralSeam, sceneLeads, searchCreators, searchPromotions, type PublicPromotion, type ReferralSeam } from '../creator/discovery'
 import type { CreatorProfile, SourceSurface } from '../creator/types'
-import { CreatorProfileView, CreatorRow, FollowingPromotion, ForYouAttribution, ForYouExperimentSwitch, PromotionCard, PromotionDetailView, SavedPromotion, sellerName as creatorSellerName, usePromotionTitle } from './buyer-creators'
+import { CreatorProfileView, CreatorRow, FollowingPromotion, ForYouAttribution, ForYouExperimentSwitch, PromotionCard, PromotionDetailView, ReferralTrack, SavedPromotion, sellerName as creatorSellerName, usePromotionTitle } from './buyer-creators'
 import {
   BUYERS, BUYER_IDS, CHATBOTS, CHECKOUT_TESTS, CLAIMS, COLLECTIONS, COLLECTION_IDS, CONTEXT_GROUPS, CONVERSATIONS, CONVERSATION_IDS, COURIERS, DELETION_CONSEQUENCES, DELETION_REASONS, DEMO_CARTS, GENERAL_CONTEXT, GUEST_STATE,
   MARKET, MODERATION_CASES, ORDERS, ORDER_TIMELINES, REVIEWS, REVIEW_IDS, SURFACE_DEFAULTS,
@@ -550,7 +550,6 @@ function BuyerApp({ demoTarget, buyerId, resume, onSwitchAccount, onCreatorMode,
   // carried from an explicitly opened Promotion to the target the Buyer opens from it; arriving on a tab ends the journey.
   const [creatorSlug, setCreatorSlug] = useState<string>(start?.creator ?? '')
   const [promotionSlug, setPromotionSlug] = useState<string>(start?.promotion ?? '')
-  const [promotionSource, setPromotionSource] = useState<SourceSurface>('SHARED_LINK')
   const [referral, setReferral] = useState<ReferralSeam | null>(null)
   // Creator follows and Promotion likes: the Buyer's seeded ones (Creator fixtures) with this session's changes on top, in the Buyer's own store. A guest has none.
   const seededCreatorFollows = (CREATOR_DATA?.follows ?? []).filter(f => f.buyer_id === BUYER).map(f => f.creator_id)
@@ -679,21 +678,19 @@ function BuyerApp({ demoTarget, buyerId, resume, onSwitchAccount, onCreatorMode,
   const openSeller = (id: SellerId) => { trackOpen(`seller:${id}`); if (screen !== 'seller' && screen !== 'seller-shop') setSellerFrom(screen === 'following-list' || screen === 'you' ? screen : 'feed'); pushSame(screen === 'seller-shop' ? 'seller-shop' : 'seller', id !== sellerId); setSellerId(id); setSellerTab('scenes'); setScreen('seller') }
   // CRE-DISCOVERY-01: a Creator profile, and a Promotion opened EXPLICITLY from a surface (the referral seam for Batch 29H starts here; nothing is recorded in 29G).
   const openCreator = (slug: string) => { pushSame('creator', slug !== creatorSlug); setCreatorSlug(slug); setScreen('creator') }
+  // CRE-ATTR-01: the signed-in Account (ordinary app only), passed to the referral handler solely to exclude a Creator's or Seller owner's own previews.
+  const viewer = signedIn && !pub ? buyerAccount(BUYER) : undefined
   const openPromotion = (x: PublicPromotion, source: SourceSurface) => {
-    const seam = referralSeam(x, source)
-    onReferral(seam, { kind: 'PROMOTION_OPENED' })
-    setReferral(seam); setPromotionSource(source)
+    setReferral(onReferral(referralSeam(x, source), { kind: 'PROMOTION_OPENED' }, viewer))
     pushSame('promotion', x.promotion.public_slug !== promotionSlug); setPromotionSlug(x.promotion.public_slug); setScreen('promotion')
   }
-  /** A registered destination opened from a Promotion: it inherits the Promotion's referral context (29H validates the target and the Seller arrival). */
-  const viaPromotion = (x: PublicPromotion, target: { type: 'PRODUCT' | 'SCENE' | 'SELLER' | 'CHATBOT'; id: string }) => { const seam = referralSeam(x, promotionSource); setReferral(seam); onReferral(seam, { kind: 'TARGET_OPENED', target }) }
-  // A Promotion opened directly by its public link is an explicit open from a SHARED_LINK (ADU-ATTR-01 p.4); Back/Forward remount the app, so 29H dedupes.
+  /** A registered destination opened from a Promotion: the step presents the context the Buyer holds (the handler validates it, the target and the Promotion). */
+  const viaPromotion = (x: PublicPromotion, target: { type: 'PRODUCT' | 'SCENE' | 'SELLER' | 'CHATBOT'; id: string }) => { onReferral(referral, { kind: 'TARGET_OPENED', promotion_id: x.promotion.promotion_id, target }, viewer) }
+  // A Promotion opened directly by its public link is an explicit open from a SHARED_LINK (ADU-ATTR-01 p.4); Back/Forward remount the app and issue a new context.
   useEffect(() => {
     const x = start?.promotion && creators ? promotionBySlug(creators.state, creators.world, start.promotion) : undefined
     if (!x) return
-    const seam = referralSeam(x, 'SHARED_LINK')
-    onReferral(seam, { kind: 'PROMOTION_OPENED' })
-    setReferral(seam)
+    setReferral(onReferral(referralSeam(x, 'SHARED_LINK'), { kind: 'PROMOTION_OPENED' }, viewer))
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
   const openOrder = (id: OrderId) => { setOrderId(id); setOrderStage(orderStateAt(id, at) ?? 'Paid'); setScreen('order-detail') }
@@ -1163,6 +1160,7 @@ function BuyerApp({ demoTarget, buyerId, resume, onSwitchAccount, onCreatorMode,
             followingPromotions={creators && signedIn ? followedPromotions(creators.state, creators.world, creatorFollows).map(x => x.promotion.promotion_id) : []}
             forYouLeads={!pub && fyp?.on && creators ? sceneLeads(creators.state, creators.world) : null}
             onPromotion={openPromotion}
+            onPlacementSeen={(promotionId, scene, id) => { onReferral(null, { kind: 'PLACEMENT_SEEN', promotion_id: promotionId, scene_id: scene, configured: true, id }, viewer) }}
             isSaved={isSaved}
             isLiked={post => signedIn && liked.includes(post)}
             scroll={feedScroll.current}
@@ -1230,6 +1228,8 @@ function BuyerApp({ demoTarget, buyerId, resume, onSwitchAccount, onCreatorMode,
         )}
         {/* The Seller profile; 'seller-shop' is the same profile opened on its Products (PR-002). Message opens the general
             conversation with the Seller; a guest signs in first and then arrives there. */}
+        {/* CRE-ATTR-01: a validated Seller ARRIVAL is recorded where the profile renders, once per visit, and only within a referral journey (direct visits: nothing). */}
+        {(shown === 'seller' || shown === 'seller-shop') && referral && <ReferralTrack key={`arrival:${sellerId}`} context={referral} step={{ kind: 'SELLER_ARRIVED', seller_id: sellerId }} viewer={viewer} />}
         {(shown === 'seller' || shown === 'seller-shop') && (
           <SellerProfile
             sellerId={sellerId}
@@ -1271,6 +1271,8 @@ function BuyerApp({ demoTarget, buyerId, resume, onSwitchAccount, onCreatorMode,
             onPromotion={x => { rememberSearch(); openPromotion(x, 'SEARCH') }}
           />
         )}
+        {shown === 'creator' && creators && (() => { const c = creatorBySlug(creators.state, creatorSlug); return c ? <ReferralTrack key={`profile:${creatorSlug}`} context={null} step={{ kind: 'PROFILE_VIEWED', creator_id: c.creator_id }} viewer={viewer} /> : null })()}
+        {shown === 'promotion' && creators && (() => { const p = creators.state.promotions.find(x => x.public_slug === promotionSlug); return p ? <ReferralTrack key={`view:${promotionSlug}`} context={referral} step={{ kind: 'PROMOTION_VIEWED', promotion_id: p.promotion_id }} viewer={viewer} /> : null })()}
         {shown === 'creator' && (
           <CreatorProfileView
             slug={creatorSlug}
@@ -1304,7 +1306,7 @@ function BuyerApp({ demoTarget, buyerId, resume, onSwitchAccount, onCreatorMode,
               setChat({ seller, context: GENERAL_CONTEXT, from: 'promotion' })
               requireSignIn('Sign in to chat with sellers', { screen: next }, () => { viaPromotion(x, { type: 'CHATBOT', id: seller }); setScreen(next) })
             }}
-            onOutbound={(x, action) => onReferral(referralSeam(x, promotionSource), { kind: 'EXTERNAL_ACTION', action })}
+            onOutbound={(x, action) => { onReferral(referral, { kind: 'EXTERNAL_ACTION', promotion_id: x.promotion.promotion_id, action }, viewer) }}
             onHome={() => goTab('home')}
             onSearch={() => goTab('shop')}
           />
@@ -2490,7 +2492,7 @@ function GuestStrip({ onSignIn }: { onSignIn: () => void }) {
   )
 }
 
-function Home({ at, guest, signals, channel, onChannel, area, areaChosen, onArea, savedArea, unread, hidden, hiddenScenes, follows, canonicalFollows, followingPromotions, forYouLeads, onPromotion, isSaved, isLiked, scroll, onScrolled, onSignIn, onSignInFollowing, onNotifications, onSearch, onPost, onProduct, onSeller, onFollow, onLike, onSave, onShare, onReviews, onMore, stories, seenStories, onStory, authoredScenes, onAuthoredScene }: {
+function Home({ at, guest, signals, channel, onChannel, area, areaChosen, onArea, savedArea, unread, hidden, hiddenScenes, follows, canonicalFollows, followingPromotions, forYouLeads, onPromotion, onPlacementSeen, isSaved, isLiked, scroll, onScrolled, onSignIn, onSignInFollowing, onNotifications, onSearch, onPost, onProduct, onSeller, onFollow, onLike, onSave, onShare, onReviews, onMore, stories, seenStories, onStory, authoredScenes, onAuthoredScene }: {
   at: Moment; guest: boolean; channel: Channel; onChannel: (channel: Channel) => void
   /** DISCOVERY-002: the signed-in Buyer's discovery signals; null (Guest, legacy dataset) = the fixed order. */
   signals: DiscoverySignals | null
@@ -2503,6 +2505,8 @@ function Home({ at, guest, signals, channel, onChannel, area, areaChosen, onArea
   follows: readonly SellerId[]; canonicalFollows: readonly SellerId[]
   /** CRE-DISCOVERY-01: public Promotions of the followed Creators (typed Following items), the For You experiment's Scene-led leads (null = off) and where they open. */
   followingPromotions: readonly string[]; forYouLeads: PlacementLead[] | null; onPromotion: (x: PublicPromotion, source: SourceSurface) => void
+  /** CRE-ATTR-01: a qualified placement impression (only rendered while the experiment is on, so always "configured"). */
+  onPlacementSeen: (promotionId: string, scene: string, id: string) => void
   isSaved: (key: SaveKey) => boolean; isLiked: (post: ShoppablePostId) => boolean
   scroll: Partial<Record<Channel, number>>; onScrolled: (channel: Channel, top: number) => void
   onSignIn: () => void; onSignInFollowing: () => void; onNotifications: () => void; onSearch: () => void
@@ -2580,7 +2584,7 @@ function Home({ at, guest, signals, channel, onChannel, area, areaChosen, onArea
           {channel === 'nearby' && area === null && <ChannelMessage message="Choose an area to see Scenes from Sellers near it." action="Choose area" onAction={() => setNearbyConfig(true)} />}
           {channel === 'nearby' && area !== null && posts?.length === 0 && <p className="px-8 py-16 text-center text-sm text-text-muted">No Scenes from Sellers near {area} yet.</p>}
           {typed ? typed.map(item => (item.kind === 'promotion' ? <FollowingPromotion key={`promotion:${item.id}`} id={item.id} onOpen={x => onPromotion(x, 'FOLLOWING')} /> : unit(item.id as ShoppablePostId)))
-            : placed ? placed.map(u => (u.lead ? <Fragment key={u.scene}><ForYouAttribution promotionId={u.lead.promotion_id} onOpen={x => onPromotion(x, 'FYP')} />{unit(u.scene as ShoppablePostId)}</Fragment> : unit(u.scene as ShoppablePostId)))
+            : placed ? placed.map(u => (u.lead ? <Fragment key={u.scene}><ForYouAttribution promotionId={u.lead.promotion_id} onOpen={x => onPromotion(x, 'FYP')} onSeen={id => onPlacementSeen(u.lead!.promotion_id, u.scene, id)} />{unit(u.scene as ShoppablePostId)}</Fragment> : unit(u.scene as ShoppablePostId)))
             : posts?.map(id => unit(id))}
           {channel === 'foryou' && (
             <div className="p-5">

@@ -100,8 +100,8 @@ export const promotionSaveKey = (promotionId: string): `promotion:${string}` => 
 // ---------- the referral seam for Batch 29H (ADU-ATTR-01 p.4) ----------
 /**
  * The context fields a Creator referral binds to, built when a Buyer EXPLICITLY opens a Promotion (from a profile, Search, Following, a Collection, a
- * shared link or a For You placement) and carried to the target the Buyer then opens from it. 29G only creates and passes it: no id, no timestamp, no
- * event is recorded here; Batch 29H issues the opaque `referral_context_id` / `issued_at` / `expires_at` and validates with `checkReferralContext`.
+ * shared link or a For You placement) and carried to the target the Buyer then opens from it. The store's handler (29H, attribution.ts) issues the opaque
+ * `referral_context_id` / `issued_at` / `expires_at` on PROMOTION_OPENED and validates every later step with `checkReferralContext`.
  */
 export interface ReferralSeam {
   creator_id: string; promotion_id: string; revision_no: number; market: string
@@ -111,11 +111,23 @@ export const referralSeam = (x: PublicPromotion, source: SourceSurface): Referra
   creator_id: x.creator.creator_id, promotion_id: x.promotion.promotion_id, revision_no: x.revision.revision_no, market: x.promotion.market,
   target_kind: x.revision.target_kind, registered_seller_id: x.revision.registered?.seller_id ?? null, source_surface: source,
 })
-/** What the Buyer did with a referral context. EXTERNAL_ACTION never carries registered Seller credit (ADU-ATTR-01 p.4). */
+/**
+ * What the Buyer did (29H, CRE-ATTR-01). `id` is the stable view / action / visit id (the handler makes one for a click when absent). EXTERNAL_ACTION never
+ * carries registered Seller credit (ADU-ATTR-01 p.4). The *_VIEWED / SEEN / ARRIVED steps are reported once per screen instance by `ReferralTrack`.
+ */
 export type ReferralStep =
   | { kind: 'PROMOTION_OPENED' }
-  | { kind: 'TARGET_OPENED'; target: { type: 'PRODUCT' | 'SCENE' | 'SELLER' | 'CHATBOT'; id: string } }
-  | { kind: 'EXTERNAL_ACTION'; action: 'PHONE' | 'WEBSITE' | 'SOCIAL' | 'ADDRESS' | 'ORIGINAL_POST' }
-/** THE hook 29H implements (validate, dedupe, record). In 29G it records nothing: the Buyer app calls it at every referral navigation point. */
-export let onReferral: (seam: ReferralSeam, step: ReferralStep) => void = () => {}
-export const setReferralHandler = (handler: (seam: ReferralSeam, step: ReferralStep) => void) => { onReferral = handler }
+  | { kind: 'TARGET_OPENED'; promotion_id: string; target: { type: 'PRODUCT' | 'SCENE' | 'SELLER' | 'CHATBOT'; id: string }; id?: string }
+  | { kind: 'EXTERNAL_ACTION'; promotion_id: string; action: 'PHONE' | 'WEBSITE' | 'SOCIAL' | 'ADDRESS' | 'ORIGINAL_POST'; id?: string }
+  | { kind: 'SELLER_ARRIVED'; seller_id: string; id: string }
+  | { kind: 'PROMOTION_VIEWED'; promotion_id: string; id: string }
+  | { kind: 'PROFILE_VIEWED'; creator_id: string; id: string }
+  | { kind: 'PLACEMENT_SEEN'; promotion_id: string; scene_id: string; configured: boolean; id: string }
+/**
+ * THE hook (29G seam, implemented by the Creator store in 29H: validate, dedupe, record; `setReferralHandler`). `context` is the referral context the Buyer
+ * app holds (null = none); `viewer` is the signed-in Account, used only to exclude internal previews. Returns the context to keep: PROMOTION_OPENED returns
+ * the newly issued context (or null when refused); other steps return `context` unchanged. Without a store (legacy) it records nothing.
+ */
+export type ReferralHandler = (context: ReferralSeam | null, step: ReferralStep, viewer?: string) => ReferralSeam | null
+export let onReferral: ReferralHandler = context => context
+export const setReferralHandler = (handler: ReferralHandler) => { onReferral = handler }

@@ -6,6 +6,7 @@
   "prom001.test.mjs": { "runs": 3, "dataset": "marketplace" },
   "prom002.test.mjs": { "runs": 3, "dataset": "marketplace" },
   "cre-discovery01.test.mjs": { "runs": 3, "dataset": "marketplace" },
+  "cre-attr01.test.mjs": { "runs": 3, "dataset": "marketplace" },
   "bgr002fix.test.mjs": 2,
   "boards.test.mjs": 1,
   "bot005.test.mjs": 1,
