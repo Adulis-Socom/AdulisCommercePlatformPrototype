@@ -12,7 +12,10 @@ import { creatorOf, linksOf, currentPolicy, PROVIDER_LABEL } from '../creator/ad
 import { pinned, profileOrder, promotionsOf, revisionOf, statusOf, REASON_LABEL, type CreatorAction } from '../creator/promotions'
 import { creatorCan } from '../creator/rules'
 import { CREATOR_DATA, creatorImageUrl } from '../creator/data'
-import { PROMOTION_STATES, type CreatorProfile, type Promotion, type PromotionState, type Provider } from '../creator/types'
+import { DISCLOSURES, PROMOTION_STATES, type CreatorProfile, type Disclosure, type Promotion, type PromotionState, type Provider } from '../creator/types'
+import { LIVE_POSTS, LIVE_PRODUCTS } from '../demo-data/live'
+import { liveSellerPostsAt, liveSellerProductsAt } from '../demo-data/derived'
+import type { SellerId } from '../demo-data/records/sellers'
 import { isoAt } from '../simulation/clock'
 import { INDEX, OPERATIONS } from '../marketplace/import'
 import { setSelectedSeller } from '../selected-seller'
@@ -20,7 +23,7 @@ import { companionActions } from '../companion-session'
 import { initials } from '../demo-data'
 import { BottomNav, IconChart, IconGrid, IconHome, IconUser, PhoneFrame, Pic } from './ShellHelpers'
 import { CreatorBadge, STATE_LABEL, SimulatedAuthorization, Result } from './creator-application'
-import { PromotionEditor } from './creator-promotion-editor'
+import { DISCLOSURE_LABEL, PromotionEditor } from './creator-promotion-editor'
 
 type Tab = 'home' | 'promotions' | 'analytics' | 'you'
 export interface ModeSwitch { key: 'buyer' | 'seller'; label: string; go: () => void }
@@ -28,7 +31,9 @@ type Msg = { ok: boolean; text: string } | null
 
 export const PROMOTION_STATE_LABEL: Record<PromotionState, string> = { DRAFT: 'Draft', PENDING_SELLER: 'Waiting for Seller', SCHEDULED: 'Scheduled', ACTIVE: 'Active', PRIVATE: 'Private', EXPIRED: 'Expired', RESTRICTED: 'Restricted', ARCHIVED: 'Archived' }
 const STATE_TONE: Record<PromotionState, string> = { DRAFT: 'bg-surface-raised text-text-secondary', PENDING_SELLER: 'bg-info-bg text-info', SCHEDULED: 'bg-info-bg text-info', ACTIVE: 'bg-success-bg text-success', PRIVATE: 'bg-warning-bg text-warning', EXPIRED: 'bg-surface-raised text-text-muted', RESTRICTED: 'bg-danger-bg text-danger', ARCHIVED: 'bg-surface-raised text-text-muted' }
-const CONSENT_LABEL: Record<string, string> = { OFFICIAL_PARTNERSHIP: 'Official partnership', INDEPENDENT_RECOMMENDATION: 'Independent recommendation', SELF_PROMOTION: 'Self-promotion' }
+/** Kept distinct wherever a Promotion is shown (ADU-PROM-01 p.4, p.10): never imply an official partnership without Seller confirmation. */
+export const CONSENT_LABEL: Record<string, string> = { OFFICIAL_PARTNERSHIP: 'Official partnership', INDEPENDENT_RECOMMENDATION: 'Independent recommendation', SELF_PROMOTION: 'Self-promotion' }
+const DECISION_LABEL: Record<string, string> = { APPROVED: 'approved', DECLINED: 'declined', REVOCATION_REQUESTED: 'revocation requested by the Seller (Adulis reviews it)', REVOKED: 'revoked', WITHDRAWN: 'withdrawn' }
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
 /** Market-local (Africa/Addis_Ababa, +03:00) dates exactly as recorded; the prototype never reads the device clock or time zone. */
 const day = (iso: string) => `${Number(iso.slice(8, 10))} ${MONTHS[Number(iso.slice(5, 7)) - 1]} ${iso.slice(0, 4)}`
@@ -135,8 +140,17 @@ const METRICS = [
 
 // ---------- Home ----------
 function HomeTab({ creator, onTab }: { creator: CreatorProfile; onTab: (t: Tab) => void }) {
-  const { state, world } = useCreators()!
+  const store = useCreators()!
+  const { state, world } = store
+  const [msg, setMsg] = useState<Msg>(null)
+  const [claim, setClaim] = useState<string | null>(null)
+  const run = (a: CreatorAction) => { const r = store.act(a); setMsg({ ok: r.ok, text: r.message }) }
+  const canAct = creatorCan(creator.account_id, creator, 'PUBLISH_PROMOTION').allowed
   const promos = promotionsOf(state, creator.creator_id)
+  // PROM-002: the Sellers' decisions and revocations with their reasons (copy-only carried records are not new decisions).
+  const decisions = state.consents.filter(c => c.creator_id === creator.creator_id && !c.carried_from && (c.status === 'DECLINED' || c.status === 'REVOKED' || c.status === 'REVOCATION_REQUESTED' || (c.status === 'APPROVED' && c.decided_at)))
+    .sort((a, b) => Date.parse(b.decided_at ?? b.requested_at) - Date.parse(a.decided_at ?? a.requested_at) || b.consent_id.localeCompare(a.consent_id)).slice(0, 8)
+  const claims = state.claims.filter(k => promos.some(p => p.promotion_id === k.promotion_id))
   const status = new Map(promos.map(p => [p.promotion_id, statusOf(state, world, p)]))
   const title = (p: Promotion) => revisionOf(state, p)?.title ?? p.promotion_id
   const pending = state.consents.filter(c => c.creator_id === creator.creator_id && c.status === 'REQUESTED')
@@ -174,6 +188,7 @@ function HomeTab({ creator, onTab }: { creator: CreatorProfile; onTab: (t: Tab) 
       </div>
 
       <Label>Pending Seller decisions</Label>
+      <Result msg={msg} />
       <ul data-pending-decisions className="flex flex-col gap-2">
         {pending.length === 0 && <li className="text-sm text-text-muted">No requests waiting for a Seller.</li>}
         {pending.map(c => {
@@ -182,12 +197,45 @@ function HomeTab({ creator, onTab }: { creator: CreatorProfile; onTab: (t: Tab) 
           return (
             <li key={c.consent_id} data-pending={c.promotion_id} className="rounded-xl bg-surface-raised p-3 text-sm">
               <span className="block font-semibold">{p ? title(p) : c.promotion_id}</span>
-              <span className="block text-xs text-text-muted">Waiting for {sellerName(c.seller_id)} · {CONSENT_LABEL[c.type]} · requested {day(c.requested_at)}</span>
+              <span className="block text-xs text-text-muted">Waiting for {sellerName(c.seller_id)} · {CONSENT_LABEL[c.type]} · revision {c.revision_no} · requested {day(c.requested_at)}</span>
               {own && <span className="mt-1 block text-xs text-text-secondary" data-own-seller>You own this Seller. Decide it in Seller mode as its Owner, never from Creator mode.</span>}
+              {canAct && <button type="button" data-withdraw-request={c.promotion_id} onClick={() => run({ type: 'WITHDRAW_REQUEST', account: creator.account_id, promotion_id: c.promotion_id })} className="mt-2 min-h-9 rounded-lg border border-border px-2.5 text-xs font-semibold">Withdraw request</button>}
             </li>
           )
         })}
       </ul>
+
+      <Label>Seller decisions</Label>
+      <ul data-seller-decisions className="flex flex-col gap-2">
+        {decisions.length === 0 && <li className="text-sm text-text-muted">No Seller decisions yet.</li>}
+        {decisions.map(c => {
+          const p = promos.find(x => x.promotion_id === c.promotion_id)
+          return (
+            <li key={c.consent_id} data-seller-decision={c.consent_id} data-status={c.status} className={`rounded-xl p-3 text-sm ${c.status === 'APPROVED' ? 'bg-surface-raised' : 'border border-warning bg-warning-bg'}`}>
+              <span className="block font-semibold">{p ? title(p) : c.promotion_id}</span>
+              <span className="block text-xs text-text-secondary">{sellerName(c.seller_id)} · {CONSENT_LABEL[c.type]} · {DECISION_LABEL[c.status] ?? c.status}{c.decided_at ? ` ${day(c.decided_at)}` : ''}</span>
+              {c.reason && <span className="mt-1 block break-words text-xs text-text-muted">{c.status === 'REVOCATION_REQUESTED' ? 'Seller\'s reason: ' : 'Reason: '}{c.reason}</span>}
+            </li>
+          )
+        })}
+      </ul>
+
+      {claims.length > 0 && <>
+        <Label>Business claims</Label>
+        <ul data-business-claims className="flex flex-col gap-2">
+          {claims.map(k => {
+            const p = promos.find(x => x.promotion_id === k.promotion_id)
+            const open = k.status === 'REQUESTED' && !k.creator_acknowledged
+            return (
+              <li key={k.claim_id} data-business-claim={k.claim_id} data-status={k.status} data-acknowledged={k.creator_acknowledged} className="rounded-xl bg-surface-raised p-3 text-sm">
+                <span className="block font-semibold">{p ? title(p) : k.promotion_id}</span>
+                <span className="block text-xs text-text-muted">{sellerName(k.claimant_seller_id)} says this external business is theirs · {k.status === 'APPROVED' ? 'converted to their Adulis listing' : k.status === 'DISPUTED' ? 'you disputed it: Adulis reviews it' : k.creator_acknowledged ? 'acknowledged: waiting for the Seller to confirm' : 'needs your answer'}</span>
+                {open && canAct && <button type="button" data-review-claim={k.claim_id} onClick={() => setClaim(k.claim_id)} className="mt-2 min-h-9 rounded-lg border border-border px-2.5 text-xs font-semibold">Review claim</button>}
+              </li>
+            )
+          })}
+        </ul>
+      </>}
 
       <Label>Upcoming scheduled publications</Label>
       <ul data-upcoming className="flex flex-col gap-2">
@@ -206,6 +254,65 @@ function HomeTab({ creator, onTab }: { creator: CreatorProfile; onTab: (t: Tab) 
         {METRICS.map(([k, label]) => <div key={k} className="rounded-xl bg-surface-raised p-3"><dt className="text-[10px] font-semibold uppercase tracking-wider text-text-muted">{label}</dt><dd className="font-display text-lg font-semibold" data-metric={k}>{fmt(totals[k])}</dd></div>)}
       </dl>
       <SyntheticNote />
+      {claim && <ClaimSheet creator={creator} claimId={claim} onClose={m => { setClaim(null); if (m) setMsg({ ok: true, text: m }) }} />}
+    </div>
+  )
+}
+
+/**
+ * PROM-003: the Creator answers a Seller's claim of one external business Promotion: acknowledge it by tagging that Seller's currently eligible Products or
+ * Scenes (a new registered revision the Seller then confirms), or dispute it (Adulis reviews disputed claims, Batch 29I).
+ */
+function ClaimSheet({ creator, claimId, onClose }: { creator: CreatorProfile; claimId: string; onClose: (message?: string) => void }) {
+  const store = useCreators()!
+  const { state, world } = store
+  const claim = state.claims.find(c => c.claim_id === claimId)!
+  const promo = state.promotions.find(p => p.promotion_id === claim.promotion_id)!
+  const seller = claim.claimant_seller_id
+  const owns = world.ownerAccounts(seller).includes(creator.account_id)
+  const current = revisionOf(state, promo)
+  const [targets, setTargets] = useState<string[]>([])
+  const [disclosure, setDisclosure] = useState<Disclosure | ''>(owns ? 'SELF_PROMOTION' : current && current.disclosure !== 'SELF_PROMOTION' ? current.disclosure : '')
+  const [reason, setReason] = useState('')
+  const [msg, setMsg] = useState<Msg>(null)
+  const options = [
+    ...liveSellerProductsAt(seller as SellerId).filter(p => world.product(p)?.available).map(p => ({ key: `PRODUCT:${p}`, name: LIVE_PRODUCTS[p].name, info: 'Product' })),
+    ...liveSellerPostsAt(seller as SellerId).filter(p => world.scene(p)?.public).map(p => ({ key: `SCENE:${p}`, name: LIVE_POSTS[p].title, info: 'Scene' })),
+  ]
+  const finish = (r: { ok: boolean; message: string }) => (r.ok ? onClose(r.message) : setMsg({ ok: false, text: r.message }))
+  const acknowledge = () => finish(store.act({ type: 'ACKNOWLEDGE_CLAIM', account: creator.account_id, promotion_id: promo.promotion_id, claim_id: claimId, disclosure: disclosure as Disclosure, targets: targets.map(k => ({ type: k.split(':')[0] as 'PRODUCT' | 'SCENE', id: k.slice(k.indexOf(':') + 1) })) }))
+  const dispute = () => finish(store.act({ type: 'DISPUTE_CLAIM', account: creator.account_id, promotion_id: promo.promotion_id, claim_id: claimId, reason }))
+  return (
+    <div className="absolute inset-0 z-40 flex flex-col bg-surface" role="dialog" aria-modal="true" aria-label="Business claim" data-claim-sheet={claimId}>
+      <header className="flex h-14 flex-shrink-0 items-center justify-between gap-2 border-b border-border px-4">
+        <h2 className="truncate font-display text-lg font-semibold">Business claim</h2>
+        <button type="button" onClick={() => onClose()} className="min-h-11 px-2 text-sm font-semibold text-text-secondary">Close</button>
+      </header>
+      <div className="flex-1 overflow-y-auto p-4">
+        <p className="text-sm leading-relaxed"><strong>{sellerName(seller)}</strong>, a verified Adulis Seller, says <strong>{current?.external?.business_name ?? 'the business'}</strong> in "{current?.title}" is their business.</p>
+        <p className="mt-2 text-xs leading-relaxed text-text-muted">Only this Promotion is claimed. If you agree, tag their Products or Scenes: your words and photos stay, the external contact details are removed once the Seller confirms. If this is not the business you promoted, dispute it.</p>
+        <Label>Tag {sellerName(seller)}'s Products or Scenes</Label>
+        <div className="flex flex-col gap-1">
+          {options.length === 0 && <p className="text-sm text-text-muted">This Seller has nothing eligible to tag right now.</p>}
+          {options.map(o => (
+            <label key={o.key} className="flex min-h-11 items-center gap-2.5 rounded-lg bg-surface-raised px-3 text-sm" data-claim-target={o.key}>
+              <input type="checkbox" className="h-4 w-4 flex-shrink-0" checked={targets.includes(o.key)} onChange={() => setTargets(t => (t.includes(o.key) ? t.filter(k => k !== o.key) : [...t, o.key]))} />
+              <span className="min-w-0 flex-1 break-words">{o.name}<span className="block text-[11px] text-text-muted">{o.info}</span></span>
+            </label>
+          ))}
+        </div>
+        <label className="mt-4 block text-xs font-semibold text-text-secondary">Disclosure
+          <select className="mt-1 block h-11 w-full rounded-lg border border-border bg-surface px-3 text-sm text-text-primary" value={disclosure} disabled={owns} data-claim-disclosure onChange={e => setDisclosure(e.target.value as Disclosure)}>
+            <option value="">Choose…</option>
+            {DISCLOSURES.filter(d => owns || d !== 'SELF_PROMOTION').map(d => <option key={d} value={d}>{DISCLOSURE_LABEL[d]}</option>)}
+          </select>
+        </label>
+        <Button style={{ width: '100%', marginTop: 12 }} onClick={acknowledge} data-claim-acknowledge>Acknowledge and send to the Seller</Button>
+        <Label>Not this business?</Label>
+        <Textarea label="Why (shown to Adulis)" rows={2} value={reason} maxLength={300} onChange={e => setReason(e.target.value)} />
+        <Button variant="secondary" style={{ width: '100%', marginTop: 8 }} onClick={dispute} data-claim-dispute>Dispute the claim</Button>
+        <Result msg={msg} />
+      </div>
     </div>
   )
 }
@@ -253,6 +360,7 @@ function PromotionsTab({ account, creator }: { account: string; creator: Creator
               {s.reasons.length > 0 && <p data-reasons={s.reasons.join(' ')} className="mt-1 text-xs text-text-secondary">Why it isn't public: {s.reasons.map(r => REASON_LABEL[r] ?? r).join('; ')}.</p>}
               {s.state === 'RESTRICTED' && <p data-reasons="RESTRICTED" className="mt-1 text-xs text-text-secondary">Restricted by Adulis moderation. It cannot be restored from here.</p>}
               {s.state === 'PENDING_SELLER' && <p className="mt-1 text-xs text-text-secondary">The Seller has not decided yet.</p>}
+              {consent && ['DECLINED', 'REVOCATION_REQUESTED', 'REVOKED'].includes(consent.status) && <p data-consent-status={consent.status} className="mt-1 break-words text-xs text-text-secondary">Seller {DECISION_LABEL[consent.status]}{consent.reason ? `: ${consent.reason}` : '.'}</p>}
               {p.current_revision !== null && <p className="mt-1 text-[11px] text-text-muted" data-revision={p.current_revision}>Published revision {p.current_revision}{p.draft_revision !== null ? (state.consents.some(c => c.promotion_id === p.promotion_id && c.revision_no === p.draft_revision && c.status === 'REQUESTED') ? ` · revision ${p.draft_revision} waiting for the Seller` : ` · unpublished changes (revision ${p.draft_revision})`) : ''}</p>}
               {(manage || draft) && confirm !== p.promotion_id && (
                 <div className="mt-2 flex flex-wrap gap-1.5">

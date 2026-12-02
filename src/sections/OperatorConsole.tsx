@@ -30,13 +30,13 @@ import { WORLD, useSimOrNull } from '../simulation/store'
 import { MODE_LABEL, STATUS_LABEL as ORDER_STATUS, sortNewest, type SimState } from '../simulation/orders'
 import { OPERATIONS } from '../marketplace/import'
 import { useCreators } from '../creator/store'
-import { CreatorApplicationsPanel, CreatorPolicyPanel } from './operator-creators'
+import { CreatorApplicationsPanel, CreatorPolicyPanel, PartnershipCasesPanel } from './operator-creators'
 
 type NavKey =
   | 'overview'
   | 'work-queue' | 'wq-support' | 'wq-moderation' | 'wq-claims' | 'wq-verification' | 'wq-trust-appeals' | 'wq-handoff'
   | 'dir-sellers' | 'dir-couriers' | 'dir-orders'
-  | 'cr-applications' | 'cr-policy'
+  | 'cr-applications' | 'cr-policy' | 'cr-partnerships'
   | 'search-global' | 'search-sellers' | 'search-accounts'
   | 'gov-config' | 'gov-taxonomy' | 'gov-chatbot' | 'gov-reputation' | 'gov-access' | 'gov-approvals' | 'gov-audit' | 'gov-health'
 
@@ -73,6 +73,8 @@ const NAV_STRUCTURE: { group?: string; items: NavItem[] }[] = [
     items: [
       { key: 'cr-applications' as const, label: 'Creator applications', icon: <IconUsers size={14} /> },
       { key: 'cr-policy' as const, label: 'Admission policy', icon: <IconShield size={14} /> },
+      // PROM-002 (29F): Seller revocation requests (Founder Operator resolution) and open business claims.
+      { key: 'cr-partnerships' as const, label: 'Partnership cases', icon: <IconFlag size={14} /> },
     ],
   }]),
   {
@@ -220,6 +222,7 @@ export default function OperatorConsole({ demoTarget }: { demoTarget?: string })
     'wq-verification': queueCount('Verification / Recovery'), 'wq-trust-appeals': queueCount('Trust Appeals'), 'wq-handoff': queueCount('Manual Handoff'),
     'gov-approvals': pendingDecisions(at).length,
     'cr-applications': creators?.state.creators.filter(c => c.state === 'PENDING_REVIEW').length,
+    'cr-partnerships': creators?.state.consents.filter(c => c.status === 'REVOCATION_REQUESTED').length,
   }
   // Solo Coverage at the story moment, derived rather than stored, so it is never shown active outside its period.
   const live = liveSoloCoverage(at, session)
@@ -264,6 +267,7 @@ export default function OperatorConsole({ demoTarget }: { demoTarget?: string })
           {activeNav === 'dir-orders' && <OrdersEvidencePanel />}
           {activeNav === 'cr-applications' && creators && <CreatorApplicationsPanel />}
           {activeNav === 'cr-policy' && creators && <CreatorPolicyPanel />}
+          {activeNav === 'cr-partnerships' && creators && <PartnershipCasesPanel />}
           {activeNav === 'search-global' && <SearchPanel at={at} mode="global" />}
           {activeNav === 'search-sellers' && <SearchPanel at={at} mode="seller" />}
           {activeNav === 'search-accounts' && <SearchPanel at={at} mode="account" />}

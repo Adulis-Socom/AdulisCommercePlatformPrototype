@@ -8,7 +8,7 @@
 import { isoAt } from '../simulation/clock.ts'
 import { applyAdmission, creatorOf, type AdmissionAction, type AdmissionResult, type AdmissionState } from './admission.ts'
 import { AUTHORING_ACTIONS, applyAuthoring, republish, statusOf, type AuthoringAction } from './authoring.ts'
-import { creatorCan, eligibilityReasons, type World } from './rules.ts'
+import { creatorCan, eligibilityReasons, replayWorld, type World } from './rules.ts'
 import type { Promotion, PromotionRevision } from './types.ts'
 export { statusOf }
 
@@ -106,6 +106,19 @@ export function applyPromotion(s: AdmissionState, a: PromotionAction, w: World):
 /** The one action entry point of the Creator store: admission (admission.ts) or Promotion management (above). */
 export const applyCreator = (s: AdmissionState, a: CreatorAction, w: World): AdmissionResult =>
   PROMOTION_ACTIONS.includes(a.type) ? applyPromotion(s, a as PromotionAction, w) : AUTHORING_ACTIONS.includes(a.type) ? applyAuthoring(s, a as AuthoringAction, w) : applyAdmission(s, a as AdmissionAction)
+
+/**
+ * Fold a saved log over the seed as HISTORY (BUG-29F-3): time-dependent effective facts are not re-checked (`replayWorld`), so a Promotion published while
+ * eligible stays published after a later stock-out and a reload; the store's suppression latch then makes it Private. An action that still does not apply
+ * (a structural change, an unknown id) is dropped instead of discarding the whole log.
+ */
+export function replayLog(seed: AdmissionState, saved: readonly CreatorAction[], w: World): { log: CreatorAction[]; state: AdmissionState } {
+  const history = replayWorld(w)
+  let state = seed
+  const log: CreatorAction[] = []
+  for (const action of saved) { const next = applyCreator(state, action, history).state; if (next !== state) { log.push(action); state = next } }
+  return { log, state }
+}
 
 /** Owner-facing wording of the canonical Private reasons (ADU-PROM-01 p.7). */
 export const REASON_LABEL: Record<string, string> = {

@@ -92,6 +92,17 @@ export function worldFromMarketplace(cat: { sellers: SrcSeller[]; products: SrcP
   }
 }
 
+/**
+ * BUG-29F-3: the World a REPLAY of accepted actions reads. Stock, publication and Scene visibility are time-dependent effective facts that were checked when
+ * each action was accepted; replay re-applies history and does not check them again (a later stock-out must not erase a publication). The suppression
+ * latch then handles current ineligibility. Ownership, Sellers, Markets and team members stay real (structural checks still apply).
+ */
+export const replayWorld = (w: World): World => ({
+  ...w,
+  product: id => { const p = w.product(id); return p && { ...p, available: true, why: null } },
+  scene: id => { const sc = w.scene(id); return sc && { ...sc, public: true } },
+})
+
 // ---------- business target integrity (ADU-PROM-01 p.3, p.11) ----------
 /** Structural problems of a registered target set: at least one, all from the one named Seller, which exists in the Promotion's Market, no duplicates. */
 export function targetProblems(w: World, rev: Pick<PromotionRevision, 'registered'>, market: string): string[] {

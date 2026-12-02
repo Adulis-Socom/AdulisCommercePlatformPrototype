@@ -6,13 +6,15 @@
 // resurrection), p.7 (strict any-unavailable-target suppression, explicit revalidation), p.11-12 (owner commands with explicit failure reasons).
 // Prototype assumptions: CPD-048..056 in CREATOR_POLICY_DECISION_REGISTER.
 //
-// Seams for PROM-002 (Seller Partnerships) and claiming: `DECIDE_CONSENT` is the Seller decision (Owner in Seller context only); add WITHDRAW_REQUEST,
-// REQUEST_REVOCATION and RESOLVE_REVOCATION beside it, and claim conversion as a new action that swaps an EXTERNAL_BUSINESS revision for a REGISTERED one
-// through `revisionFrom` + a REQUESTED consent (never `publishNow` without the Seller's decision).
+// Part 2 (PROM-002 Seller Partnerships, PROM-003 claiming): WITHDRAW_REQUEST (Creator), REQUEST_REVOCATION (Seller Owner, Seller context),
+// RESOLVE_REVOCATION (Founder Operator; REVOKED -> the store's suppression latch makes the Promotion Private CONSENT_INVALID), REQUEST_CLAIM (an ACTIVE
+// Seller's Owner names ONE external Promotion), ACKNOWLEDGE_CLAIM (the Creator picks that Seller's targets: a registered draft revision + a REQUESTED
+// consent; DECIDE_CONSENT approval converts it atomically and retires the external revision), DISPUTE_CLAIM (the case waits for Operator review, 29I).
+// Assumptions: CPD-059..067 in CREATOR_POLICY_DECISION_REGISTER.
 import { isoAt, reached } from '../simulation/clock.ts'
 import { creatorOf, type AdmissionResult, type AdmissionState } from './admission.ts'
 import { addCalendarMonth, canDecideConsent, contactEditAllowed, consentCovers, consentEffective, creatorCan, externalProblems, promotionStatus, revisionHash, sameTargets, sourceUrlOk, targetProblems, type PromotionStatus, type World } from './rules.ts'
-import { DISCLOSURES, PRIVATE_REASONS, type Consent, type ConsentType, type Disclosure, type ExternalBusiness, type ModerationCase, type PrivateReason, type Promotion, type PromotionRevision, type Provider, type RegisteredTarget } from './types.ts'
+import { DISCLOSURES, PRIVATE_REASONS, type BusinessClaim, type Consent, type ConsentType, type Disclosure, type ExternalBusiness, type ModerationCase, type PrivateReason, type Promotion, type PromotionRevision, type Provider, type RegisteredTarget } from './types.ts'
 
 export interface ExternalInput { business_name: string; phones: string[]; website: string | null; address: string | null; social_links: string[] }
 /** What the editor submits. Image slots are placeholders standing for processed uploads (no Creator photographs exist, CPD-027); only alt text is authored. */
@@ -36,7 +38,19 @@ export type AuthoringAction =
   | { type: 'SUPPRESS'; promotions: { promotion_id: string; reasons: PrivateReason[] }[] }
   /** The audited Founder Operator safety correction of external contact data, outside the monthly limit (PROM-D03 proposed; Operator UI is 29I). */
   | { type: 'CORRECT_CONTACT'; operator: string; promotion_id: string; external: ExternalInput; reason: string }
-export const AUTHORING_ACTIONS: readonly string[] = ['CREATE_DRAFT', 'EDIT_DRAFT', 'PUBLISH', 'DECIDE_CONSENT', 'SUPPRESS', 'CORRECT_CONTACT']
+  /** The Creator withdraws its own open Seller request (ADU-PROM-01 p.4 WITHDRAWN); the draft stays. */
+  | { type: 'WITHDRAW_REQUEST'; account: string; promotion_id: string }
+  /** The Seller's Owner, in Seller context, asks to revoke an approved consent with a documented reason; it stays effective until resolved (CPD-010). */
+  | { type: 'REQUEST_REVOCATION'; member: string; context: 'SELLER' | 'CREATOR'; consent_id: string; reason: string }
+  /** A Founder Operator resolves the revocation request through the dispute/revocation route (ADU-PROM-01 p.4; CPD-060). */
+  | { type: 'RESOLVE_REVOCATION'; operator: string; consent_id: string; decision: 'REVOKE' | 'KEEP'; reason: string }
+  /** An ACTIVE registered Seller's Owner claims exactly one external business Promotion as its own business (ADU-PROM-01 p.5). */
+  | { type: 'REQUEST_CLAIM'; member: string; context: 'SELLER' | 'CREATOR'; promotion_id: string }
+  /** The Creator acknowledges the claim and picks the claimant Seller's registered targets; the Seller then confirms (DECIDE_CONSENT). */
+  | { type: 'ACKNOWLEDGE_CLAIM'; account: string; promotion_id: string; claim_id: string; targets: RegisteredTarget[]; disclosure: Disclosure }
+  /** The Creator does not recognise the claimant as the promoted business: the claim is DISPUTED and its case waits for Operator review (29I). */
+  | { type: 'DISPUTE_CLAIM'; account: string; promotion_id: string; claim_id: string; reason: string }
+export const AUTHORING_ACTIONS: readonly string[] = ['CREATE_DRAFT', 'EDIT_DRAFT', 'PUBLISH', 'DECIDE_CONSENT', 'SUPPRESS', 'CORRECT_CONTACT', 'WITHDRAW_REQUEST', 'REQUEST_REVOCATION', 'RESOLVE_REVOCATION', 'REQUEST_CLAIM', 'ACKNOWLEDGE_CLAIM', 'DISPUTE_CLAIM']
 
 /** CPD-050 (PROM-D01 OPEN): prototype bounds. No numerical cap on active Promotions (ADU-PROM-01 p.3). */
 export const LIMITS = { title: 80, description: 300, alt: 200, images: 10, name: 80, address: 160, socials: 5 }
@@ -186,6 +200,23 @@ export const suppressions = (s: AdmissionState, w: World) =>
   s.promotions.filter(p => (p.state === 'ACTIVE' || p.state === 'SCHEDULED') && p.current_revision !== null && !p.withdrawn_at)
     .map(p => ({ promotion_id: p.promotion_id, st: statusOf(s, w, p) })).filter(x => x.st.state === 'PRIVATE').map(x => ({ promotion_id: x.promotion_id, reasons: x.st.reasons }))
 
+/** The open claim of a Promotion that its Creator acknowledged (optionally for one Seller): the ONLY path from external to registered (CPD-052, CPD-064). */
+export const acknowledgedClaim = (s: AdmissionState, pid: string, sellerId?: string) =>
+  s.claims.find(c => c.promotion_id === pid && c.status === 'REQUESTED' && c.creator_acknowledged && (sellerId === undefined || c.claimant_seller_id === sellerId))
+/** An open (undecided) claim of a Promotion: one at a time, so two Sellers never race for one reference. */
+export const openClaim = (s: AdmissionState, pid: string) => s.claims.find(c => c.promotion_id === pid && (c.status === 'REQUESTED' || c.status === 'DISPUTED'))
+const caseId = (s: AdmissionState) => `MC-${String(s.cases.length + 1).padStart(2, '0')}`
+/** A scoped Seller request for a registered draft revision: Creator, Seller, Promotion, revision, exact targets and the agreed dates (CPD-011). */
+function sellerRequest(s: AdmissionState, creatorId: string, draft: PromotionRevision, input: DraftInput, at: string): Consent {
+  const reg = draft.registered!
+  return {
+    consent_id: consentId(s, draft.promotion_id, draft.revision_no), creator_id: creatorId, seller_id: reg.seller_id, promotion_id: draft.promotion_id, revision_no: draft.revision_no,
+    targets: reg.targets.map(t => ({ ...t })), type: consentTypeFor(draft.disclosure), status: 'REQUESTED', requested_at: at, requester_context: 'CREATOR',
+    decided_at: null, decision_actor: null, decision_context: null, agreed_from: input.start_at, agreed_until: input.expires_at, reason: null, version: 1,
+  }
+}
+const withdrawOpen = (cs: Consent[], pid: string, at: string, reason: string) => cs.map(c => (c.promotion_id === pid && c.status === 'REQUESTED' ? { ...c, status: 'WITHDRAWN' as const, decided_at: at, reason, version: c.version + 1 } : c))
+
 export function applyAuthoring(s: AdmissionState, a: AuthoringAction, w: World): AdmissionResult {
   const no = (code: string, message: string): AdmissionResult => ({ ok: false, code, message, state: s })
   const yes = (message: string, next: Partial<AdmissionState>): AdmissionResult => ({ ok: true, code: 'OK', message, state: { ...s, ...next, now: s.now + 1 } })
@@ -216,7 +247,67 @@ export function applyAuthoring(s: AdmissionState, a: AuthoringAction, w: World):
     const decided: Consent = { ...c, status: a.decision === 'APPROVE' ? 'APPROVED' : 'DECLINED', decided_at: at, decision_actor: a.member, decision_context: 'SELLER', reason: a.reason?.trim() || null, version: c.version + 1 }
     const consents = s.consents.map(x => (x === c ? decided : x))
     if (a.decision === 'DECLINE') return yes('Declined. The Creator may revise and send a new request.', { consents })
-    return yes(`Approved: revision ${c.revision_no} is published under this scope. It is public only while every eligibility check passes.`, publishNow(s, promo, draft, at, consents))
+    // PROM-003 claim conversion: the acknowledged claim's registered revision replaces the external one atomically (the external revision is SUPERSEDED and
+    // kept as evidence, its contact presentation gone); the canonical state then keeps it Private if a target is not eligible (ADU-PROM-01 p.5).
+    const claim = draft.registered ? acknowledgedClaim(s, promo.promotion_id, draft.registered.seller_id) : undefined
+    if (claim && w.seller(claim.claimant_seller_id)?.lifecycle !== 'ACTIVE') return no('SELLER_NOT_VERIFIED', 'Only an active, verified Adulis Seller can complete a business claim.')
+    const published = publishNow(s, promo, draft, at, consents)
+    if (!claim) return yes(`Approved: revision ${c.revision_no} is published under this scope. It is public only while every eligibility check passes.`, published)
+    return yes(`Claim ${claim.claim_id} completed: revision ${c.revision_no} now points at this Seller's Products and Scenes and the external business reference is retired.`, {
+      ...published,
+      claims: s.claims.map(x => (x === claim ? { ...x, status: 'APPROVED' as const, resolved_at: at } : x)),
+      cases: s.cases.map(k => (k.case_id === claim.case_id ? { ...k, status: 'ACTIONED' as const, outcome: 'CLAIM_CONVERTED' as const, decided_at: at, note: `${k.note} Creator acknowledged; ${claim.claimant_seller_id} confirmed revision ${c.revision_no} (${a.member}); external revision retired.` } : k)),
+    })
+  }
+
+  if (a.type === 'REQUEST_REVOCATION') {
+    const c = s.consents.find(x => x.consent_id === a.consent_id)
+    if (!c) return no('UNKNOWN_CONSENT', 'Unknown partnership.')
+    if (a.context !== 'SELLER') return no('WRONG_CONTEXT', 'A partnership is revoked in Seller context by the Seller, never from Creator mode.')
+    if (!canDecideConsent(w.member(a.member), a.context, c)) return no('NOT_OWNER', 'Only this Seller\'s Owner can request a revocation in the prototype.')
+    if (c.status !== 'APPROVED') return no('NOT_APPROVED', `Only an approved partnership can be revoked; this one is ${c.status.toLowerCase().replace(/_/g, ' ')}.`)
+    if (!a.reason.trim()) return no('REASON_REQUIRED', 'Document why the partnership should be revoked.')
+    const kase: ModerationCase = { case_id: caseId(s), target_type: 'PROMOTION', target_id: c.promotion_id, reason: 'CONSENT_REVOCATION', reporter_kind: 'SELLER', status: 'OPEN', outcome: null, opened_at: at, decided_at: null, operator_id: null, note: `${c.seller_id} asks to revoke ${c.consent_id} (revision ${c.revision_no}): ${a.reason.trim()}` }
+    return yes(`Revocation requested (${kase.case_id}). Adulis reviews it; until then the Promotion stays as it is (no silent edit).`, {
+      consents: s.consents.map(x => (x === c ? { ...x, status: 'REVOCATION_REQUESTED' as const, reason: a.reason.trim(), version: x.version + 1 } : x)), cases: [...s.cases, kase],
+    })
+  }
+
+  if (a.type === 'RESOLVE_REVOCATION') {
+    const op = s.operators.find(o => o.operator_id === a.operator)
+    if (!op) return no('UNKNOWN_OPERATOR', 'Only a Founder Operator can resolve a revocation.')
+    const c = s.consents.find(x => x.consent_id === a.consent_id)
+    if (!c) return no('UNKNOWN_CONSENT', 'Unknown partnership.')
+    if (c.status !== 'REVOCATION_REQUESTED') return no('NOT_REVOCATION_REQUESTED', 'No revocation is waiting on this partnership.')
+    if (!a.reason.trim()) return no('REASON_REQUIRED', 'Record the reason for the decision.')
+    const revoke = a.decision === 'REVOKE'
+    const kase = s.cases.find(k => k.reason === 'CONSENT_REVOCATION' && k.target_id === c.promotion_id && k.status === 'OPEN')
+    // REVOKED makes the consent ineffective: the canonical state turns the Promotion Private (CONSENT_INVALID) at once and the latch records it; evidence stays.
+    return yes(revoke ? `Revoked. The Promotion is no longer covered and leaves public view; the record and evidence are kept.` : 'Revocation declined: the partnership stays approved.', {
+      consents: s.consents.map(x => (x === c ? { ...x, status: revoke ? 'REVOKED' as const : 'APPROVED' as const, decided_at: revoke ? at : x.decided_at, reason: `${revoke ? 'Revoked' : 'Revocation declined'} by ${op.operator_id}: ${a.reason.trim()}`, version: x.version + 1 } : x)),
+      cases: s.cases.map(k => (k === kase ? { ...k, status: revoke ? 'ACTIONED' as const : 'DISMISSED' as const, outcome: revoke ? 'REVOKE_CONSENT' as const : 'NO_ACTION' as const, decided_at: at, operator_id: op.operator_id } : k)),
+    })
+  }
+
+  if (a.type === 'REQUEST_CLAIM') {
+    if (a.context !== 'SELLER') return no('WRONG_CONTEXT', 'A business claim is made in Seller context.')
+    const m = w.member(a.member)
+    if (!m || m.relationship_type !== 'OWNERSHIP') return no('NOT_OWNER', 'Only the Seller\'s Owner can claim a business reference in the prototype.')
+    const seller = w.seller(m.seller_id)
+    // ADU-PROM-01 p.5: existing admission and ownership verification first; no registration bypass.
+    if (seller?.lifecycle !== 'ACTIVE') return no('SELLER_NOT_VERIFIED', 'Only an active, verified Adulis Seller can claim a business reference. Finish Seller admission first.')
+    const promo = s.promotions.find(p => p.promotion_id === a.promotion_id)
+    const cur = promo && currentRevision(s, promo)
+    if (!promo || !cur?.external) return no('NOT_EXTERNAL', 'Only a published external business Promotion can be claimed.')
+    const st = statusOf(s, w, promo).state
+    if (st === 'ARCHIVED' || st === 'RESTRICTED' || st === 'EXPIRED') return no('NOT_CLAIMABLE', `A ${st.toLowerCase()} Promotion cannot be claimed.`)
+    if (promo.market !== seller.market) return no('WRONG_MARKET', 'That Promotion is in another Market.')
+    if (openClaim(s, promo.promotion_id)) return no('CLAIM_OPEN', 'This Promotion already has an open claim.')
+    let n = s.claims.length + 1
+    while (s.claims.some(c => c.claim_id === `XBC-${String(n).padStart(2, '0')}`)) n++
+    const kase: ModerationCase = { case_id: caseId(s), target_type: 'EXTERNAL_BUSINESS_CLAIM', target_id: promo.promotion_id, reason: 'BUSINESS_CLAIM', reporter_kind: 'BUSINESS', status: 'OPEN', outcome: null, opened_at: at, decided_at: null, operator_id: null, note: `${m.seller_id} claims ${promo.promotion_id} ("${cur.external.business_name}") as its business; explicit claim of this one reference only.` }
+    const claim: BusinessClaim = { claim_id: `XBC-${String(n).padStart(2, '0')}`, promotion_id: promo.promotion_id, claimant_seller_id: m.seller_id, case_id: kase.case_id, status: 'REQUESTED', creator_acknowledged: false, resolved_at: null, requested_at: at, requested_by: m.member_id }
+    return yes(`Claim ${claim.claim_id} sent. The Creator must acknowledge it and tag your Products or Scenes; you then confirm. Nothing changes publicly until then.`, { claims: [...s.claims, claim], cases: [...s.cases, kase] })
   }
 
   if (a.type === 'CORRECT_CONTACT') {
@@ -245,7 +336,7 @@ export function applyAuthoring(s: AdmissionState, a: AuthoringAction, w: World):
   // ---------- the Creator's own commands ----------
   const creator = creatorOf(s, a.account)
   if (!creator) return no('NOT_OWNER', 'Only a Creator can author Promotions.')
-  const gate = creatorCan(a.account, creator, a.type === 'PUBLISH' ? 'PUBLISH_PROMOTION' : 'CREATE_DRAFT_PROMOTION')
+  const gate = creatorCan(a.account, creator, a.type === 'PUBLISH' || a.type === 'ACKNOWLEDGE_CLAIM' || a.type === 'DISPUTE_CLAIM' ? 'PUBLISH_PROMOTION' : 'CREATE_DRAFT_PROMOTION')
   if (!gate.allowed) return no(gate.code, gate.code === 'CREATOR_SUSPENDED' ? 'Your Creator profile is suspended: Promotions are read-only.' : gate.code === 'CREATOR_CLOSED' ? 'This Creator profile is closed.' : 'Only an approved Creator can publish Promotions.')
 
   if (a.type === 'CREATE_DRAFT') {
@@ -268,16 +359,54 @@ export function applyAuthoring(s: AdmissionState, a: AuthoringAction, w: World):
   if (st.state === 'ARCHIVED') return no('NOT_EDITABLE', 'An archived Promotion cannot change.')
   if (st.state === 'RESTRICTED') return no('RESTRICTED', 'A Restricted Promotion is under Adulis moderation and cannot change.')
   const cur = currentRevision(s, promo)
+  // CPD-052 / CPD-064: the business kind is fixed once published; the only switch is external -> registered for the Seller of an acknowledged claim.
+  const kindLocked = (d: DraftInput | PromotionRevision) => {
+    const kind = 'business' in d ? d.business.kind : d.target_kind
+    const seller = 'business' in d ? (d.business.kind === 'REGISTERED_SELLER' ? d.business.seller_id : undefined) : d.registered?.seller_id
+    return !!cur && cur.target_kind !== kind && !(kind === 'REGISTERED_SELLER' && seller && acknowledgedClaim(s, promo.promotion_id, seller))
+  }
+
+  if (a.type === 'WITHDRAW_REQUEST') {
+    if (!s.consents.some(c => c.promotion_id === promo.promotion_id && c.status === 'REQUESTED')) return no('NO_REQUEST', 'No request is waiting for the Seller.')
+    return yes(`Request withdrawn. Your draft is kept; ${cur ? `revision ${cur.revision_no} stays as it is` : 'nothing is public'}.`, { consents: withdrawOpen(s.consents, promo.promotion_id, at, 'The Creator withdrew the request') })
+  }
+
+  if (a.type === 'ACKNOWLEDGE_CLAIM' || a.type === 'DISPUTE_CLAIM') {
+    const claim = s.claims.find(c => c.claim_id === a.claim_id && c.promotion_id === promo.promotion_id)
+    if (!claim) return no('UNKNOWN_CLAIM', 'Unknown business claim.')
+    if (claim.status !== 'REQUESTED' || claim.creator_acknowledged) return no('CLAIM_NOT_OPEN', `This claim is already ${claim.creator_acknowledged ? 'acknowledged' : claim.status.toLowerCase()}.`)
+    if (a.type === 'DISPUTE_CLAIM') {
+      if (!a.reason.trim()) return no('REASON_REQUIRED', 'Say why this is not the business you promoted.')
+      return yes(`Claim ${claim.claim_id} disputed. Adulis reviews it; the Promotion stays as it is meanwhile.`, {
+        claims: s.claims.map(c => (c === claim ? { ...c, status: 'DISPUTED' as const, dispute_reason: a.reason.trim() } : c)),
+        cases: s.cases.map(k => (k.case_id === claim.case_id ? { ...k, note: `${k.note} Creator disputed: ${a.reason.trim()}` } : k)),
+      })
+    }
+    // No registration bypass: the claimant must still be an ACTIVE (admitted, verified) Seller when the Creator acknowledges.
+    if (w.seller(claim.claimant_seller_id)?.lifecycle !== 'ACTIVE') return no('SELLER_NOT_VERIFIED', 'The claiming business is not an active, verified Adulis Seller yet; it cannot be acknowledged.')
+    if (!cur?.external) return no('NOT_EXTERNAL', 'Only a published external business Promotion can be converted.')
+    const input: DraftInput = { ...draftOf(cur, promo), business: { kind: 'REGISTERED_SELLER', seller_id: claim.claimant_seller_id, targets: a.targets }, disclosure: a.disclosure }
+    const ps = draftProblems(w, s, a.account, input, true)
+    if (ps.length) return first(ps)
+    const n = promo.draft_revision ?? nextNo(s, promo.promotion_id)
+    const rev = revisionFrom(promo.promotion_id, n, input, at)
+    return yes(`Claim acknowledged: revision ${n} tags the Seller's Products or Scenes and waits for the Seller to confirm. The external reference stays as it is until then.`, {
+      revisions: [...s.revisions.filter(r => !(r.promotion_id === promo.promotion_id && r.revision_no === n)), rev],
+      promotions: s.promotions.map(p => (p === promo ? { ...p, draft_revision: n } : p)),
+      consents: [...withdrawOpen(s.consents, promo.promotion_id, at, 'Replaced by the business claim conversion'), sellerRequest(s, creator.creator_id, rev, input, at)],
+      claims: s.claims.map(c => (c === claim ? { ...c, creator_acknowledged: true } : c)),
+    })
+  }
 
   if (a.type === 'EDIT_DRAFT') {
     const ps = draftProblems(w, s, a.account, a.draft, false)
     if (ps.length) return first(ps)
-    // CPD-052: the business kind is fixed once published (one business per Promotion; no switch to external to bypass eligibility; claiming is the only conversion, PROM-002).
-    if (cur && cur.target_kind !== a.draft.business.kind) return no('BUSINESS_KIND_LOCKED', 'A published Promotion keeps its kind of business. Create a new Promotion for a different kind.')
+    // CPD-052: the business kind is fixed once published (one business per Promotion; no switch to external to bypass eligibility; claiming is the only conversion, PROM-003).
+    if (kindLocked(a.draft)) return no('BUSINESS_KIND_LOCKED', 'A published Promotion keeps its kind of business. Create a new Promotion for a different kind.')
     const n = promo.draft_revision ?? nextNo(s, promo.promotion_id)
     const rev = revisionFrom(promo.promotion_id, n, a.draft, at)
     // Editing a draft that waits for a Seller withdraws that request: the Seller never decides content that has changed (ADU-PROM-01 p.4 "revise and resubmit").
-    const consents = s.consents.map(c => (c.promotion_id === promo.promotion_id && c.status === 'REQUESTED' ? { ...c, status: 'WITHDRAWN' as const, decided_at: at, reason: 'The Creator revised the draft before the Seller decided' } : c))
+    const consents = withdrawOpen(s.consents, promo.promotion_id, at, 'The Creator revised the draft before the Seller decided')
     const withdrew = consents.some((c, i) => c !== s.consents[i])
     return yes(`Draft revision ${n} saved${withdrew ? '; the open Seller request was withdrawn, publish again to send a new one' : ''}. ${cur ? `Revision ${cur.revision_no} stays public until you publish.` : 'Nothing is public until you publish.'}`, {
       revisions: [...s.revisions.filter(r => !(r.promotion_id === promo.promotion_id && r.revision_no === n)), rev],
@@ -293,7 +422,7 @@ export function applyAuthoring(s: AdmissionState, a: AuthoringAction, w: World):
   const input = draftOf(draft, promo)
   const ps = draftProblems(w, s, a.account, input, true)
   if (ps.length) return first(ps)
-  if (cur && cur.target_kind !== draft.target_kind) return no('BUSINESS_KIND_LOCKED', 'A published Promotion keeps its kind of business.')
+  if (kindLocked(draft)) return no('BUSINESS_KIND_LOCKED', 'A published Promotion keeps its kind of business.')
   if (draft.external) {
     // CPD-012 / CPD-054: one material contact change per calendar month from the last one, checked when it would become public; copy edits are free.
     const prev = cur?.external
@@ -303,12 +432,7 @@ export function applyAuthoring(s: AdmissionState, a: AuthoringAction, w: World):
     }
     return yes(reached(input.start_at, s.now + 1) ? `Published (revision ${draft.revision_no}). Buyers see "Seller doesn't have an account on Adulis." with it.` : `Scheduled (revision ${draft.revision_no}): it goes live at its start.`, publishNow(s, promo, draft, at))
   }
-  const reg = draft.registered!
   if (!needsSellerDecision(s, promo, input)) return yes(`Published (revision ${draft.revision_no}): only copy or photos changed, so the Seller's approval still covers it.`, publishNow(s, promo, draft, at, carryConsent(s, coveringConsent(s, promo)!, draft.revision_no, at)))
-  const request: Consent = {
-    consent_id: consentId(s, promo.promotion_id, draft.revision_no), creator_id: creator.creator_id, seller_id: reg.seller_id, promotion_id: promo.promotion_id, revision_no: draft.revision_no,
-    targets: reg.targets.map(t => ({ ...t })), type: consentTypeFor(draft.disclosure), status: 'REQUESTED', requested_at: at, requester_context: 'CREATOR',
-    decided_at: null, decision_actor: null, decision_context: null, agreed_from: input.start_at, agreed_until: input.expires_at, reason: null, version: 1,
-  }
+  const request = sellerRequest(s, creator.creator_id, draft, input, at)
   return yes(cur ? `Revision ${draft.revision_no} sent to the Seller for approval; revision ${cur.revision_no} stays as it is meanwhile.` : 'Sent to the Seller for approval. It stays private until the Seller approves.', { consents: [...s.consents, request] })
 }

@@ -4,7 +4,7 @@
 // prototype assumptions are CPD-035..041 / FDA-131..137. Suspension, appeals and reports are Batch 29I (CRE-OPS-01): add their actions here.
 import { isoAt } from '../simulation/clock.ts'
 import { approvalProblems, creatorCan, identityConflicts, meetsThreshold, policyAt } from './rules.ts'
-import type { AdmissionPolicy, Application, Consent, CreatorFixtures, CreatorProfile, CreatorState, ModerationCase, Operator, Promotion, PromotionRevision, Provider, SocialLink } from './types.ts'
+import type { AdmissionPolicy, Application, BusinessClaim, Consent, CreatorFixtures, CreatorProfile, CreatorState, ModerationCase, Operator, Promotion, PromotionRevision, Provider, SocialLink } from './types.ts'
 
 export const CREATOR_MARKET = 'Ethiopia'
 export interface AdmissionState {
@@ -13,10 +13,12 @@ export interface AdmissionState {
   policies: AdmissionPolicy[]; creators: CreatorProfile[]; links: SocialLink[]; applications: Application[]; cases: ModerationCase[]; operators: Operator[]
   /** CRE-MOBILE-01: the Promotion records Creator mode manages (promotions.ts); 29F adds authoring over the same lists. */
   promotions: Promotion[]; revisions: PromotionRevision[]; consents: Consent[]
+  /** PROM-003 (29F part 2): explicit Seller claims of external business references. */
+  claims: BusinessClaim[]
 }
 export const seedAdmission = (fx: CreatorFixtures): AdmissionState => ({
   now: 0, policies: fx.admission_policies, creators: fx.creators, links: fx.social_links, applications: fx.applications, cases: fx.moderation_cases, operators: fx.operators,
-  promotions: fx.promotions, revisions: fx.promotion_revisions, consents: fx.consents,
+  promotions: fx.promotions, revisions: fx.promotion_revisions, consents: fx.consents, claims: fx.business_claims,
 })
 
 export type Decision = 'APPROVE' | 'REQUEST_INFO' | 'REJECT'

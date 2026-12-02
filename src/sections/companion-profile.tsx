@@ -12,6 +12,7 @@ import { INDEX } from '../marketplace/import'
 import { isLegacy } from '../marketplace/registry'
 import { NotPermitted, type Acting } from './companion-team'
 import { sceneStates } from './companion-alerts'
+import { PartnershipRequests } from './seller-partnerships'
 
 const LIFECYCLE_LABEL = { ACTIVE: 'Active', DRAFT: 'Draft', SUSPENDED: 'Suspended' } as const
 const LIFECYCLE_TONE = { ACTIVE: 'bg-success-bg text-success', DRAFT: 'bg-info-bg text-info', SUSPENDED: 'bg-danger-bg text-danger' } as const
@@ -81,6 +82,14 @@ export function ProfileTab({ sellerId, at, acting, onConsole, onStorefront }: { 
         <Stat label="Products" value={`${productsPublic} of ${productsTotal}`} detail="public of total" />
         <Stat label="Scenes" value={`${scenesPublic} of ${scenes.length}`} detail="public of total" />
       </div>
+
+      {/* PROM-002: pending Creator partnership requests, decided here in Seller mode by the Owner (Console > Partnerships has the rest). */}
+      {!isLegacy && (
+        <section className="mt-5" data-companion-partnerships>
+          <h3 className="mb-2 text-xs font-semibold uppercase tracking-wider text-text-muted">Partnership requests</h3>
+          <PartnershipRequests sellerId={sellerId} memberId={acting.member?.id} compact />
+        </section>
+      )}
 
       <section className="mt-5" data-trust>
         <h3 className="mb-2 text-xs font-semibold uppercase tracking-wider text-text-muted">Trust and readiness</h3>

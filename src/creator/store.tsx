@@ -12,7 +12,7 @@ import { useWorkspace } from '../seller-workspace'
 import { CREATOR_DATA } from './data'
 import { seedAdmission, type AdmissionResult, type AdmissionState } from './admission'
 import { suppressions } from './authoring'
-import { applyCreator, type CreatorAction } from './promotions'
+import { applyCreator, replayLog, type CreatorAction } from './promotions'
 import { worldFromMarketplace, type World } from './rules'
 
 export const CREATOR_STORAGE_KEY = `${datasetKey('adulis.creator.v1')}|creator`
@@ -42,12 +42,9 @@ function effectiveWorld(): World {
 function load(): { log: CreatorAction[]; state: AdmissionState } {
   try {
     const saved = JSON.parse(sessionStorage.getItem(CREATOR_STORAGE_KEY) ?? '[]') as CreatorAction[]
-    let state = seed()
-    const log: CreatorAction[] = []
-    // shortcut: a few actions read the effective marketplace facts (publish, revalidate), which may have changed since they were accepted; one that no
-    // longer replays is dropped instead of discarding the whole log. A real service would store events, not commands.
-    for (const action of saved) { const next = applyCreator(state, action, creatorWorld()).state; if (next !== state) { log.push(action); state = next } }
-    return { log, state }
+    // BUG-29F-3: replayed as history (stock and Scene visibility are not re-checked); the suppression effect below latches what is ineligible NOW.
+    // shortcut: the log stores commands, not events; a real service would store the accepted events.
+    return replayLog(seed(), saved, creatorWorld())
   } catch { try { sessionStorage.removeItem(CREATOR_STORAGE_KEY) } catch { /* storage unavailable: start from the seed */ } return { log: [], state: seed() } }
 }
 

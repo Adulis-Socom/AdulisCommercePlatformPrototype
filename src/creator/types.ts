@@ -35,7 +35,7 @@ export type ImageState = (typeof IMAGE_STATES)[number]
 export const CASE_TARGETS = ['CREATOR_PROFILE', 'PROMOTION', 'SOCIAL_IDENTITY', 'EXTERNAL_BUSINESS_CLAIM'] as const
 export const CASE_REASONS = ['IMPERSONATION', 'FRAUDULENT_BUSINESS', 'MISLEADING_PROMOTION', 'PROHIBITED_CONTENT', 'UNAUTHORIZED_BUSINESS_CONTACT', 'INTELLECTUAL_PROPERTY', 'PROVIDER_IDENTITY_CONFLICT', 'CONSENT_REVOCATION', 'BUSINESS_CLAIM', 'OTHER'] as const
 /** CONTACT_CORRECTED (29F): an audited Operator safety correction of external business contact data (ADU-PROM-01 p.5, PROM-D03). */
-export const CASE_OUTCOMES = ['RESTRICT_PROMOTION', 'TEMPORARY_SUPPRESSION', 'SUSPEND_CREATOR', 'REVOKE_CONSENT', 'NO_ACTION', 'CONTACT_CORRECTED'] as const
+export const CASE_OUTCOMES = ['RESTRICT_PROMOTION', 'TEMPORARY_SUPPRESSION', 'SUSPEND_CREATOR', 'REVOKE_CONSENT', 'NO_ACTION', 'CONTACT_CORRECTED', 'CLAIM_CONVERTED'] as const
 export const SOURCE_SURFACES = ['CREATOR_PROFILE', 'PROMOTION_DETAIL', 'PROMOTION_DISCOVERY', 'SEARCH', 'FOLLOWING', 'COLLECTION', 'SHARED_LINK', 'FYP'] as const
 export type SourceSurface = (typeof SOURCE_SURFACES)[number]
 
@@ -121,7 +121,11 @@ export interface ModerationCase {
   status: 'OPEN' | 'ACTIONED' | 'DISMISSED' | 'APPEALED'; outcome: (typeof CASE_OUTCOMES)[number] | null
   opened_at: string; decided_at: string | null; operator_id: string | null; note: string
 }
-export interface BusinessClaim { claim_id: string; promotion_id: string; claimant_seller_id: string; case_id: string; status: 'REQUESTED' | 'APPROVED' | 'REJECTED'; creator_acknowledged: boolean; resolved_at: string | null }
+/** PROM-003 (29F part 2): DISPUTED = the Creator did not acknowledge; the open case waits for Operator review (Batch 29I). APPROVED = converted. */
+export interface BusinessClaim {
+  claim_id: string; promotion_id: string; claimant_seller_id: string; case_id: string; status: 'REQUESTED' | 'APPROVED' | 'REJECTED' | 'DISPUTED'; creator_acknowledged: boolean; resolved_at: string | null
+  requested_at?: string; requested_by?: string; dispute_reason?: string
+}
 
 export interface Follow { buyer_id: string; creator_id: string; at: string }
 export interface Like { buyer_id: string; promotion_id: string; at: string }

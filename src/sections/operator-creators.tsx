@@ -133,6 +133,51 @@ function ApplicationCase({ store, creatorId, actor, setActor, onClose }: { store
   )
 }
 
+/**
+ * PROM-002 (29F part 2): Seller revocation requests resolved by a Founder Operator through the dispute/revocation route (ADU-PROM-01 p.4; CPD-060), and the
+ * read-only list of disputed business claims. Seam for Batch 29I (CRE-OPS-01): Operator review of disputed claims, evidence and appeals belong here.
+ */
+export function PartnershipCasesPanel() {
+  const store = useCreators()!
+  const { state } = store
+  const [actor, setActor] = useState(state.operators[0]?.operator_id ?? '')
+  const [reason, setReason] = useState<Record<string, string>>({})
+  const [msg, setMsg] = useState<Msg>(null)
+  const pending = state.consents.filter(c => c.status === 'REVOCATION_REQUESTED')
+  const disputed = state.claims.filter(c => c.status === 'DISPUTED' || (c.status === 'REQUESTED' && !c.creator_acknowledged))
+  const title = (pid: string) => { const p = state.promotions.find(x => x.promotion_id === pid); return state.revisions.find(r => r.promotion_id === pid && r.revision_no === (p?.current_revision ?? p?.draft_revision))?.title ?? pid }
+  const resolve = (consent_id: string, decision: 'REVOKE' | 'KEEP') => { const r = store.act({ type: 'RESOLVE_REVOCATION', operator: actor, consent_id, decision, reason: reason[consent_id] ?? '' }); setMsg({ ok: r.ok, text: r.message }) }
+  return (
+    <div className="mx-auto max-w-5xl p-8" data-op-panel="partnership-cases">
+      <OperatorHeader title="Partnership cases" description={`${pending.length} revocation request${pending.length === 1 ? '' : 's'} · ${disputed.length} open business claim${disputed.length === 1 ? '' : 's'} · fictional demonstration data`} />
+      <div className="mb-4"><ActorSwitch store={store} actor={actor} setActor={setActor} /></div>
+      <Result msg={msg} />
+      <section className="mt-4 rounded-2xl border p-5" style={{ borderColor: BORDER, background: SURFACE }}>
+        <h2 className="text-xs font-semibold uppercase tracking-wider" style={{ color: MUTED }}>Seller revocation requests</h2>
+        {pending.length === 0 && <Line>None waiting.</Line>}
+        {pending.map(c => {
+          const kase = state.cases.find(k => k.reason === 'CONSENT_REVOCATION' && k.target_id === c.promotion_id && k.status === 'OPEN')
+          return (
+            <div key={c.consent_id} data-op-revocation={c.consent_id} className="mt-3 border-t pt-3 text-xs" style={{ borderColor: BORDER, color: TEXT }}>
+              <p><span className="font-mono font-semibold" style={{ color: ACCENT }}>{kase?.case_id ?? '—'}</span> · {c.promotion_id} "{title(c.promotion_id)}" · {c.creator_id} → {c.seller_id} · {c.consent_id} (revision {c.revision_no})</p>
+              <p className="mt-1" style={{ color: MUTED }}>Seller's reason: {c.reason}</p>
+              <div className="mt-2 max-w-xl"><Textarea label="Decision reason (required)" rows={2} value={reason[c.consent_id] ?? ''} onChange={e => setReason(r => ({ ...r, [c.consent_id]: e.target.value }))} /></div>
+              <div className="mt-2 flex flex-wrap gap-2"><OperatorButton onClick={() => resolve(c.consent_id, 'REVOKE')}>Revoke partnership</OperatorButton><OperatorButton variant="secondary" onClick={() => resolve(c.consent_id, 'KEEP')}>Keep partnership</OperatorButton></div>
+            </div>
+          )
+        })}
+        <p className="mt-3 text-[11px]" style={{ color: MUTED }}>Revoking removes the Seller's approval: the Promotion leaves public view at once (Private, consent invalid) and its published revision and evidence are kept. The Creator's content is never edited.</p>
+      </section>
+      <section className="mt-5 rounded-2xl border p-5" style={{ borderColor: BORDER, background: SURFACE }} data-op-claims={disputed.length}>
+        <h2 className="text-xs font-semibold uppercase tracking-wider" style={{ color: MUTED }}>External business claims</h2>
+        {disputed.length === 0 && <Line>None open.</Line>}
+        {disputed.map(k => <p key={k.claim_id} data-op-claim={k.claim_id} data-status={k.status} className="mt-2 text-xs leading-relaxed" style={{ color: TEXT }}><span className="font-mono font-semibold" style={{ color: ACCENT }}>{k.claim_id}</span> · {k.case_id} · {k.claimant_seller_id} claims {k.promotion_id} "{title(k.promotion_id)}" · {k.status === 'DISPUTED' ? `disputed by the Creator: ${k.dispute_reason}` : 'waiting for the Creator'}</p>)}
+        <p className="mt-3 text-[11px]" style={{ color: MUTED }}>Undisputed claims complete when the Creator acknowledges and the Seller confirms. Review of disputed claims arrives with Creator moderation.</p>
+      </section>
+    </div>
+  )
+}
+
 export function CreatorPolicyPanel() {
   const store = useCreators()!
   const [actor, setActor] = useState(store.state.operators[0]?.operator_id ?? '')

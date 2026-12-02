@@ -17,8 +17,10 @@ import StoryAuthoring from './console/StoryAuthoring'
 import {
   ConsoleTopBar, SidebarItem, SidebarSeparator, useDrawer,
   IconGrid, IconOrders, IconPackage, IconImage, IconInbox,
-  IconChart, IconStore, IconBot, IconSettings, IconShield, IconFlag, IconTruck,
+  IconChart, IconStore, IconBot, IconSettings, IconShield, IconFlag, IconTruck, IconUsers,
 } from './ShellHelpers'
+import { useCreators } from '../creator/store'
+import { SellerPartnerships, pendingRequests } from './seller-partnerships'
 import { useStory, useStoryMoment } from '../StoryClock'
 import {
   ACCESS_AREAS, BUYERS, CAPABILITIES, CHATBOTS, CLAIMS, CLAIM_IDS, CONVERSATIONS, CONVERSATION_IDS, COURIERS, COURIER_RELATIONSHIPS, DEFAULT_SNAPSHOT,
@@ -53,7 +55,7 @@ import { ContextPicker } from './console/ContextPicker'
 import { liveAsRecords, keyFor } from '../chatbot/thread'
 import { replyInThread } from '../chatbot/session'
 
-type NavKey = 'home' | 'setup' | 'orders' | 'products' | 'content' | 'inbox' | 'claims' | 'reviews' | 'trust' | 'insights' | 'store' | 'couriers' | 'automation' | 'settings'
+type NavKey = 'home' | 'setup' | 'orders' | 'products' | 'content' | 'inbox' | 'claims' | 'partnerships' | 'reviews' | 'trust' | 'insights' | 'store' | 'couriers' | 'automation' | 'settings'
 type HomeMode = 'pre-publication' | 'active'
 type OrderBucket = 'needs-action' | 'preparing' | 'ready' | 'delivery' | 'completed' | 'cancelled'
 type DemoState = 'data' | 'loading' | 'empty' | 'conflict' | 'stale'
@@ -77,6 +79,8 @@ const PRIMARY_NAV: NavItem[] = [
 
 const SECONDARY_NAV: NavItem[] = [
   { key: 'insights', label: 'Insights', icon: <IconChart size={14} /> },
+  // PROM-002 (29F): Creator partnership requests; marketplace dataset only (the legacy dataset has no Creator data).
+  { key: 'partnerships', label: 'Partnerships', icon: <IconUsers size={14} /> },
   { key: 'reviews', label: 'Reviews', icon: <IconChart size={14} /> },
   { key: 'trust', label: 'Trust', icon: <IconShield size={14} /> },
   { key: 'store', label: 'Store', icon: <IconStore size={14} /> },
@@ -158,7 +162,7 @@ function greeting(at: Moment) {
 }
 
 export default function SellerConsole({ demoTarget }: { demoTarget?: string }) {
-  const initialNav = (demoTarget && ['home', 'setup', 'orders', 'products', 'content', 'inbox', 'claims', 'reviews', 'trust', 'insights', 'store', 'couriers', 'automation', 'settings'].includes(demoTarget) ? demoTarget : 'home') as NavKey
+  const initialNav = (demoTarget && ['home', 'setup', 'orders', 'products', 'content', 'inbox', 'claims', 'partnerships', 'reviews', 'trust', 'insights', 'store', 'couriers', 'automation', 'settings'].includes(demoTarget) ? demoTarget : 'home') as NavKey
   // The story moment of the guided-flow step (the 10:25 snapshot otherwise); it moves past a documented event the Seller
   // performs here (a Courier approval). The console opens on the step's Seller (the default Seller otherwise); the
   // top-bar Seller selector switches between the primary showcase Sellers.
@@ -183,6 +187,7 @@ export default function SellerConsole({ demoTarget }: { demoTarget?: string }) {
   useWorkspace() // ASSET-IMPORT-03: the top bar shows the Seller's effective logo, so a Store setup edit re-renders it
   const { simulation } = usePrototypeMode() // FE-001: Orders and Claims belong to the internal simulation
   const courierDelivery = useCourierDelivery(sellerId) // COURIER-FIX-01: Courier navigation follows the Seller's effective Courier Delivery (null on legacy)
+  const creators = useCreators() // PROM-002: null on the legacy dataset, which keeps its baseline navigation
 
   const navigate = (key: NavKey) => {
     setActiveNav(key)
@@ -205,6 +210,7 @@ export default function SellerConsole({ demoTarget }: { demoTarget?: string }) {
     claims: isLegacy ? sellerClaims(sellerId, at).filter(id => claimStateAt(id, at) !== 'Resolved').length : Object.values(WORLD.claims).filter(c => c.sellerId === sellerId && c.remedy === 'SIMULATED_PENDING').length,
   }
   if (!simulation) { delete badges.orders; delete badges.claims }
+  if (creators) badges.partnerships = pendingRequests(creators, sellerId).length
 
   return (
     <div className="seller-console flex" style={{ height: '100%', background: 'var(--color-background)' }}>
@@ -218,7 +224,7 @@ export default function SellerConsole({ demoTarget }: { demoTarget?: string }) {
         <nav className="flex flex-1 flex-col overflow-y-auto py-2">
           {PRIMARY_NAV.map(item => <SidebarItem key={item.key} label={item.label} labelHidden={!sidebarOpen && !drawer.open} icon={item.icon} active={activeNav === item.key} onClick={() => navigate(item.key)} badge={badges[item.key]} />)}
           <SidebarSeparator />
-          {SECONDARY_NAV.filter(item => item.key !== 'couriers' || !courierDelivery || courierDelivery.verdict.eligible).map(item => <SidebarItem key={item.key} label={item.label} labelHidden={!sidebarOpen && !drawer.open} icon={item.icon} active={activeNav === item.key} onClick={() => navigate(item.key)} />)}
+          {SECONDARY_NAV.filter(item => (item.key !== 'couriers' || !courierDelivery || courierDelivery.verdict.eligible) && (item.key !== 'partnerships' || creators)).map(item => <SidebarItem key={item.key} label={item.label} labelHidden={!sidebarOpen && !drawer.open} icon={item.icon} active={activeNav === item.key} onClick={() => navigate(item.key)} badge={item.key === 'partnerships' ? badges.partnerships : undefined} />)}
         </nav>
       </aside>
       {drawer.open && <div className="console-drawer-backdrop" aria-hidden="true" onClick={drawer.close} />}
@@ -236,6 +242,7 @@ export default function SellerConsole({ demoTarget }: { demoTarget?: string }) {
           {activeNav === 'inbox' && <InboxPanel sellerId={sellerId} at={at} />}
           {activeNav === 'claims' && (simulation ? (isLegacy ? <ClaimsPanel sellerId={sellerId} at={at} /> : <SellerClaims sellerId={sellerId} />) : <SimulationGate title="Claims">Payment and refund Claims are deferred. Release 1 has no paid Orders to raise a Claim against.</SimulationGate>)}
           {activeNav === 'insights' && (isLegacy ? <InsightsPanel sellerId={sellerId} at={at} /> : <MarketplaceInsights sellerId={sellerId} whoSees={Object.fromEntries(INSIGHTS_TABS.map(item => [item.key, rolesWith(item.capability)])) as Record<InsightsTab, string>} />)}
+          {activeNav === 'partnerships' && creators && <SellerPartnerships sellerId={sellerId} />}
           {activeNav === 'reviews' && (isLegacy ? <ReviewsPanel sellerId={sellerId} at={at} /> : <SellerReviews sellerId={sellerId} />)}
           {activeNav === 'trust' && <TrustPanel sellerId={sellerId} at={at} />}
           {activeNav === 'store' && <StorePanel sellerId={sellerId} at={at} onOpenCouriers={() => navigate('couriers')} />}
