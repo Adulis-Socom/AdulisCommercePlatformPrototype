@@ -71,6 +71,8 @@ export interface Application {
   policy_version: string; threshold_snapshot: number; link_ids: string[]
   follower_evidence: { link_id: string; count: number; captured_at: string }[]
   decision: ApplicationDecision | null
+  /** CRE-IDENTITY-01: the applicant's reply to an information request, submitted with the new revision (absent in the fixtures). */
+  response?: string
 }
 
 export interface RegisteredTarget { type: 'PRODUCT' | 'SCENE'; id: string }

@@ -29,11 +29,14 @@ import { CourierDirectoryPanel, MarketplaceCase, MarketplaceFounderDecisions, Or
 import { WORLD, useSimOrNull } from '../simulation/store'
 import { MODE_LABEL, STATUS_LABEL as ORDER_STATUS, sortNewest, type SimState } from '../simulation/orders'
 import { OPERATIONS } from '../marketplace/import'
+import { useCreators } from '../creator/store'
+import { CreatorApplicationsPanel, CreatorPolicyPanel } from './operator-creators'
 
 type NavKey =
   | 'overview'
   | 'work-queue' | 'wq-support' | 'wq-moderation' | 'wq-claims' | 'wq-verification' | 'wq-trust-appeals' | 'wq-handoff'
   | 'dir-sellers' | 'dir-couriers' | 'dir-orders'
+  | 'cr-applications' | 'cr-policy'
   | 'search-global' | 'search-sellers' | 'search-accounts'
   | 'gov-config' | 'gov-taxonomy' | 'gov-chatbot' | 'gov-reputation' | 'gov-access' | 'gov-approvals' | 'gov-audit' | 'gov-health'
 
@@ -63,6 +66,13 @@ const NAV_STRUCTURE: { group?: string; items: NavItem[] }[] = [
       { key: 'dir-sellers' as const, label: 'Sellers', icon: <IconUsers size={14} /> },
       { key: 'dir-couriers' as const, label: 'Couriers', icon: <IconKey size={14} /> },
       { key: 'dir-orders' as const, label: 'Orders and Handoffs', icon: <IconOrders size={14} /> },
+    ],
+  }, {
+    // CRE-IDENTITY-01: Creator admission review and its versioned policy (marketplace only; not commerce, so also in the current MVP). 29I adds Creator moderation here.
+    group: 'CREATORS',
+    items: [
+      { key: 'cr-applications' as const, label: 'Creator applications', icon: <IconUsers size={14} /> },
+      { key: 'cr-policy' as const, label: 'Admission policy', icon: <IconShield size={14} /> },
     ],
   }]),
   {
@@ -202,12 +212,14 @@ export default function OperatorConsole({ demoTarget }: { demoTarget?: string })
   // FE-001: payment Claims and Manual Handoff cases belong to the internal simulation (no paid Orders or handoff in Release 1).
   const { simulation } = usePrototypeMode()
   const marketplaceWork = useMarketplaceWork(at)
+  const creators = useCreators()
   const work = (isLegacy ? workItems(at) : marketplaceWork).filter(item => simulation || !(item.simulation ?? (item.queue === 'Claims' || item.queue === 'Manual Handoff')))
   const queueCount = (queue: QueueFilter) => work.filter(item => queue === 'All' || item.queue === queue).length
   const badges: Partial<Record<NavKey, number>> = {
     'work-queue': queueCount('All'), 'wq-support': queueCount('Support'), 'wq-moderation': queueCount('Moderation'), 'wq-claims': queueCount('Claims'),
     'wq-verification': queueCount('Verification / Recovery'), 'wq-trust-appeals': queueCount('Trust Appeals'), 'wq-handoff': queueCount('Manual Handoff'),
     'gov-approvals': pendingDecisions(at).length,
+    'cr-applications': creators?.state.creators.filter(c => c.state === 'PENDING_REVIEW').length,
   }
   // Solo Coverage at the story moment, derived rather than stored, so it is never shown active outside its period.
   const live = liveSoloCoverage(at, session)
@@ -250,6 +262,8 @@ export default function OperatorConsole({ demoTarget }: { demoTarget?: string })
           {activeNav === 'dir-sellers' && <SellerDirectoryPanel />}
           {activeNav === 'dir-couriers' && <CourierDirectoryPanel />}
           {activeNav === 'dir-orders' && <OrdersEvidencePanel />}
+          {activeNav === 'cr-applications' && creators && <CreatorApplicationsPanel />}
+          {activeNav === 'cr-policy' && creators && <CreatorPolicyPanel />}
           {activeNav === 'search-global' && <SearchPanel at={at} mode="global" />}
           {activeNav === 'search-sellers' && <SearchPanel at={at} mode="seller" />}
           {activeNav === 'search-accounts' && <SearchPanel at={at} mode="account" />}

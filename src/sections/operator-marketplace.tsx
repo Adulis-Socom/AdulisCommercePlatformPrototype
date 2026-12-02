@@ -33,7 +33,7 @@ export function useMarketplaceWork(at: Moment): (WorkItem & { simulation: boolea
   }))
 }
 
-function Drawer({ title, id, onClose, children, width = 560 }: { title: string; id: string; onClose: () => void; children: ReactNode; width?: number }) {
+export function Drawer({ title, id, onClose, children, width = 560 }: { title: string; id: string; onClose: () => void; children: ReactNode; width?: number }) {
   return (
     <div className="fixed inset-0 z-50 flex justify-end" role="dialog" aria-modal="true" aria-label={title} data-op-drawer={id} style={{ background: 'rgba(0,0,0,.58)' }} onClick={onClose}>
       <div className="operator-panel flex h-full flex-col border-l shadow-xl" style={{ width, borderColor: BORDER, background: SURFACE }} onClick={event => event.stopPropagation()}>
@@ -43,8 +43,8 @@ function Drawer({ title, id, onClose, children, width = 560 }: { title: string; 
     </div>
   )
 }
-const Block = ({ title, children }: { title: string; children: ReactNode }) => <div className="mt-5 rounded-xl border p-4" style={{ borderColor: BORDER, background: RAISED }}><div className="mb-2 text-[10px] font-semibold uppercase tracking-wider" style={{ color: MUTED }}>{title}</div>{children}</div>
-const Line = ({ children }: { children: ReactNode }) => <p className="text-xs leading-relaxed" style={{ color: TEXT }}>{children}</p>
+export const Block = ({ title, children }: { title: string; children: ReactNode }) => <div className="mt-5 rounded-xl border p-4" style={{ borderColor: BORDER, background: RAISED }}><div className="mb-2 text-[10px] font-semibold uppercase tracking-wider" style={{ color: MUTED }}>{title}</div>{children}</div>
+export const Line = ({ children }: { children: ReactNode }) => <p className="text-xs leading-relaxed" style={{ color: TEXT }}>{children}</p>
 const SimNote = ({ children }: { children?: ReactNode }) => <p data-op-sim-label className="mb-3 rounded-lg px-3 py-2 text-[11px] font-semibold" style={{ background: 'var(--color-warning-bg)', color: 'var(--color-text-primary)' }}>INTERNAL SIMULATION · {children ?? 'simulated commerce: no payment, stock or Cart effect'}</p>
 const th = 'text-[9px] font-semibold uppercase tracking-wider'
 

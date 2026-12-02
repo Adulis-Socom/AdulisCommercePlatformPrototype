@@ -6,6 +6,7 @@ import { Button } from '../components/ui/Button'
 import { Thumb } from '../sections/console/kit'
 import { productPhotoUrls } from '../marketplace/assets'
 import { useSim, WORLD } from './store'
+import { useCreators } from '../creator/store'
 import { courierDelivery } from './courier-delivery'
 import { OrderFeedback } from './feedback-ui'
 import { OrderReview, ReviewChip } from './reviews-ui'
@@ -36,6 +37,7 @@ export function Msg({ msg }: { msg: { ok: boolean; text: string } | null }) {
 /** The persistent label, the simulated clock (advanced only by the buttons here) and the Reset control. Rendered above the scrolling area, so it never scrolls away. */
 export function SimBar() {
   const { sim, act, reset } = useSim()
+  const creators = useCreators() // CRE-IDENTITY-01: the one Reset control also clears the Creator session log
   return (
     <div role="region" aria-label="Internal simulation" className="sticky top-0 z-20 flex-shrink-0 border-b border-warning bg-warning-bg px-3 py-2 text-[11px] leading-snug text-text-primary">
       <div><span className="font-mono font-bold">INTERNAL SIMULATION</span> <span className="text-text-secondary">Orders, paid labels, offers and Courier compensation are simulated. No payment, stock or Cart effect.</span></div>
@@ -43,7 +45,7 @@ export function SimBar() {
         <span data-sim-clock className="font-mono">Simulated time {fmtAt(isoAt(sim.now))} (+{sim.now} min)</span>
         <span className="font-semibold">Advance simulated time</span>
         {[5, 15].map(m => <button key={m} type="button" aria-label={`Advance simulated time by ${m} minutes`} onClick={() => act({ type: 'ADVANCE_TIME', minutes: m })} className="min-h-7 rounded-full bg-surface px-2.5 font-semibold text-brand-text">+{m} min</button>)}
-        <button type="button" onClick={reset} className="min-h-7 rounded-full bg-surface px-2.5 font-semibold text-danger">Reset simulation</button>
+        <button type="button" onClick={() => { reset(); creators?.reset() }} className="min-h-7 rounded-full bg-surface px-2.5 font-semibold text-danger">Reset simulation</button>
       </div>
     </div>
   )

@@ -17,6 +17,7 @@ import { ThemeLab } from './theme/ThemeLab'
 import { PrototypeModeProvider, SimulationBadge } from './prototype-mode'
 import { SellerWorkspaceProvider } from './seller-workspace'
 import { SimulationProvider } from './simulation/store'
+import { CreatorProvider } from './creator/store'
 import { parsePublicLink, publicUrl, type PublicLink } from './public-web'
 
 export type SectionKey =
@@ -192,6 +193,7 @@ export default function App() {
     <PrototypeModeProvider value={{ simulation, setSimulation }}>
     <SellerWorkspaceProvider>
     <SimulationProvider>
+    <CreatorProvider>
     <div className={`app-shell flex h-screen overflow-hidden${journey ? ' flow-active' : ''}`} style={{ background: 'var(--color-background)', fontFamily: 'var(--font-body)' }}>
       {/* Sidebar */}
       <aside
@@ -311,6 +313,7 @@ export default function App() {
         </div>
       )}
     </div>
+    </CreatorProvider>
     </SimulationProvider>
     </SellerWorkspaceProvider>
     </PrototypeModeProvider>

@@ -28,6 +28,8 @@ import { NO_FILTERS, facets, searchProducts, searchScenes, searchSellers, type P
 import { findTaxonomy } from '../demo-data/taxonomy'
 import { EditorialContents, EditorialLanding, resolveView } from './editorial-discovery'
 import { InstallPrompt, PublicShareSheet, UnavailableView } from './storefront-public'
+import { CreatorApplication, useCreatorEntry } from './creator-application'
+import { buyerAccount } from '../creator/admission'
 import { buyerLink, installFromSignIn, installMessage, publicUrl, refinesPage, resolveWebRoute, type PublicLink } from '../public-web'
 import { MAX_OPENED, MAX_SEARCHES, orderedDiscounts, orderedFollowing, orderedLocallyMade, rankedForYou, searchTieBreak, type DiscoverySignals } from '../discovery/rank'
 import {
@@ -63,6 +65,8 @@ type Screen =
   | 'chatbot' | 'notifications' | 'you' | 'sign-in-phone' | 'sign-in-code' | 'cart-check' | 'authored' | 'settings'
   /** WEB-PARITY-01: the public browser Buyer's "This page is not available" (a public address that names nothing public). */
   | 'unavailable'
+  /** CRE-IDENTITY-01: the signed-in Account's Creator application (from You). */
+  | 'creator-application'
   | AccountScreen
 /** The You tab's account screens (refinement PR-006), each reached from its account menu. */
 type AccountScreen = 'following-list' | 'purchased-products' | 'edit-profile' | 'appearance' | 'notification-settings' | 'privacy-security' | 'help-support' | 'delete-account'
@@ -195,7 +199,7 @@ const SIMULATION_SCREENS: readonly Screen[] = [...ORDER_SCREENS, 'payment-transi
 const SIMULATION_TITLE = (screen: Screen) => screen === 'orders' ? 'Orders' : screen === 'purchased-products' ? 'Purchased Products' : screen.startsWith('payment') ? 'Payment' : screen.startsWith('claim') ? 'Claims' : screen === 'review' ? 'Order reviews' : 'Order handoff'
 
 // The You tab and its account screens hold the signed-in Buyer's profile, purchases and Account settings (rule 3.7).
-const ACCOUNT_SCREENS: readonly Screen[] = ['you', 'settings', 'following-list', 'purchased-products', 'edit-profile', 'appearance', 'notification-settings', 'privacy-security', 'help-support', 'delete-account']
+const ACCOUNT_SCREENS: readonly Screen[] = ['you', 'creator-application', 'settings', 'following-list', 'purchased-products', 'edit-profile', 'appearance', 'notification-settings', 'privacy-security', 'help-support', 'delete-account']
 
 /** The sign-in requirement a guest sees on an account-bound screen, with the approved Orders and You messages (rules 3.3–3.4). */
 function signInGate(screen: Screen): { title: string; message: string; then?: 'checkout' } | null {
@@ -1261,8 +1265,10 @@ function BuyerApp({ demoTarget, buyerId, resume, onSwitchAccount, pub }: { demoT
             onCollection={id => { setCollectionId(id); setCollectionFrom('you'); setScreen('collection') }}
             onChats={() => { setChatsFrom('you'); setScreen('chats') }}
             onNotifications={() => { setNotificationsFrom('you'); setScreen('notifications') }}
+            onCreator={() => setScreen('creator-application')}
           />
         )}
+        {shown === 'creator-application' && <><Header title="Creator application" onBack={() => goBack('you')} /><CreatorApplication account={buyerAccount(BUYER)} name={displayName} handle={BUYERS[BUYER].handle ?? BUYER} /></>}
         {shown === 'settings' && <GeneralSettings onBack={() => goBack('you')} onOpen={next => { setDeleteFrom('settings'); setGateFrom('settings'); setScreen(next) }} onSignOut={signOut} />}
         {shown === 'following-list' && <FollowingList at={at} follows={follows} onBack={() => setScreen('you')} onSeller={openSeller} onUnfollow={seller => follow(seller, { screen: 'following-list' })} />}
         {shown === 'purchased-products' && !isLegacy && simState && (
@@ -1655,14 +1661,15 @@ function AccountSelect({ value, onChange, label }: { value: string; onChange: (v
  * (opens the Following list) and their private Collections, then shortcuts to Orders, Purchased Products, Messages and Notifications. Its ••• opens the
  * account menu (PR-006). The marketplace dataset adds the prototype's account selector.
  */
-function YouProfile({ at, name, area, follows, collections, purchased, onSeller, onMenu, onAccount, onPurchased, onOrders, onFollowing, onCollection, onChats, onNotifications }: {
+function YouProfile({ at, name, area, follows, collections, purchased, onSeller, onMenu, onAccount, onPurchased, onOrders, onFollowing, onCollection, onChats, onNotifications, onCreator }: {
   at: Moment; name: string; area: string | null; follows: readonly SellerId[]; collections: readonly BuyerCollection[]
   /** How many Products the Buyer bought, or null in the Current MVP, which has no purchases to count. */
   purchased: number | null
   onSeller: (id: SellerId) => void; onMenu: () => void; onAccount: (value: string) => void; onPurchased: () => void; onOrders: () => void
-  onFollowing: () => void; onCollection: (id: string) => void; onChats: () => void; onNotifications: () => void
+  onFollowing: () => void; onCollection: (id: string) => void; onChats: () => void; onNotifications: () => void; onCreator: () => void
 }) {
   const BUYER = useBuyer()
+  const creatorState = useCreatorEntry(buyerAccount(BUYER)) // undefined on the legacy dataset: no Creator entry
   const buyer = BUYERS[BUYER]
   const place = buyer.city ? [buyer.deliveryArea, buyer.city].filter(Boolean).join(', ') : ''
   const count = (n: number, noun: string) => `${n} ${noun}${n === 1 ? '' : 's'}`
@@ -1710,6 +1717,12 @@ function YouProfile({ at, name, area, follows, collections, purchased, onSeller,
           {follows.slice(0, 3).map(id => <SellerRow key={id} sellerId={id} at={at} onClick={() => onSeller(id)} />)}
           {follows.length > 3 && <button onClick={onFollowing} className={`rounded-xl px-4 py-2 text-left text-xs font-semibold text-brand-text ${ROW_TARGET}`}>View all {follows.length} Sellers you follow</button>}
         </div>
+        {creatorState !== undefined && (
+          <>
+            <SectionLabel>Creator</SectionLabel>
+            <div data-creator-entry={creatorState ?? 'none'}><MenuRow label={creatorState === null ? 'Apply to become a Creator' : 'Creator application'} detail={creatorState ?? 'Recommend Sellers to your TikTok or Instagram audience'} onClick={onCreator} /></div>
+          </>
+        )}
         {!isLegacy && (
           <>
             <SectionLabel>Prototype account</SectionLabel>
