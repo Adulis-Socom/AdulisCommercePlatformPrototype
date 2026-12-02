@@ -4,6 +4,9 @@
 // reviews are INTERNAL SIMULATION and are hidden in the current MVP. The legacy dataset never renders this file's panels (OperatorConsole.tsx keeps its own fixtures).
 import { useState, type CSSProperties, type ReactNode } from 'react'
 import { SearchInput } from '../components/ui/Input'
+import { Thumb } from './console/kit'
+import { liveSellerCover, liveSellerLogo } from '../demo-data/live'
+import { portraitUrl } from '../marketplace/assets'
 import { CATALOGUE, OPERATIONS } from '../marketplace/import'
 import { SimulationGate, usePrototypeMode } from '../prototype-mode'
 import { seed, useSimOrNull, WORLD } from '../simulation/store'
@@ -91,6 +94,8 @@ function SellerInspect({ id, onClose }: { id: string; onClose: () => void }) {
   const rels = Object.keys(WORLD.couriers).flatMap(c => { const st = sim ? sim.relStatus[`${c}|${id}`] : seed().relStatus[`${c}|${id}`]; return st ? [{ c, st: st as PoolStatus }] : [] })
   return (
     <Drawer title={`${s.name} · inspect`} id={s.id} onClose={onClose}>
+      {/* ASSET-IMPORT-03: the Seller's effective logo and cover (the Seller's own once changed, else the supplied photographs; labelled when missing). */}
+      <div data-op-media className="mb-4 flex items-center gap-3"><Thumb src={liveSellerLogo(s.id)} label={`${s.name} logo`} className="h-14 w-14" /><Thumb src={liveSellerCover(s.id)} label={`${s.name} cover`} className="h-14 w-28" /><span className="text-xs" style={{ color: MUTED }}>Logo and cover as Buyers see them</span></div>
       <div className="grid grid-cols-2 gap-5" data-op-inspect={s.id}>
         <DarkField label="Handle" value={s.handle} /><DarkField label="Lifecycle" value={s.lifecycle} />
         <DarkField label="City · area" value={`${s.city} · ${s.area}`} /><DarkField label="Seller type" value={pretty(s.sellerType)} />
@@ -148,6 +153,7 @@ function CourierInspect({ id, onClose }: { id: string; onClose: () => void }) {
   const rel = poolsOf(WORLD, sim, id).rows.filter(r => r.group === 'RELATIONSHIP')
   return (
     <Drawer title={`${c.name} · inspect`} id={c.id} onClose={onClose}>
+      <div data-op-media className="mb-4 flex items-center gap-3"><Thumb src={portraitUrl(c.id)} label={`${c.name} profile photo`} className="h-14 w-14" /><span className="text-xs" style={{ color: MUTED }}>Profile photo</span></div>
       <div className="grid grid-cols-2 gap-5" data-op-inspect={c.id}>
         <DarkField label="Handle" value={c.handle} /><DarkField label="Verification" value={c.verification} />
         <DarkField label="Base city" value={c.baseCity} /><DarkField label="Vehicle" value={c.vehicle} />

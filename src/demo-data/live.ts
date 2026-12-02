@@ -8,7 +8,7 @@ import type { ShoppablePostId, ShoppablePostRecord } from './records/posts.ts'
 import type { SellerId, SellerRecord } from './records/sellers.ts'
 import { BASE_EXTRAS, PRODUCTS, PRODUCT_IDS, SELLERS, SHOPPABLE_POSTS, SHOPPABLE_POST_IDS } from './base.ts' // the ACTIVE dataset's base records
 import type { Availability } from './types.ts'
-import { productPhotoUrls, scenePhotoUrl } from '../marketplace/assets.ts'
+import { productPhotoUrls, scenePhotoRevision, scenePhotoUrl, sellerCoverUrl, sellerLogoUrl, thumbOf } from '../marketplace/assets.ts'
 
 export interface ProductOverlay {
   published: boolean; name: string; description: string
@@ -19,7 +19,8 @@ export interface ProductOverlay {
   /** COMP-FIX-01: the exact Variant rows once the Seller changed a seeded Product that has them (stock per row); absent = the dataset rows. */
   rows?: AuthoredProductLive['rows']
 }
-export interface SellerOverlay { name?: string; handle?: string; bio?: string; area?: string; collectionPlace?: string }
+/** `logo` / `cover` (ASSET-IMPORT-03): absent = the supplied photograph, null = the Seller removed it, a string = the Seller's own picture. */
+export interface SellerOverlay { name?: string; handle?: string; bio?: string; area?: string; collectionPlace?: string; logo?: string | null; cover?: string | null }
 
 /**
  * FIX-004: Products and Scenes a Seller authored are first-class records here, exactly like the seeded ones, so every Buyer surface
@@ -33,9 +34,16 @@ export interface AuthoredProductLive {
   rows: readonly { values: Record<string, string>; label: string; price: number | null; stock: number }[] | null
   details: readonly { label: string; value: string }[]
 }
-export interface AuthoredSceneLive { record: ShoppablePostRecord; image: string | null; alt: string; spots: readonly { product: string; x: number; y: number; n: number }[]; revision: number }
+export interface AuthoredSceneLive { record: ShoppablePostRecord; image: string | null; alt: string; spots: readonly { product: string; x: number; y: number; n: number; review?: boolean }[]; revision: number }
 /** `sceneTags`: FR-001, the Seller's edited tag list (Product ids, in composition order) on a SEEDED Scene; it replaces the seeded `tags` everywhere the Scene is read. */
-export interface AuthoredLive { products: Readonly<Record<string, AuthoredProductLive>>; scenes: Readonly<Record<string, AuthoredSceneLive>>; sceneTags?: Readonly<Record<string, readonly string[]>> }
+/**
+ * ASSET-IMPORT-03: `scenePhotos` is a Seller's own photo on a SEEDED Scene (replacing the supplied one, with its revision); `scenePins` the pins Buyers
+ * may see on a seeded Scene: placed on the current photo revision only (needs-review and unpositioned tags are listed, never drawn), x / y in 0..1.
+ */
+export interface AuthoredLive {
+  products: Readonly<Record<string, AuthoredProductLive>>; scenes: Readonly<Record<string, AuthoredSceneLive>>; sceneTags?: Readonly<Record<string, readonly string[]>>
+  scenePhotos?: Readonly<Record<string, { image: string; alt: string; rev: string }>>; scenePins?: Readonly<Record<string, readonly { product: string; n: number; x: number; y: number }[]>>
+}
 const NONE: AuthoredLive = { products: {}, scenes: {} }
 let authored: AuthoredLive = NONE
 /** Live id lists: seeded ids, then authored ones. Mutated in place so existing readers of the exported arrays always see current ids. */
@@ -125,11 +133,19 @@ export const LIVE_SELLERS = proxy<SellerId, SellerRecord>(SELLERS, liveSeller)
 // ASSET-IMPORT-02: a Seller's own photos win; otherwise the founder-supplied photographs in the asset manifest (marketplace dataset only). Those files may
 // be absent (clean checkout), so every reader falls back to its placeholder when a picture fails to load.
 /** The Product's first photo (the 480 px derivative for a manifest photo): the Seller's own, else the supplied cover. */
-export const livePhoto = (id: ProductId) => authored.products[id]?.photos[0] ?? products[id]?.photos[0] ?? productPhotoUrls(id, 'thumb')[0]
+export const livePhoto = (id: ProductId) => authored.products[id]?.photos[0] ?? thumbOf(products[id]?.photos[0]) ?? productPhotoUrls(id, 'thumb')[0]
 /** Every photo of a Product in order: the Seller's own (authored or seeded), else the supplied gallery (cover, detail, ...). */
 export const livePhotos = (id: ProductId): readonly string[] => authored.products[id]?.photos ?? (products[id]?.photos.length ? products[id].photos : productPhotoUrls(id))
-/** The Scene's photo: an authored Scene's own, else the supplied photograph of a dataset Scene (still unpositioned: no coordinates exist). */
-export const liveScenePhoto = (id: ShoppablePostId) => authored.scenes[id]?.image ?? scenePhotoUrl(id)
+/** The Scene's photo: an authored Scene's own, else the Seller's replacement on a dataset Scene, else the supplied photograph. */
+export const liveScenePhoto = (id: ShoppablePostId) => authored.scenes[id]?.image ?? authored.scenePhotos?.[id]?.image ?? scenePhotoUrl(id)
+/** The revision of a dataset Scene's current photo (what its pins bind to); null without a photo. */
+export const liveSceneRevision = (id: string): string | null => authored.scenePhotos?.[id]?.rev ?? scenePhotoRevision(id)
+/** A dataset Scene's pins Buyers may see (current revision only; empty until the Seller places them: the source data has no coordinates). */
+export const liveScenePins = (id: string) => authored.scenePins?.[id] ?? []
+const own = (o: string | null | undefined, supplied: string | undefined) => (o === null ? undefined : o ?? supplied)
+/** The Seller's logo / cover: its own, else the supplied photograph (absent on a clean checkout, so callers keep their initials fallback). */
+export const liveSellerLogo = (id: string) => own(sellers[id]?.logo, sellerLogoUrl(id))
+export const liveSellerCover = (id: string) => own(sellers[id]?.cover, sellerCoverUrl(id))
 /** The exact price (santim) of the chosen options, from the Variants the Seller listed; null when the Product keeps no such row. */
 export function liveVariantRow(id: string, options: readonly string[]) {
   const own = liveProductDetails(id)

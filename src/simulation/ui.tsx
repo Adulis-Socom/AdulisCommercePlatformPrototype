@@ -3,6 +3,8 @@
 // "Internal simulation" label (SimBar) and is reached only when the prototype mode is the simulation.
 import { useState, type ReactNode } from 'react'
 import { Button } from '../components/ui/Button'
+import { Thumb } from '../sections/console/kit'
+import { productPhotoUrls } from '../marketplace/assets'
 import { useSim, WORLD } from './store'
 import { courierDelivery } from './courier-delivery'
 import { OrderFeedback } from './feedback-ui'
@@ -13,6 +15,8 @@ import {
 } from './orders'
 
 export const etb = (n: number) => `ETB ${n.toLocaleString('en-US')}`
+/** ASSET-IMPORT-03: an Order line shows the Product's supplied photograph (historical Orders keep the seeded record, not the Seller's later edits). */
+const linePhoto = (productId: string | undefined) => (productId ? productPhotoUrls(productId, 'thumb')[0] : undefined)
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
 export const fmtAt = (iso: string) => `${Number(iso.slice(8, 10))} ${MONTHS[Number(iso.slice(5, 7)) - 1]}, ${iso.slice(11, 16)}`
 export const partyName = (id: string) => WORLD.sellers[id]?.name ?? WORLD.buyers[id]?.name ?? WORLD.couriers[id]?.name ?? id
@@ -60,6 +64,7 @@ export function OrderRows({ orders, onOpen, who }: { orders: SimOrder[]; onOpen:
       {orders.map(o => (
         <li key={o.id}>
           <button type="button" onClick={() => onOpen(o.id)} data-order-row={o.id} className="flex w-full items-start gap-3 px-4 py-3 text-left hover:bg-surface-raised">
+            <Thumb src={linePhoto(sim.lines[o.id]?.[0]?.productId)} label={itemsOf(o.id, sim.lines) || o.id} className="h-11 w-11" />
             <span className="min-w-0 flex-1">
               <span className="flex flex-wrap items-center gap-2"><span className="font-mono text-xs font-semibold">{o.id}</span><StatusPill status={o.status} />{who === 'buyer' && <ReviewChip orderId={o.id} />}</span>
               <span className="mt-1 block truncate text-sm font-semibold">{itemsOf(o.id, sim.lines)}</span>
@@ -101,7 +106,7 @@ export function OrderDetail({ orderId, actor, onBack, backLabel = 'Back to Order
         </dl>
       </Section>
       <Section title="Items">
-        <ul className="text-sm">{lines.map(l => <li key={l.id} className="flex justify-between gap-2 py-0.5"><span>{l.name}{l.variantLabel ? ` (${l.variantLabel})` : ''} × {l.quantity}</span><span>{etb(l.line)}</span></li>)}</ul>
+        <ul className="text-sm">{lines.map(l => <li key={l.id} className="flex items-center justify-between gap-2 py-0.5"><Thumb src={linePhoto(l.productId)} label={l.name} className="h-8 w-8" /><span className="flex-1">{l.name}{l.variantLabel ? ` (${l.variantLabel})` : ''} × {l.quantity}</span><span>{etb(l.line)}</span></li>)}</ul>
         <dl className="mt-2 grid grid-cols-[1fr_auto] gap-x-3 border-t border-border pt-2 text-xs"><dt className="text-text-muted">Merchandise</dt><dd>{etb(o.merchandise)}</dd><dt className="text-text-muted">{o.mode === 'COURIER_DELIVERY' ? 'Courier Delivery' : o.mode === 'SELLER_DELIVERY' ? 'Seller Delivery' : 'Delivery'} (simulated)</dt><dd>{etb(o.delivery)}</dd><dt className="font-semibold">Total (simulated paid)</dt><dd className="font-semibold">{etb(o.total)}</dd></dl>
         {(o.attemptReason || o.cancelReason) && <p className="mt-2 text-xs"><span className="font-semibold">Recorded reason:</span> <span className="font-mono">{o.attemptReason ?? o.cancelReason}</span></p>}
       </Section>

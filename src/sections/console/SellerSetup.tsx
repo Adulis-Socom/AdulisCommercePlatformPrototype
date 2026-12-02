@@ -2,8 +2,9 @@ import { useMemo, useState } from 'react'
 import { Button } from '../../components/ui/Button'
 import { Textarea, TextInput } from '../../components/ui/Input'
 import { SELLERS, type Moment, type SellerId } from '../../demo-data'
-import { COVERAGE_AREAS, blankSetup, defaultSetup, linkableProducts, readiness, useWorkspace, type WsSetup } from '../../seller-workspace'
-import { Card, Check, Notice, Page } from './kit'
+import { COVERAGE_AREAS, blankSetup, defaultSetup, linkableProducts, readiness, toThumbnail, useWorkspace, type WsSetup } from '../../seller-workspace'
+import { Card, Check, Notice, Page, Thumb } from './kit'
+import { sellerCoverUrl, sellerLogoUrl } from '../../marketplace/assets'
 import { ownerOf, useCourierDelivery } from '../../simulation/store'
 
 /** SC-001: Seller onboarding and readiness. Store profile, Seller information, service coverage, fulfilment, catalogue readiness. */
@@ -71,6 +72,8 @@ export default function SellerSetup({ sellerId, at, onNavigate }: { sellerId: Se
             <TextInput label="Store name" value={form.storeName} onChange={e => set({ storeName: e.target.value })} maxLength={60} />
             <TextInput label="Handle" value={form.handle} onChange={e => set({ handle: e.target.value })} placeholder="@yourstore" hint="3 to 30 letters, numbers, dots or underscores." maxLength={31} />
             <div className="col-span-2 max-sm:col-span-1"><Textarea label="About your store" value={form.about} onChange={e => set({ about: e.target.value })} rows={3} maxLength={400} hint={`${form.about.length} / 400. At least 20 characters.`} /></div>
+            <StoreMedia label="Logo" value={form.logo} supplied={sellerLogoUrl(sellerId)} maxSide={320} thumb="h-16 w-16" onChange={logo => set({ logo })} />
+            <StoreMedia label="Cover" value={form.cover} supplied={sellerCoverUrl(sellerId)} maxSide={1200} thumb="h-16 w-28" onChange={cover => set({ cover })} />
           </div>
           {err('profile')}
         </Card>
@@ -110,5 +113,34 @@ export default function SellerSetup({ sellerId, at, onNavigate }: { sellerId: Se
         </div>
       </div>
     </Page>
+  )
+}
+
+/**
+ * ASSET-IMPORT-03: the store's logo or cover. `value` absent = the supplied photograph, null = none, a string = the Seller's own (a small thumbnail kept in
+ * this session; nothing is uploaded). Saved with the rest of Store setup, so Buyers, the Storefront and the Companion see it once saved.
+ */
+function StoreMedia({ label, value, supplied, maxSide, thumb, onChange }: { label: string; value: string | null | undefined; supplied?: string; maxSide: number; thumb: string; onChange: (v: string | null | undefined) => void }) {
+  const [error, setError] = useState('')
+  const shown = value === undefined ? supplied : value ?? undefined
+  const pick = async (file: File | undefined) => {
+    if (!file) return
+    if (!['image/jpeg', 'image/png', 'image/webp'].includes(file.type) || file.size > 10 * 1024 * 1024) { setError('Choose a JPEG, PNG or WebP photo up to 10 MB.'); return }
+    setError(''); onChange(await toThumbnail(file, maxSide))
+  }
+  return (
+    <div data-store-media={label.toLowerCase()} className="flex items-center gap-3">
+      <Thumb src={shown} label={label} className={thumb} />
+      <div className="min-w-0 text-xs">
+        <div className="text-sm font-semibold text-text-primary">{label}</div>
+        <div className="text-text-muted">{value === undefined ? (supplied ? 'Supplied photograph' : 'None supplied') : value ? 'Your photo' : 'No ' + label.toLowerCase()}</div>
+        <div className="mt-1 flex flex-wrap gap-2">
+          <label className="cursor-pointer font-semibold text-brand-text underline">{shown ? 'Replace' : 'Add'}<input type="file" accept="image/jpeg,image/png,image/webp" className="sr-only" aria-label={`${shown ? 'Replace' : 'Add'} ${label.toLowerCase()}`} onChange={e => { void pick(e.target.files?.[0]); e.target.value = '' }} /></label>
+          {shown && <button type="button" className="font-semibold text-text-secondary underline" onClick={() => onChange(null)}>Remove</button>}
+          {value !== undefined && supplied && <button type="button" className="font-semibold text-text-secondary underline" onClick={() => onChange(undefined)}>Use supplied photo</button>}
+        </div>
+        {error && <p role="alert" className="mt-1 text-danger">{error}</p>}
+      </div>
+    </div>
   )
 }

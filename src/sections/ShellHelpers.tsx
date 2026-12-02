@@ -14,6 +14,15 @@ export function usePhoto(src: string | undefined): [string | undefined, () => vo
   return [src && src !== failed ? src : undefined, () => setFailed(src ?? null)]
 }
 
+/**
+ * ASSET-IMPORT-03: a logo or portrait inside an existing avatar slot (initials badge). The photo fills the slot exactly (its size and rounding are the
+ * slot's, so nothing shifts); without a file, or when it fails to load, the slot keeps its own initials.
+ */
+export function Pic({ src, alt = '', children }: { src?: string; alt?: string; children?: ReactNode }) {
+  const [shown, failed] = usePhoto(src)
+  return shown ? <img src={shown} alt={alt} decoding="async" onError={failed} data-photo className="h-full w-full object-cover" style={{ borderRadius: 'inherit' }} /> : <>{children}</>
+}
+
 export function PhoneFrame({ children, label, clock, toolbar }: { children: ReactNode; label?: string; clock: string; toolbar?: ReactNode }) {
   return (
     <div className="phone-stage flex flex-col items-center py-10" style={{ background: 'var(--color-background)', minHeight: '100%' }}>
@@ -243,8 +252,11 @@ export function ConsoleTopBar<T extends string>({
   selectedSeller,
   onSelectSeller,
   menu,
+  sellerLogo,
 }: {
   sellerName?: string
+  /** ASSET-IMPORT-03: the Seller's logo for the avatar (initials when absent or missing). */
+  sellerLogo?: string
   sellerSelector?: boolean
   dark?: boolean
   sellerOptions?: readonly SellerOption<T>[]
@@ -292,7 +304,7 @@ export function ConsoleTopBar<T extends string>({
 
       {/* Seller name + selector */}
       {sellerName && sellerSelector && sellerOptions && onSelectSeller && (
-        <SellerMenu sellerName={sellerName} options={sellerOptions} selected={selectedSeller} onSelect={onSelectSeller} accent={accent} text={text} muted={muted} />
+        <SellerMenu sellerName={sellerName} logo={sellerLogo} options={sellerOptions} selected={selectedSeller} onSelect={onSelectSeller} accent={accent} text={text} muted={muted} />
       )}
       {sellerName && !(sellerSelector && sellerOptions && onSelectSeller) && (
         <div className="flex items-center gap-2">
@@ -300,7 +312,7 @@ export function ConsoleTopBar<T extends string>({
             className="w-7 h-7 rounded-full flex items-center justify-center text-xs font-bold"
             style={{ background: accent, color: 'var(--color-on-brand)' }}
           >
-            {initials(sellerName)}
+            <Pic src={sellerLogo}>{initials(sellerName)}</Pic>
           </div>
           <span className="text-sm font-medium" style={{ color: text }}>{sellerName}</span>
           {sellerSelector && (
@@ -319,7 +331,7 @@ export function ConsoleTopBar<T extends string>({
           className="w-8 h-8 rounded-full flex items-center justify-center text-xs font-bold ml-1"
           style={{ background: dark ? 'var(--color-operator-raised)' : 'var(--color-brand-muted)', color: dark ? 'var(--color-operator-accent)' : 'var(--color-brand-dark)' }}
         >
-          {dark ? 'OP' : sellerName ? initials(sellerName) : ''}
+          {dark ? 'OP' : sellerName ? <Pic src={sellerLogo}>{initials(sellerName)}</Pic> : ''}
         </div>
       </div>
     </header>
@@ -327,8 +339,9 @@ export function ConsoleTopBar<T extends string>({
 }
 
 /** The top bar's Seller name and avatar as one button, opening the menu of Sellers to switch between. */
-function SellerMenu<T extends string>({ sellerName, options, selected, onSelect, accent, text, muted }: {
+function SellerMenu<T extends string>({ sellerName, logo, options, selected, onSelect, accent, text, muted }: {
   sellerName: string
+  logo?: string
   options: readonly SellerOption<T>[]
   selected?: T
   onSelect: (id: T) => void
@@ -354,7 +367,7 @@ function SellerMenu<T extends string>({ sellerName, options, selected, onSelect,
           className="w-7 h-7 rounded-full flex items-center justify-center text-xs font-bold"
           style={{ background: accent, color: 'var(--color-on-brand)' }}
         >
-          {initials(sellerName)}
+          <Pic src={logo}>{initials(sellerName)}</Pic>
         </span>
         <span className="console-seller-name text-sm font-medium" style={{ color: text }}>{sellerName}</span>
         <span style={{ color: muted }}>

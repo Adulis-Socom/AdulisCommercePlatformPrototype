@@ -58,7 +58,7 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 
       const actions = await article.locator(':scope > div').nth(2).boundingBox()
       t.ck('feed: the media slot spans the feed width and the actions start right under it (nothing overlaps)', Math.abs(mbox.width - frame.width) < 1.5 && actions.y >= mbox.y + mbox.height - 0.5, { mbox, frame, actions })
       if (live) {
-        const img = article.locator('img')
+        const img = article.locator('img[src*="/scenes/"]') // ASSET-IMPORT-03: the feed row's Seller avatar is now a logo <img> too
         t.eq('feed: the first Scene shows exactly its manifest photograph', await img.first().getAttribute('src'), scenePath)
         t.ck('feed: the photograph loaded', await loaded(img))
         const e = entry(`${sceneId}-PHOTO`), ib = await img.first().boundingBox()
@@ -100,7 +100,9 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 
       if (live) {
         const img = area.locator('img')
         t.eq('Explore the Scene: the manifest photograph', await img.getAttribute('src'), entry(`${SCENE.scene_id}-PHOTO`).path)
-        t.ck('Explore the Scene: loaded and filling the media area', (await loaded(img)) && Math.abs((await img.boundingBox()).height - abox.height) <= 1)
+        // ASSET-IMPORT-03 (intentional): the photograph is shown whole at its own aspect ratio (contain), so hotspot coordinates map to its frame exactly.
+        const ib = await img.boundingBox(), e = entry(`${SCENE.scene_id}-PHOTO`)
+        t.ck('Explore the Scene: loaded, whole inside the media area at its own aspect ratio, filling one axis', (await loaded(img)) && Math.abs(ib.width / ib.height - e.width / e.height) < 0.01 && ib.x >= abox.x - 1 && ib.x + ib.width <= abox.x + abox.width + 1 && ib.y >= abox.y - 1 && ib.y + ib.height <= abox.y + abox.height + 1 && (Math.abs(ib.height - abox.height) <= 1 || Math.abs(ib.width - abox.width) <= 1), { ib, abox })
         t.eq('Explore the Scene: the note no longer says "Photo pending" while the photograph shows', note, 'Tagged Products are listed below')
       } else if (!on) {
         t.eq('Explore the Scene: the 404 photograph leaves the labelled placeholder and the "Photo pending" note', note, 'Photo pending · tagged Products are listed below')

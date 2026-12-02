@@ -1,5 +1,6 @@
 {
   "asset01.test.mjs": { "runs": 4, "dataset": "marketplace" },
+  "asset03.test.mjs": { "runs": 7, "dataset": "marketplace" },
   "bgr002fix.test.mjs": 2,
   "boards.test.mjs": 1,
   "bot005.test.mjs": 1,

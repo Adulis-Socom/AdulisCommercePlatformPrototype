@@ -4,6 +4,7 @@ import { SearchInput, Textarea, TextInput } from '../../components/ui/Input'
 import { ProductMediaEditor } from '../ProductMediaEditor'
 import { PRODUCTS, activeDiscount, fulfilmentOptionsAt, sellerProductsAt, type Moment, type ProductId, type SellerId } from '../../demo-data'
 import { LIVE_PRODUCTS, liveProductDetails } from '../../demo-data/live'
+import { productPhotoUrls, thumbOf } from '../../marketplace/assets'
 import { TAXONOMY, attributesFor, findTaxonomy, type TaxonomyAttribute } from '../../demo-data/taxonomy'
 import { LOW_STOCK_AT, MAX_VARIANTS, formatBirr, parseCount, parseMoney, productPrices, variantValues, productStock, publicationIssues, stockState, toThumbnail, useWorkspace, type Fulfilment, type WorkspaceState, type WsProduct, type WsVariant } from '../../seller-workspace'
 import { Card, Check, Notice, Page, SelectField, Thumb, focusField } from './kit'
@@ -32,7 +33,7 @@ export function fromSeed(id: ProductId, seller: SellerId, state: WorkspaceState,
   const rows = liveProductDetails(id)?.rows ?? []
   const options = rows.length ? [{ name: 'Variant', values: rows.map(r => r.label) }] : []
   const variants = rows.map(r => ({ key: JSON.stringify([r.label]), label: r.label, values: [r.label], price: '', stock: String(r.stock) }))
-  return { id, seller, seeded: true,status: seed.publication === 'Draft' ? 'draft' : 'published', name: seed.name, description: seed.description ?? '', category: liveProductDetails(id)?.category ?? null, attributes: {}, customAttributes: seed.attributes.map(a => ({ name: '', value: a })), options, variants, price: String(seed.price / 100), stock: String(seed.stock), photos: [], fulfilment: offered(state, seller, at), locallyMade: seed.locallyMade, updated: 0 }
+  return { id, seller, seeded: true,status: seed.publication === 'Draft' ? 'draft' : 'published', name: seed.name, description: seed.description ?? '', category: liveProductDetails(id)?.category ?? null, attributes: {}, customAttributes: seed.attributes.map(a => ({ name: '', value: a })), options, variants, price: String(seed.price / 100), stock: String(seed.stock), photos: productPhotoUrls(id), fulfilment: offered(state, seller, at), locallyMade: seed.locallyMade, updated: 0 }
 }
 
 /** How many combinations the usable options make. */
@@ -91,7 +92,7 @@ function ProductList({ sellerId, at, notice, onOpen }: { sellerId: SellerId; at:
           {rows.map(({ p, stock, price, discount, state: st }) => (
             <li key={p.id} className="border-t border-border first:border-t-0">
               <button type="button" onClick={() => onOpen(p.id)} className="flex w-full items-center gap-4 p-4 text-left hover:bg-surface-raised">
-                <Thumb src={p.photos[0]} label={p.name || 'Untitled'} className="h-14 w-14" />
+                <Thumb src={thumbOf(p.photos[0])} label={p.name || 'Untitled'} className="h-14 w-14" />
                 <span className="min-w-0 flex-1"><span className="block truncate text-sm font-semibold text-text-primary">{p.name || 'Untitled Product'}</span><span className="block font-mono text-[10px] text-text-muted">{p.id}{p.variants.length ? ` · ${p.variants.length} Variants` : ''}</span></span>
                 <span className="w-28 text-right text-sm font-semibold max-sm:hidden">{price !== null ? formatBirr(price) : 'No price'}{discount && <span className="block text-[10px] font-normal text-text-muted"><s>{formatBirr(discount.regular)}</s> · {discount.percent}% off</span>}</span>
                 <span className={`w-28 text-right text-xs font-semibold max-sm:hidden ${st === 'Available' ? 'text-text-secondary' : 'text-warning'}`}>{st === 'Out of Stock' ? 'Out of stock' : `${stock} available`}{st === 'Low Stock' ? ' · low' : ''}</span>
@@ -138,9 +139,9 @@ function ProductEditor({ sellerId, at, id, onBack }: { sellerId: SellerId; at: M
     return () => { live = false }
   }, [p.category])
 
-  const onPhotos = useCallback(async (items: { blob: Blob; src?: string }[]) => {
+  const onPhotos = useCallback(async (items: { blob?: Blob; src?: string }[]) => {
     const run = ++photoRun.current
-    const urls = await Promise.all(items.map(item => item.src ?? toThumbnail(item.blob)))
+    const urls = await Promise.all(items.map(item => item.src ?? toThumbnail(item.blob!)))
     if (run === photoRun.current) setP(prev => ({ ...prev, photos: urls }))
   }, [])
 
@@ -332,8 +333,8 @@ function ProductPreview({ p, stock }: { p: WsProduct; stock: number }) {
   return (
     <aside aria-label="Product preview" className="h-fit rounded-2xl border border-border bg-surface p-4 lg:sticky lg:top-4">
       <div className="mb-2 font-mono text-[10px] font-semibold uppercase tracking-wider text-text-muted">Buyer preview · simulated</div>
-      <div className="overflow-hidden rounded-xl bg-surface-raised">{p.photos[0] ? <img src={p.photos[0]} alt={p.name ? `Preview of ${p.name}` : 'Product photo preview'} className="aspect-square w-full object-cover" /> : <div className="flex aspect-square items-center justify-center bg-gradient-to-br from-brand-muted to-warning-bg text-xs text-text-muted">No photo yet</div>}</div>
-      {p.photos.length > 1 && <div className="mt-2 flex gap-1.5">{p.photos.slice(1).map((src, i) => <img key={i} src={src} alt="" className="h-12 w-12 rounded-lg object-cover" />)}</div>}
+      <div className="overflow-hidden rounded-xl bg-surface-raised">{p.photos[0] ? <Thumb src={p.photos[0]} label={p.name ? `Preview of ${p.name}` : 'Product photo preview'} alt={p.name ? `Preview of ${p.name}` : 'Product photo preview'} className="aspect-square w-full" /> : <div className="flex aspect-square items-center justify-center bg-gradient-to-br from-brand-muted to-warning-bg text-xs text-text-muted">No photo yet</div>}</div>
+      {p.photos.length > 1 && <div className="mt-2 flex gap-1.5">{p.photos.slice(1).map((src, i) => <Thumb key={i} src={thumbOf(src)} label={`Photo ${i + 2}`} className="h-12 w-12" />)}</div>}
       <h3 className="mt-3 font-display text-xl font-semibold">{p.name || 'Untitled Product'}</h3>
       <div className="text-sm text-text-muted">{label ?? 'No category yet'}</div>
       <div className="mt-2 text-lg font-bold">{price !== null ? `${p.variants.length && prices.length > 1 ? 'From ' : ''}${formatBirr(price)}` : 'Price not set'}</div>

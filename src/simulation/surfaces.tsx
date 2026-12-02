@@ -5,7 +5,9 @@ import { isLegacy } from '../marketplace/registry'
 import { SimulationGate, usePrototypeMode } from '../prototype-mode'
 import { Button } from '../components/ui/Button'
 import { Page, Card } from '../sections/console/kit'
-import { PhoneFrame, BottomNav, IconMap, IconTruck, IconHistory, IconUser, IconUsers, IconClipboard } from '../sections/ShellHelpers'
+import { PhoneFrame, BottomNav, IconMap, IconTruck, IconHistory, IconUser, IconUsers, IconClipboard, Pic } from '../sections/ShellHelpers'
+import { portraitUrl } from '../marketplace/assets'
+import { initials } from '../demo-data'
 import { useSim, WORLD } from './store'
 import { courierDelivery } from './courier-delivery'
 import {
@@ -144,8 +146,11 @@ function CourierAccount({ courierId, simulation }: { courierId: string; simulati
   const c = WORLD.couriers[courierId]
   return (
     <div className="p-4" data-courier-account={courierId}>
-      <h2 className="font-display text-xl font-semibold">{c.name}</h2>
-      <p className="text-xs text-text-muted">{c.handle} · {c.vehicle} · based in {c.baseCity}</p>
+      <div className="flex items-center gap-3">
+        <span className="flex h-16 w-16 flex-shrink-0 items-center justify-center rounded-2xl bg-courier-brand-muted font-display text-xl font-bold text-courier-brand" data-courier-portrait><Pic src={portraitUrl(courierId)} alt={`${c.name}, profile photo`}>{initials(c.name)}</Pic></span>
+        <div className="min-w-0"><h2 className="font-display text-xl font-semibold">{c.name}</h2>
+        <p className="text-xs text-text-muted">{c.handle} · {c.vehicle} · based in {c.baseCity}</p></div>
+      </div>
       <dl className="mt-4 grid grid-cols-[auto_1fr] gap-x-4 gap-y-2 text-sm">
         <dt className="text-text-muted">Verification</dt><dd className="font-semibold">{c.verification}</dd>
         <dt className="text-text-muted">Service cities</dt><dd>{c.cities.join(', ')}</dd>

@@ -1,6 +1,7 @@
 import type { Generated } from './notifications/buyer'
 import { createContext, useContext, useEffect, useMemo, useReducer, type Dispatch, type ReactNode } from 'react'
-import { migrateTags, tagNumber, tagsFromProducts, type Tag, type TagState } from './scene-tags'
+import { migrateTags, photoRevision, tagNumber, tagsFromProducts, visiblePins, type PinTag, type Tag, type TagState } from './scene-tags'
+import { scenePhotoRevision } from './marketplace/assets'
 import { DEFAULT_SNAPSHOT, MARKET, PRODUCTS, SELLERS, SHOPPABLE_POSTS, SURFACE_DEFAULTS, buyerVisibleSellers, sellerProductsAt, type Moment, type ProductId, type Santim, type SellerId } from './demo-data'
 import { BASE_EXTRAS } from './demo-data/base'
 import { setLiveOverlay, type AuthoredLive, type AuthoredProductLive, type AuthoredSceneLive, type ProductOverlay, type SellerOverlay } from './demo-data/live'
@@ -35,7 +36,8 @@ export interface WsProduct {
   price: string; stock: string; photos: string[]; fulfilment: Fulfilment[]; locallyMade: boolean; updated: number
 }
 /** FR-001: `id` is the tag's immutable identity (never reused); the number shown is its place in the composition (src/scene-tags.ts). */
-export interface WsHotspot extends Tag { x: number; y: number }
+/** `review`: the Seller replaced the photo after placing this hotspot, so it is not shown to Buyers until moved or confirmed (ASSET-IMPORT-03). */
+export interface WsHotspot extends Tag { x: number; y: number; review?: boolean }
 export interface WsScene {
   id: string; seller: SellerId; status: 'draft' | 'published' | 'archived'; caption: string; image: string | null; alt: string; tags: WsHotspot[]; updated: number
   /** Next tag id number to hand out (only grows). */
@@ -53,13 +55,20 @@ function migrateScene(scene: WsScene & { nextN?: number }): WsScene {
   return { ...rest, tags: migrated.tags, nextTag: migrated.next }
 }
 /** The tag composition of a seeded (dataset) Scene: the Seller's edits once made, else the dataset's tagged Products as unpositioned tags T1..Tn. */
-export const seededSceneTags = (state: Pick<WorkspaceState, 'sceneTags'>, sceneId: string): TagState => state.sceneTags?.[sceneId] ?? tagsFromProducts(SHOPPABLE_POSTS[sceneId as keyof typeof SHOPPABLE_POSTS]?.tags ?? [])
+export const seededSceneTags = (state: Pick<WorkspaceState, 'sceneTags'>, sceneId: string): TagState<PinTag> => state.sceneTags?.[sceneId] ?? tagsFromProducts(SHOPPABLE_POSTS[sceneId as keyof typeof SHOPPABLE_POSTS]?.tags ?? [])
+/** ASSET-IMPORT-03: the revision a dataset Scene's pins bind to: the Seller's replacement photo, else the supplied photograph's (null when there is none). */
+export const seededSceneRevision = (state: Pick<WorkspaceState, 'scenePhotos'>, sceneId: string): string | null => {
+  const own = state.scenePhotos?.[sceneId]
+  return own ? photoRevision(own.image) : scenePhotoRevision(sceneId)
+}
 export interface WsStory { id: string; seller: SellerId; image: string | null; alt: string; text: string; link: { kind: 'product' | 'scene'; id: string } | null; status: 'draft' | 'published' | 'withdrawn' | 'expired'; publishedAt: number | null }
 export interface WsSetup {
   storeName: string; handle: string; about: string; contactPhone: string; ownerName: string
   coverage: string[]; collection: { on: boolean; place: string }; sellerDelivery: { on: boolean; fee: string }; courier: boolean; blank: boolean
   /** COMP-003: the store's area as edited from the Companion profile; absent = the dataset's area. */
   area?: string
+  /** ASSET-IMPORT-03: absent = the supplied logo / cover photograph, null = removed, a string = the Seller's own picture (a small thumbnail or a supplied URL). */
+  logo?: string | null; cover?: string | null
 }
 /**
  * DEMO-003: what ONE Buyer keeps in this session, stored in `WorkspaceState.buyers` under `buyerKey(...)`: dataset, mode and Buyer. A field that is
@@ -97,8 +106,10 @@ export function sessionOf(state: WorkspaceState, key: string): BuyerSession {
 }
 export interface WorkspaceState {
   products: Record<string, WsProduct>; scenes: Record<string, WsScene>; stories: Record<string, WsStory>
-  /** FR-001: the Seller's tag edits on a SEEDED (dataset) Scene, by Scene id; an absent id means the dataset's own tags. Tags here are unpositioned. */
-  sceneTags: Record<string, TagState>
+  /** FR-001: the Seller's tag edits on a SEEDED (dataset) Scene, by Scene id; an absent id means the dataset's own tags. ASSET-IMPORT-03: a tag may carry a pin (x / y in 0..1, bound to the photo revision `rev`). */
+  sceneTags: Record<string, TagState<PinTag>>
+  /** ASSET-IMPORT-03: the Seller's own photo on a SEEDED Scene, replacing the supplied one (absent = the supplied photograph). */
+  scenePhotos: Record<string, { image: string; alt: string }>
   setup: Partial<Record<SellerId, WsSetup>>
   /** The Seller's approved chatbot answers once edited; absent means the DEMO_DATA answers. */
   knowledge: Partial<Record<SellerId, Knowledge[]>>
@@ -122,7 +133,8 @@ export interface WorkspaceState {
 type Action =
   | { type: 'product'; item: WsProduct } | { type: 'scene'; item: WsScene } | { type: 'story'; item: WsStory }
   | { type: 'remove'; collection: 'products' | 'scenes' | 'stories'; id: string }
-  | { type: 'scene-tags'; scene: string; tags: TagState }
+  | { type: 'scene-tags'; scene: string; tags: TagState<PinTag> }
+  | { type: 'scene-photo'; scene: string; photo: { image: string; alt: string } | null }
   | { type: 'restrict'; scene: string; reason: string | null }
   | { type: 'bot'; seller: SellerId; config: BotConfig }
   | { type: 'buyer'; key: string; update: (current: BuyerSession) => Partial<BuyerSession> }
@@ -134,7 +146,7 @@ type Action =
   | { type: 'setup'; seller: SellerId; setup: WsSetup } | { type: 'knowledge'; seller: SellerId; entries: Knowledge[] } | { type: 'clock'; hours: number } | { type: 'reset' }
 
 const KEY = datasetKey('adulis.seller-workspace.v1') // legacy keeps its key; the marketplace dataset has its own session
-const EMPTY: WorkspaceState = { products: {}, scenes: {}, stories: {}, sceneTags: {}, setup: {}, knowledge: {}, bot: {}, chats: {}, botFeedback: [], buyerCart: null, buyerSaved: null, buyerCollections: null, buyers: {}, clockHours: 0 }
+const EMPTY: WorkspaceState = { products: {}, scenes: {}, stories: {}, sceneTags: {}, scenePhotos: {}, setup: {}, knowledge: {}, bot: {}, chats: {}, botFeedback: [], buyerCart: null, buyerSaved: null, buyerCollections: null, buyers: {}, clockHours: 0 }
 
 function reducer(state: WorkspaceState, action: Action): WorkspaceState {
   switch (action.type) {
@@ -142,6 +154,7 @@ function reducer(state: WorkspaceState, action: Action): WorkspaceState {
     case 'scene': return { ...state, scenes: { ...state.scenes, [action.item.id]: action.item } }
     case 'story': return { ...state, stories: { ...state.stories, [action.item.id]: action.item } }
     case 'scene-tags': return { ...state, sceneTags: { ...state.sceneTags, [action.scene]: action.tags } }
+    case 'scene-photo': { const next = { ...state.scenePhotos }; if (action.photo) next[action.scene] = action.photo; else delete next[action.scene]; return { ...state, scenePhotos: next } }
     case 'remove': { const next = { ...state[action.collection] }; delete next[action.id]; return { ...state, [action.collection]: next } }
     case 'setup': return { ...state, setup: { ...state.setup, [action.seller]: action.setup } }
     case 'buyer': { const current = sessionOf(state, action.key); return { ...state, buyers: { ...state.buyers, [action.key]: { ...current, ...action.update(current) } } } }
@@ -231,7 +244,7 @@ export function effectiveOverlay(state: WorkspaceState): { products: Record<stri
   for (const [id, s] of Object.entries(state.setup)) {
     if (!s || s.blank) continue
     const handle = s.handle.trim()
-    sellers[id] = { name: s.storeName.trim(), handle: handle && !handle.startsWith('@') ? `@${handle}` : handle, bio: s.about.trim(), area: s.area?.trim() || undefined, collectionPlace: s.collection.on ? s.collection.place.trim() : '' }
+    sellers[id] = { name: s.storeName.trim(), handle: handle && !handle.startsWith('@') ? `@${handle}` : handle, bio: s.about.trim(), area: s.area?.trim() || undefined, collectionPlace: s.collection.on ? s.collection.place.trim() : '', logo: s.logo, cover: s.cover }
   }
   // FIX-004: published authored Products and public authored Scenes become first-class records (same shape as the seeded ones).
   const authoredProducts: Record<string, AuthoredProductLive> = {}
@@ -250,7 +263,7 @@ export function effectiveOverlay(state: WorkspaceState): { products: Record<stri
   for (const scene of Object.values(state.scenes)) {
     if (scene.status !== 'published' || sceneVisibility(scene, state, DEFAULT_SNAPSHOT) !== 'public') continue
     // The number is the tag's place in the composition, taken before any filtering, so it matches the Seller's editor exactly.
-    const spots = scene.tags.map((t, i) => ({ product: t.product, x: t.x, y: t.y, n: tagNumber(i) })).filter(t => t.product in PRODUCTS || t.product in authoredProducts)
+    const spots = scene.tags.map((t, i) => ({ product: t.product, x: t.x, y: t.y, n: tagNumber(i), review: !!t.review })).filter(t => t.product in PRODUCTS || t.product in authoredProducts)
     const ids = spots.map(t => t.product).filter((id, i, all) => all.indexOf(id) === i)
     authoredScenes[scene.id] = {
       record: { seller: scene.seller, title: scene.caption.trim() || 'Scene', tags: ids as ProductId[], hotspots: spots.length, publication: 'Published', caption: scene.caption },
@@ -258,7 +271,10 @@ export function effectiveOverlay(state: WorkspaceState): { products: Record<stri
     }
   }
   const sceneTags = Object.fromEntries(Object.entries(state.sceneTags).map(([id, s]) => [id, s.tags.map(t => t.product)]))
-  return { products, sellers, authored: { products: authoredProducts, scenes: authoredScenes, sceneTags } }
+  // ASSET-IMPORT-03: a seeded Scene's replacement photo and the pins Buyers may see (current revision only).
+  const scenePhotos = Object.fromEntries(Object.entries(state.scenePhotos).map(([id, p]) => [id, { ...p, rev: photoRevision(p.image) }]))
+  const scenePins = Object.fromEntries(Object.entries(state.sceneTags).map(([id, s]) => [id, visiblePins(s.tags, scenePhotos[id]?.rev ?? scenePhotoRevision(id))]))
+  return { products, sellers, authored: { products: authoredProducts, scenes: authoredScenes, sceneTags, scenePhotos, scenePins } }
 }
 
 /** The exact Variants a Seller listed (labels are "S / Black" in option order); null when the Product has no options or no listed rows. */

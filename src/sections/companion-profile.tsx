@@ -1,7 +1,8 @@
 import { useState } from 'react'
 import { Button } from '../components/ui/Button'
 import { BUYERS, BUYER_IDS, initials, sellerProductsAt, trustAt, type Moment, type SellerId } from '../demo-data'
-import { LIVE_SELLERS as SELLERS } from '../demo-data/live'
+import { LIVE_SELLERS as SELLERS, liveSellerLogo } from '../demo-data/live'
+import { Pic } from './ShellHelpers'
 import { buyerKey, defaultSetup, linkableProducts, readiness, sessionOf, useWorkspace } from '../seller-workspace'
 import { usePrototypeMode } from '../prototype-mode'
 import { companionActions, useCompanionSession } from '../companion-session'
@@ -64,7 +65,7 @@ export function ProfileTab({ sellerId, at, acting, onConsole, onStorefront }: { 
   return (
     <div className="p-4" data-profile-tab>
       <div className="flex items-center gap-4">
-        <span aria-hidden="true" className="flex h-16 w-16 flex-shrink-0 items-center justify-center rounded-2xl bg-brand-muted font-display text-xl font-bold text-brand-dark" data-logo-placeholder>{initials(seller.name)}</span>
+        <span aria-hidden="true" className="flex h-16 w-16 flex-shrink-0 items-center justify-center rounded-2xl bg-brand-muted font-display text-xl font-bold text-brand-dark" data-logo-placeholder><Pic src={liveSellerLogo(sellerId)}>{initials(seller.name)}</Pic></span>
         <div className="min-w-0 flex-1">
           <h2 className="font-display text-xl font-semibold" data-profile-name>{seller.name}</h2>
           <div className="text-sm text-text-secondary" data-profile-handle>{seller.handle}</div>

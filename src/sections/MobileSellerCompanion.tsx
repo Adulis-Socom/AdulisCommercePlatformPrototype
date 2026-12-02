@@ -4,6 +4,7 @@ import { Textarea, TextInput } from '../components/ui/Input'
 import { OrderTimeline, type TimelineEvent } from '../components/ui/Operational'
 import {
   PhoneFrame, BottomNav, IconAlerts, IconOrders, IconPackage, IconInbox, IconMore, IconChevronDown, IconChevronRight, IconUser, IconUsers,
+  Pic,
 } from './ShellHelpers'
 import { useStory, useStoryMoment } from '../StoryClock'
 import {
@@ -20,7 +21,7 @@ import { useWorkspace } from '../seller-workspace'
 import { LiveInbox, LiveThreadControls } from './console/LiveInbox'
 import { liveAsRecords, keyFor } from '../chatbot/thread'
 import { replyInThread } from '../chatbot/session'
-import { LIVE_PRODUCTS as PRODUCTS, LIVE_SELLERS as SELLERS } from '../demo-data/live'
+import { LIVE_PRODUCTS as PRODUCTS, LIVE_SELLERS as SELLERS, liveSellerLogo } from '../demo-data/live'
 
 import { SimulationGate, usePrototypeMode } from '../prototype-mode'
 import { ContextListbox } from './console/ContextPicker'
@@ -310,7 +311,7 @@ function CompanionHeader({ tab, sellerId, storeOpen, onSwitchSeller, onMenu }: {
   return (
     <div className="flex h-13 flex-shrink-0 items-center justify-between border-b border-border bg-surface px-4">
       <button onClick={onSwitchSeller} aria-haspopup="dialog" aria-label={`${titles[tab]} · ${seller.name}. Switch Seller`} className="flex items-center gap-2 text-left">
-        <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-brand-muted text-xs font-bold text-brand-dark">{initials(seller.name)}</div>
+        <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-brand-muted text-xs font-bold text-brand-dark"><Pic src={liveSellerLogo(sellerId)}>{initials(seller.name)}</Pic></div>
         <div><div className="font-display text-base font-semibold">{titles[tab]}</div><div className="flex items-center gap-1 text-[10px] text-text-muted">{seller.name}<IconChevronDown size={10} /></div></div>
       </button>
       <div className="flex items-center gap-2">
@@ -332,7 +333,7 @@ function SellerSwitcher({ current, onClose, onSelect }: { current: SellerId; onC
         <div className="mb-3 font-mono text-[10px] uppercase tracking-wider text-text-muted">Prototype · demo Sellers</div>
         {showcaseSellers().map(id => (
           <button key={id} autoFocus={id === current} onClick={() => onSelect(id)} aria-current={id === current ? 'true' : undefined} className={`mb-2 flex min-h-14 w-full items-center gap-3 rounded-xl border p-3 text-left ${id === current ? 'border-brand bg-brand-muted' : 'border-border'}`}>
-            <span className="flex h-10 w-10 flex-shrink-0 items-center justify-center rounded-lg bg-brand-muted text-xs font-bold text-brand-dark">{initials(SELLERS[id].name)}</span>
+            <span className="flex h-10 w-10 flex-shrink-0 items-center justify-center rounded-lg bg-brand-muted text-xs font-bold text-brand-dark"><Pic src={liveSellerLogo(id)}>{initials(SELLERS[id].name)}</Pic></span>
             <span className="min-w-0 flex-1"><span className="block text-sm font-semibold">{SELLERS[id].name}</span><span className="text-xs text-text-muted">{SELLERS[id].category} · {SELLERS[id].handle}</span></span>
             {id === current && <span className="text-xs font-semibold text-brand-text">Current</span>}
           </button>

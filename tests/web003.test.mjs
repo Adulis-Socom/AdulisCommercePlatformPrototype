@@ -42,7 +42,7 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 
     for (const id of ['DS-02-S03', 'DS-09-S01']) {
       const scene = SC[id]
       await w.openStorefront(link(id))
-      t.ck(`${id}: nothing is selected at first and the preview asks to choose`, (await list().getByRole('button', { pressed: true }).count()) === 0 && /Choose a hotspot or a product to preview it/.test(await text()))
+      t.ck(`${id}: nothing is selected at first and the preview asks to choose`, (await list().getByRole('button', { pressed: true }).count()) === 0 && /Choose a product to preview it/.test(await text())) // ASSET-IMPORT-03 (BUG-29B-1, intentional): an unpositioned Scene no longer asks for a hotspot
       const unavailable = scene.product_ids.map(pid => P[pid]).findIndex(p => p.stock === 0)
       const low = scene.product_ids.map(pid => P[pid]).findIndex(p => p.stock >= 1 && p.stock <= 3)
       for (const index of [unavailable, ...(low >= 0 ? [low] : [])]) {

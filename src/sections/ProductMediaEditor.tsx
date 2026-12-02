@@ -37,7 +37,7 @@ const BACKDROPS: { id: Backdrop; label: string; style: CSSProperties }[] = [
 
 const shown = (draft: Draft) => (draft.showing === 'edited' && draft.edited ? draft.edited : draft.original)
 
-export function ProductMediaEditor({ placeholders, onCover, saved, onPhotos }: { placeholders: number; onCover: (url: string | null) => void; saved?: string[]; onPhotos?: (photos: { blob: Blob; src?: string }[]) => void }) {
+export function ProductMediaEditor({ placeholders, onCover, saved, onPhotos }: { placeholders: number; onCover: (url: string | null) => void; saved?: string[]; onPhotos?: (photos: { blob?: Blob; src?: string }[]) => void }) {
   const nextId = useRef(placeholders)
   const [drafts, setDrafts] = useState<Draft[]>(() => Array.from({ length: placeholders }, (_, id) => ({ id, name: `Demo placeholder ${id + 1}`, showing: 'original' as const })))
   const [editingId, setEditingId] = useState<number | null>(null)
@@ -84,16 +84,18 @@ export function ProductMediaEditor({ placeholders, onCover, saved, onPhotos }: {
   useEffect(() => {
     if (!saved?.length) return
     let live = true
-    Promise.all(saved.map(async src => ({ src, blob: await (await fetch(src)).blob() }))).then(items => {
+    // ASSET-IMPORT-03: a saved photo may be a supplied photograph whose file is absent (clean checkout): it stays in the gallery, labelled, so the
+    // Seller can still remove or reorder it, and it is reported unchanged.
+    Promise.all(saved.map(async src => { const r = await fetch(src).catch(() => null); return { src, blob: r?.ok ? await r.blob() : null } })).then(items => {
       if (!live) return
-      setDrafts(list => [...list, ...items.map(({ src, blob }, index) => ({ id: nextId.current++, name: `Saved photo ${index + 1}`, saved: src, original: track(blob), showing: 'original' as const }))].slice(0, MAX_ITEMS))
+      setDrafts(list => [...list, ...items.map(({ src, blob }, index) => ({ id: nextId.current++, name: `Saved photo ${index + 1}${blob ? '' : ' (file missing)'}`, saved: src, original: blob ? track(blob) : undefined, showing: 'original' as const }))].slice(0, MAX_ITEMS))
       setSavedReady(true)
     }).catch(() => setSavedReady(true))
     return () => { live = false }
   }, [])
   useEffect(() => {
     if (!savedReady || !onPhotos) return
-    onPhotos(drafts.flatMap(draft => { const photo = shown(draft); return photo ? [{ blob: photo.blob, src: photo === draft.original ? draft.saved : undefined }] : [] }))
+    onPhotos(drafts.flatMap((draft): { blob?: Blob; src?: string }[] => { const photo = shown(draft); return photo ? [{ blob: photo.blob, src: photo === draft.original ? draft.saved : undefined }] : draft.saved ? [{ src: draft.saved }] : [] }))
   }, [drafts, savedReady])
 
   const editing = drafts.find(draft => draft.id === editingId && draft.original)

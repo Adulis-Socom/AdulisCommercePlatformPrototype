@@ -1,4 +1,5 @@
 import { useId, type ReactNode } from 'react'
+import { usePhoto } from '../ShellHelpers'
 
 /** Small presentational pieces shared by the Seller Console authoring screens (Setup, Products, Scenes, Stories). */
 
@@ -55,9 +56,11 @@ export function Notice({ tone = 'info', title, children, role }: { tone?: 'info'
   return <div role={role} className={`rounded-xl p-3 text-xs leading-relaxed ${cls}`}>{title && <div className="mb-0.5 text-sm font-semibold">{title}</div>}{children}</div>
 }
 
-export function Thumb({ src, label, className = 'h-12 w-12' }: { src?: string | null; label: string; className?: string }) {
-  return src
-    ? <img src={src} alt="" className={`${className} flex-shrink-0 rounded-lg border border-border object-cover`} />
+/** A small photo, or a labelled stand-in when there is none or the file is missing (ASSET-IMPORT-03: supplied photographs are absent on a clean checkout). */
+export function Thumb({ src, label, className = 'h-12 w-12', alt = '' }: { src?: string | null; label: string; className?: string; alt?: string }) {
+  const [shown, failed] = usePhoto(src ?? undefined)
+  return shown
+    ? <img src={shown} alt={alt} onError={failed} data-photo className={`${className} flex-shrink-0 rounded-lg border border-border object-cover`} />
     : <span role="img" aria-label={`${label}: no photo`} className={`${className} flex-shrink-0 rounded-lg bg-gradient-to-br from-brand-muted to-warning-bg`} />
 }
 

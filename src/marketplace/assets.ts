@@ -50,10 +50,12 @@ export const assetsOf = (entityId: string): readonly AssetEntry[] => ASSETS.filt
 
 const AVAILABLE = new Map<string, AssetEntry[]>()
 const SIZE = new Map<string, { width: number; height: number }>()
+const THUMB = new Map<string, string>()
 for (const a of ASSETS) {
   if (a.availability !== 'available' || !a.path || !a.thumb) continue
   AVAILABLE.set(a.entityId, [...(AVAILABLE.get(a.entityId) ?? []), a])
   for (const url of [a.path, a.thumb]) SIZE.set(url, { width: a.width ?? 0, height: a.height ?? 0 })
+  THUMB.set(a.path, a.thumb)
 }
 /** The available pictures of an entity in gallery order, optionally of one role. Always empty on the legacy dataset. */
 export const mediaOf = (entityId: string, role?: AssetRole): readonly AssetEntry[] => (isLegacy ? [] : (AVAILABLE.get(entityId) ?? []).filter(a => !role || a.role === role))
@@ -66,7 +68,6 @@ export const productPhotoUrls = (productId: string, size: 'full' | 'thumb' = 'fu
 export const scenePhotoUrl = (sceneId: string): string | undefined => url(mediaOf(sceneId, 'scene')[0])
 /** The exact revision of a Scene's photograph (null when none): ASSET-IMPORT-03 binds hotspot coordinates to it. */
 export const scenePhotoRevision = (sceneId: string): string | null => mediaOf(sceneId, 'scene')[0]?.revision ?? null
-// Seams for ASSET-IMPORT-03 (no surface reads these yet).
 export const sellerLogoUrl = (sellerId: string, size: 'full' | 'thumb' = 'thumb') => url(mediaOf(sellerId, 'logo')[0], size)
 export const sellerCoverUrl = (sellerId: string, size: 'full' | 'thumb' = 'full') => url(mediaOf(sellerId, 'cover')[0], size)
 /** A Buyer's or Courier's profile photo. */
@@ -74,6 +75,8 @@ export const portraitUrl = (personId: string, size: 'full' | 'thumb' = 'thumb') 
 export const collectionCoverUrl = (collectionId: string, size: 'full' | 'thumb' = 'full') => url(mediaOf(collectionId, 'collection-cover')[0], size)
 /** Original dimensions behind a runtime URL (for width/height attributes that reserve the photo's slot before it loads). */
 export const photoSize = (src: string | undefined) => (src ? SIZE.get(src) : undefined)
+/** The 480 px derivative of a manifest photo's full-size URL (a Seller may keep supplied photos in its own gallery); any other URL is returned as is. */
+export const thumbOf = <T extends string | undefined>(src: T): T => ((src && THUMB.get(src)) ?? src) as T
 
 /** What a surface shows in place of a picture: a label that says so, never a stock photograph. */
 export function placeholderFor(assetId: string): { label: string; filename: string; role: AssetRole | null; availability: AssetAvailability | 'unknown' } {

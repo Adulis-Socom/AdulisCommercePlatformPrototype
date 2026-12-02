@@ -19,9 +19,9 @@ import { Skeleton } from '../components/ui/Overlay'
 import { VerificationFailed } from '../components/ui/Handoff'
 import {
   PhoneFrame, BottomNav, IconHome, IconShop, IconHeart, IconOrders, IconUser,
-  IconSearch, IconChevronDown, IconChevronRight, usePhoto,
+  IconSearch, IconChevronDown, IconChevronRight, usePhoto, Pic,
 } from './ShellHelpers'
-import { photoSize } from '../marketplace/assets'
+import { photoSize, portraitUrl } from '../marketplace/assets'
 import { useStory, useStoryMoment } from '../StoryClock'
 import { useAuthoredBuyer, type AuthoredView } from './buyer-authored'
 import { NO_FILTERS, facets, searchProducts, searchScenes, searchSellers, type ProductDoc, type ProductFilters, type SceneDoc, type SellerDoc } from '../buyer-search'
@@ -44,7 +44,7 @@ import {
   type MessageRecord, type ModerationId, type Moment, type NotificationRecord, type OrderId, type OrderLine, type OrderState, type OrderTotals, type ProductId,
   type Santim, type SellerId, type ShoppablePostId, type Timestamp,
 } from '../demo-data'
-import { LIVE_POSTS as SHOPPABLE_POSTS, LIVE_PRODUCTS as PRODUCTS, LIVE_SELLERS as SELLERS, isUnpublishedSeeded, livePhoto, livePhotos, liveProductDetails, liveSceneMedia, liveScenePhoto, liveVariantRow } from '../demo-data/live'
+import { LIVE_POSTS as SHOPPABLE_POSTS, LIVE_PRODUCTS as PRODUCTS, LIVE_SELLERS as SELLERS, isUnpublishedSeeded, livePhoto, livePhotos, liveProductDetails, liveSceneMedia, liveScenePhoto, liveScenePins, liveSellerLogo, liveVariantRow } from '../demo-data/live'
 
 import { CHECKOUT_PREVIEW_NOTICE, PrototypeModeProvider, SimulationGate, usePrototypeMode } from '../prototype-mode'
 
@@ -1671,7 +1671,7 @@ function YouProfile({ at, name, area, follows, collections, purchased, onSeller,
       <Header title="You" trailing={<IconButton label="Account and settings" onClick={onMenu}>•••</IconButton>} />
       <div className="flex-1 overflow-y-auto p-5">
         <div className="flex items-center gap-4">
-          <span className="flex h-16 w-16 flex-shrink-0 items-center justify-center rounded-2xl bg-brand-muted font-display text-xl font-bold text-brand-dark">{initials(name)}</span>
+          <span className="flex h-16 w-16 flex-shrink-0 items-center justify-center rounded-2xl bg-brand-muted font-display text-xl font-bold text-brand-dark"><Pic src={portraitUrl(BUYER)} alt={`${name}, profile photo`}>{initials(name)}</Pic></span>
           <span className="min-w-0">
             <span className="block break-words font-display text-2xl font-semibold">{name}</span>
             <span className="block text-sm text-text-muted">{buyer.handle ?? buyer.phoneMasked ?? '—'}</span>
@@ -1743,7 +1743,7 @@ function FollowingList({ at, follows, onBack, onSeller, onUnfollow }: { at: Mome
               return (
                 <li key={id} className="flex items-center gap-2 rounded-xl bg-surface-raised p-2">
                   <button onClick={() => onSeller(id)} className="flex min-w-0 flex-1 items-center gap-3 text-left">
-                    <span className="flex h-11 w-11 flex-shrink-0 items-center justify-center rounded-xl bg-brand-muted font-bold text-brand-dark">{initials(seller.name)}</span>
+                    <span className="flex h-11 w-11 flex-shrink-0 items-center justify-center rounded-xl bg-brand-muted font-bold text-brand-dark"><Pic src={liveSellerLogo(id)}>{initials(seller.name)}</Pic></span>
                     <span className="min-w-0"><span className="block truncate text-sm font-semibold">{seller.name}</span><span className="block truncate text-xs text-text-muted">{seller.category} · {trustLabel(trustAt(id, at))}</span></span>
                   </button>
                   <Button size="sm" variant="secondary" aria-label={`Unfollow ${seller.name}`} onClick={() => onUnfollow(id)}>Unfollow</Button>
@@ -2053,7 +2053,7 @@ function EditProfile({ name, area, onBack, onSave, onPhone }: { name: string; ar
       <Header title="Edit Profile" onBack={leave} />
       <div className="flex-1 overflow-y-auto p-5">
         <div className="flex items-center gap-4">
-          <span aria-hidden="true" className="flex h-16 w-16 flex-shrink-0 items-center justify-center rounded-2xl bg-brand-muted font-display text-xl font-bold text-brand-dark">{initials(trimmed || name)}</span>
+          <span aria-hidden="true" className="flex h-16 w-16 flex-shrink-0 items-center justify-center rounded-2xl bg-brand-muted font-display text-xl font-bold text-brand-dark"><Pic src={portraitUrl(BUYER)}>{initials(trimmed || name)}</Pic></span>
           <span className="min-w-0"><span className="block text-sm font-semibold">Profile photo</span><span className="block text-xs leading-relaxed text-text-muted">Your initials show in place of a photo.</span></span>
         </div>
         <div className="mt-6"><TextInput label="Display name" value={draft} maxLength={40} autoComplete="name" error={error} onChange={e => { setDraft(e.target.value); setError(undefined) }} /></div>
@@ -2573,7 +2573,7 @@ function StoriesRow({ groups, seen, onOpen }: { groups: readonly SellerStoryGrou
           <div key={group.seller} role="listitem" className="flex-shrink-0">
             <button onClick={() => onOpen(group)} aria-label={`${seller.name} story${unseen ? ', new' : ''}`} className="flex w-16 flex-col items-center gap-0.5">
               <span className={`rounded-full p-[2px] ${unseen ? 'bg-gradient-to-tr from-brand to-[var(--adulis-story-ring)]' : 'bg-border-strong'}`}>
-                <span className="flex h-9 w-9 items-center justify-center rounded-full border-2 border-surface bg-brand-muted text-[11px] font-bold text-brand-dark">{initials(seller.name)}</span>
+                <span className="flex h-9 w-9 items-center justify-center rounded-full border-2 border-surface bg-brand-muted text-[11px] font-bold text-brand-dark"><Pic src={liveSellerLogo(group.seller)}>{initials(seller.name)}</Pic></span>
               </span>
               <span className="w-full truncate text-center text-[10px] text-text-secondary">{seller.name}</span>
             </button>
@@ -2603,7 +2603,7 @@ function StoryViewer({ group, at, onClose, onProduct, onPost, onAuthored }: {
         <div aria-hidden="true" className="flex gap-1 px-4 pt-3">{group.stories.map((s, i) => <span key={s.id} className={`h-0.5 flex-1 rounded-full ${i <= index ? 'bg-white' : 'bg-white/30'}`} />)}</div>
       )}
       <div className="flex flex-shrink-0 items-center gap-3 px-4 py-3">
-        <span className="flex h-9 w-9 flex-shrink-0 items-center justify-center rounded-full bg-brand-muted text-xs font-bold text-brand-dark">{initials(seller.name)}</span>
+        <span className="flex h-9 w-9 flex-shrink-0 items-center justify-center rounded-full bg-brand-muted text-xs font-bold text-brand-dark"><Pic src={liveSellerLogo(group.seller)}>{initials(seller.name)}</Pic></span>
         <div className="min-w-0 flex-1">
           <div className="truncate text-sm font-semibold">{seller.name}</div>
           <div className="text-xs text-white/70">{trustLabel(trustAt(group.seller, at))} seller · {story.hoursLeft !== undefined ? `${story.hoursLeft} h left` : formatAge(story.posted, at.at)}</div>
@@ -2655,7 +2655,7 @@ function ShoppablePostUnit({ postId, at, following, liked, saved, onExplore, onS
       {/* Buttons take their text size from their row (index.css sets `font: inherit` on buttons). */}
       <div className="flex items-center gap-2 px-3 py-1.5 text-xs">
         <button onClick={onSeller} className="flex min-w-0 flex-1 items-center gap-2 text-left">
-          <span className="flex h-8 w-8 flex-shrink-0 items-center justify-center rounded-full bg-brand-muted text-xs font-bold text-brand-dark">{initials(seller.name)}</span>
+          <span className="flex h-8 w-8 flex-shrink-0 items-center justify-center rounded-full bg-brand-muted text-xs font-bold text-brand-dark"><Pic src={liveSellerLogo(post.seller)}>{initials(seller.name)}</Pic></span>
           <span className="truncate text-sm font-semibold text-text-primary">{seller.name}</span>
           <span className="flex-shrink-0 rounded-full bg-success-bg px-2 py-0.5 text-[10px] font-semibold text-success">{trustLabel(trustAt(post.seller, at))}</span>
         </button>
@@ -2833,7 +2833,17 @@ export function SceneExplorer({ postId, at, selected, onSelect, onBack, onSeller
   const media = liveSceneMedia(postId)
   const scenePhoto = liveScenePhoto(postId)
   const [photoFailed, setPhotoFailed] = useState<string | null>(null)
-  const markers = media ? media.spots.filter(sp => post.tags.includes(sp.product as ProductId)).map(sp => ({ product: sp.product as ProductId, n: sp.n, style: { left: `${sp.x}%`, top: `${sp.y}%`, transform: 'translate(-50%, -50%)' } as const }))
+  const [loaded, setLoaded] = useState<{ src: string; ratio: number } | null>(null)
+  const photoShown = !!scenePhoto && scenePhoto !== photoFailed
+  // ASSET-IMPORT-03: hotspots sit on the photograph's own frame (rendered whole at its aspect ratio, never cropped), so normalized coordinates stay exact at
+  // every width. A dataset Scene shows only the pins its Seller placed on the CURRENT photo revision (none are invented; needs-review pins stay hidden);
+  // an authored Scene hides hotspots the Seller has not confirmed after replacing its photo.
+  const size = photoSize(scenePhoto)
+  const ratio = loaded && loaded.src === scenePhoto ? loaded.ratio : size ? size.width / size.height : 0.8
+  const pins = media ? [] : liveScenePins(postId)
+  const at100 = (x: number, y: number) => ({ left: `${x}%`, top: `${y}%`, transform: 'translate(-50%, -50%)' }) as const
+  const markers = media ? media.spots.filter(sp => !sp.review && post.tags.includes(sp.product as ProductId)).map(sp => ({ product: sp.product as ProductId, n: sp.n, style: at100(sp.x, sp.y) as CSSProperties }))
+    : pins.length ? (photoShown ? pins.filter(p => post.tags.includes(p.product as ProductId)).map(p => ({ product: p.product as ProductId, n: p.n, style: at100(p.x * 100, p.y * 100) as CSSProperties })) : [])
     : post.tags.slice(0, post.hotspots).map((product, i) => ({ product, n: i + 1, style: EXPANDED_SPOTS[i] as CSSProperties }))
   const current = selected && post.tags.includes(selected) ? selected : null
   // FR-001: a Product's number is its place in the Scene's composition. A positioned Scene shows it on the hotspot; an unpositioned dataset Scene (no coordinates, none invented) shows it in the list only.
@@ -2849,30 +2859,23 @@ export function SceneExplorer({ postId, at, selected, onSelect, onBack, onSeller
             ? <p className="flex min-w-0 items-center gap-1 text-text-muted"><span className="min-w-0 flex-shrink-[3] truncate">{post.title} ·</span><button onClick={onSeller} data-seller-link className="min-w-0 flex-shrink truncate text-left font-semibold text-brand-text underline">{seller.name} {seller.handle}</button></p>
             : <p className="truncate text-text-muted">{post.title} · {seller.name}</p>}
         </div>
-        <button onClick={onSeller} aria-label={`Seller: ${seller.name}`} className="flex h-8 w-8 flex-shrink-0 items-center justify-center rounded-full bg-brand-muted text-[11px] font-bold text-brand-dark">{initials(seller.name)}</button>
+        <button onClick={onSeller} aria-label={`Seller: ${seller.name}`} className="flex h-8 w-8 flex-shrink-0 items-center justify-center rounded-full bg-brand-muted text-[11px] font-bold text-brand-dark"><Pic src={liveSellerLogo(post.seller)}>{initials(seller.name)}</Pic></button>
         {onShare && <IconButton label="Share" onClick={onShare}><ShareIcon /></IconButton>}
         {onMore && <IconButton label="More options" onClick={onMore}>•••</IconButton>}
       </div>
       <div className="relative min-h-0 flex-[70]" style={{ background: SCENE_MEDIA }}>
-        <Placeholder label={`${seller.name} Scene: ${post.title}`} initialsOf={post.title} dark photo={scenePhoto} onFail={() => setPhotoFailed(scenePhoto ?? null)} className="absolute inset-0 h-full w-full text-6xl" />
-        {/* ASSET-IMPORT-02: a supplied photograph has no hotspot coordinates yet (none are invented), so the note no longer says "Photo pending" while it shows. */}
-        {post.positioned === false && <span role="status" className="absolute left-3 top-3 rounded-full bg-black/60 px-2.5 py-1 text-[11px] font-semibold text-white">{scenePhoto && scenePhoto !== photoFailed ? 'Tagged Products are listed below' : 'Photo pending · tagged Products are listed below'}</span>}
-        {markers.map(marker => {
-          const { product } = marker
-          const on = product === current
-          return (
-            <button
-              key={product}
-              onClick={() => onSelect(product)}
-              aria-label={PRODUCTS[product].name}
-              aria-pressed={on}
-              style={{ ...marker.style, ...ON_PHOTO }}
-              className={`absolute flex items-center justify-center rounded-full border-2 text-xs font-bold shadow-lg ${on ? 'h-11 w-11 border-brand bg-surface text-brand-text ring-4 ring-white/40' : 'h-9 w-9 border-white bg-brand text-on-brand'}`}
-            >
-              {marker.n}
-            </button>
-          )
-        })}
+        {!photoShown && <Placeholder label={`${seller.name} Scene: ${post.title}`} initialsOf={post.title} dark className="absolute inset-0 h-full w-full text-6xl" />}
+        {photoShown && (
+          <div className="absolute inset-0 flex items-center justify-center" style={{ containerType: 'size' }}>
+            <div data-scene-frame className="relative" style={{ aspectRatio: ratio, width: `min(100cqw, calc(100cqh * ${ratio}))` }}>
+              <img src={scenePhoto} alt={`${seller.name} Scene: ${post.title}`} decoding="async" {...size} onLoad={e => { const i = e.currentTarget; if (i.naturalWidth && i.naturalHeight) setLoaded({ src: scenePhoto ?? '', ratio: i.naturalWidth / i.naturalHeight }) }} onError={() => setPhotoFailed(scenePhoto ?? null)} className="block h-full w-full" />
+              {markers.map(marker => <SceneMarker key={marker.product} marker={marker} on={marker.product === current} name={PRODUCTS[marker.product].name} onSelect={onSelect} />)}
+            </div>
+          </div>
+        )}
+        {/* ASSET-IMPORT-02/03: a supplied photograph without placed pins (none are invented) says its tagged Products are listed below. */}
+        {post.positioned === false && !markers.length && <span role="status" className="absolute left-3 top-3 rounded-full bg-black/60 px-2.5 py-1 text-[11px] font-semibold text-white">{photoShown ? 'Tagged Products are listed below' : 'Photo pending · tagged Products are listed below'}</span>}
+        {!photoShown && markers.map(marker => <SceneMarker key={marker.product} marker={marker} on={marker.product === current} name={PRODUCTS[marker.product].name} onSelect={onSelect} />)}
       </div>
       {/* FR-027: Chat and Reviews together, one compact row on the photograph's lower edge, above the tagged Products. The Storefront (read-only) gives neither, so no row; the public browser Buyer is this app and keeps it (Chat asks to install). */}
       {(onChat || onReviews) && (
@@ -2884,7 +2887,7 @@ export function SceneExplorer({ postId, at, selected, onSelect, onBack, onSeller
       <div className="flex min-h-[156px] flex-[25] flex-col gap-2 border-t border-border px-3 pb-3 pt-2.5">
         {post.tags.length === 0 ? <p className="text-sm text-text-muted">No products are tagged in this Scene.</p> : (
           <>
-            <ScenePreview productId={current} at={at} onView={onView} />
+            <ScenePreview productId={current} at={at} onView={onView} spots={markers.length > 0} />
             <div role="list" aria-label="Products in this Scene" className="flex gap-2 overflow-x-auto pb-0.5 text-xs">
               {post.tags.map((id, i) => {
                 const on = id === current
@@ -2918,13 +2921,24 @@ export function SceneExplorer({ postId, at, selected, onSelect, onBack, onSeller
   )
 }
 
+/** A hotspot on Explore the Scene's photo (positioned by its caller), the same control with or without a photograph. */
+function SceneMarker({ marker, on, name, onSelect }: { marker: { product: ProductId; n: number; style: CSSProperties }; on: boolean; name: string; onSelect: (id: ProductId) => void }) {
+  return (
+    <button onClick={() => onSelect(marker.product)} aria-label={name} aria-pressed={on} data-hotspot={marker.n} style={{ ...marker.style, ...ON_PHOTO }}
+      className={`absolute flex items-center justify-center rounded-full border-2 text-xs font-bold shadow-lg ${on ? 'h-11 w-11 border-brand bg-surface text-brand-text ring-4 ring-white/40' : 'h-9 w-9 border-white bg-brand text-on-brand'}`}>
+      {marker.n}
+    </button>
+  )
+}
+
 /**
  * The selected Product's preview in Explore the Scene: its image, name, current price and availability, and View Product.
  * An unavailable Product keeps its current price, labelled "Currently unavailable", with no purchase action here or on
  * its Product Post.
  */
-function ScenePreview({ productId, at, onView }: { productId: ProductId | null; at: Moment; onView: (id: ProductId) => void }) {
-  if (!productId) return <p className="flex min-h-14 items-center rounded-xl bg-surface-raised px-3 text-xs text-text-muted">Choose a hotspot or a product to preview it.</p>
+function ScenePreview({ productId, at, onView, spots }: { productId: ProductId | null; at: Moment; onView: (id: ProductId) => void; spots: boolean }) {
+  // BUG-29B-1: a Scene with no hotspot on its photo does not ask the Buyer to choose one.
+  if (!productId) return <p className="flex min-h-14 items-center rounded-xl bg-surface-raised px-3 text-xs text-text-muted">{spots ? 'Choose a hotspot or a product to preview it.' : 'Choose a product to preview it.'}</p>
   const product = PRODUCTS[productId]
   const available = isPurchasableAt(productId, at)
   return (
@@ -3377,7 +3391,7 @@ function ProductDetail({ productId, at, withdrawn, buyingAgain, onBack, onSeller
           {row && row.price !== null && row.price !== currentPrice(productId) && <p className="mt-2 text-xs text-text-secondary">Price for this option: <span className="font-semibold text-text-primary">{formatEtb(row.price as never)}</span></p>}
 
           <button onClick={onSeller} className="mt-6 flex w-full items-center gap-3 rounded-xl bg-surface-raised p-3 text-left">
-            <span className="flex h-11 w-11 items-center justify-center rounded-xl bg-brand-muted font-bold text-brand-dark">{initials(seller.name)}</span>
+            <span className="flex h-11 w-11 items-center justify-center rounded-xl bg-brand-muted font-bold text-brand-dark"><Pic src={liveSellerLogo(PRODUCTS[productId].seller)}>{initials(seller.name)}</Pic></span>
             <span className="flex-1"><span className="block text-sm font-semibold">{seller.name}</span><span className="text-xs text-text-muted">{trustLabel(trustAt(product.seller, at))} seller · {service ? service.average : '—'} rating</span></span>
             <IconChevronRight size={16} />
           </button>
@@ -3435,7 +3449,7 @@ function SellerProfile({ sellerId, at, following, sellerReviews, tab, onTab, onF
       <div className="flex-1 overflow-y-auto">
         <div className="px-5 pt-5">
           <div className="flex items-center gap-4">
-            <div className="flex h-16 w-16 flex-shrink-0 items-center justify-center rounded-2xl bg-brand-muted font-display text-xl font-bold text-brand-dark">{initials(seller.name)}</div>
+            <div className="flex h-16 w-16 flex-shrink-0 items-center justify-center rounded-2xl bg-brand-muted font-display text-xl font-bold text-brand-dark"><Pic src={liveSellerLogo(sellerId)}>{initials(seller.name)}</Pic></div>
             <div className="min-w-0">
               <div className="font-display text-2xl font-semibold leading-tight">{seller.name}</div>
               <div className="text-sm text-text-muted">{seller.handle} · {seller.category}</div>
@@ -4476,11 +4490,11 @@ function ChatList({ at, sent, onBack, onConversation }: { at: Moment; sent: Part
         {Object.values(chats).filter(c => c.buyerId === BUYER && !threads.some(t => CONVERSATIONS[t.id].seller === c.sellerId)).map(c => {
           const seller = SELLERS[c.sellerId as SellerId].name
           const last = c.messages[c.messages.length - 1]
-          return <button key={c.key} onClick={() => onConversation(c.sellerId as SellerId)} className="flex w-full items-center gap-3 border-b border-border py-4 text-left"><span className="flex h-12 w-12 items-center justify-center rounded-xl bg-brand-muted font-bold text-brand-dark">{initials(seller)}</span><span className="min-w-0 flex-1"><span className="flex justify-between"><span className="font-semibold">{seller}</span></span><span className="block truncate text-xs text-text-secondary">{last?.text}</span></span></button>
+          return <button key={c.key} onClick={() => onConversation(c.sellerId as SellerId)} className="flex w-full items-center gap-3 border-b border-border py-4 text-left"><span className="flex h-12 w-12 items-center justify-center rounded-xl bg-brand-muted font-bold text-brand-dark"><Pic src={liveSellerLogo(c.sellerId)}>{initials(seller)}</Pic></span><span className="min-w-0 flex-1"><span className="flex justify-between"><span className="font-semibold">{seller}</span></span><span className="block truncate text-xs text-text-secondary">{last?.text}</span></span></button>
         })}
         {threads.map(({ id, last }) => {
           const seller = SELLERS[CONVERSATIONS[id].seller].name
-          return <button key={id} onClick={() => onConversation(CONVERSATIONS[id].seller)} className="flex w-full items-center gap-3 border-b border-border py-4 text-left"><span className="flex h-12 w-12 items-center justify-center rounded-xl bg-brand-muted font-bold text-brand-dark">{initials(seller)}</span><span className="min-w-0 flex-1"><span className="flex justify-between"><span className="font-semibold">{seller}</span><span className="text-[10px] text-text-muted">{formatAge(last.at, at.at)}</span></span><span className="block truncate text-xs text-text-muted">{last.text}</span></span></button>
+          return <button key={id} onClick={() => onConversation(CONVERSATIONS[id].seller)} className="flex w-full items-center gap-3 border-b border-border py-4 text-left"><span className="flex h-12 w-12 items-center justify-center rounded-xl bg-brand-muted font-bold text-brand-dark"><Pic src={liveSellerLogo(CONVERSATIONS[id].seller)}>{initials(seller)}</Pic></span><span className="min-w-0 flex-1"><span className="flex justify-between"><span className="font-semibold">{seller}</span><span className="text-[10px] text-text-muted">{formatAge(last.at, at.at)}</span></span><span className="block truncate text-xs text-text-muted">{last.text}</span></span></button>
         })}
       </div>
     </>
@@ -5155,7 +5169,7 @@ function PostRow({ postId, onClick }: { postId: ShoppablePostId; onClick: () => 
 
 function SellerRow({ sellerId, at, onClick }: { sellerId: SellerId; at: Moment; onClick: () => void }) {
   const seller = SELLERS[sellerId]
-  return <button onClick={onClick} className="flex w-full items-center gap-3 rounded-xl bg-surface-raised p-3 text-left"><span className="flex h-11 w-11 items-center justify-center rounded-xl bg-brand-muted font-bold text-brand-dark">{initials(seller.name)}</span><span className="flex-1"><span className="block text-sm font-semibold">{seller.name}</span><span className="text-xs text-text-muted">{seller.category} · {trustLabel(trustAt(sellerId, at))}</span></span><span className="text-xs font-semibold text-brand-text">View</span></button>
+  return <button onClick={onClick} className="flex w-full items-center gap-3 rounded-xl bg-surface-raised p-3 text-left"><span className="flex h-11 w-11 items-center justify-center rounded-xl bg-brand-muted font-bold text-brand-dark"><Pic src={liveSellerLogo(sellerId)}>{initials(seller.name)}</Pic></span><span className="flex-1"><span className="block text-sm font-semibold">{seller.name}</span><span className="text-xs text-text-muted">{seller.category} · {trustLabel(trustAt(sellerId, at))}</span></span><span className="text-xs font-semibold text-brand-text">View</span></button>
 }
 
 // FR-026: a card is a `button`, and a button as a grid item (or inside a grid item) shrinks to its content unless it is told to fill: the card fills its cell

@@ -55,3 +55,36 @@ export function migrateTags<T extends Tag>(raw: readonly (Omit<T, 'id'> & { id?:
 /** An unpositioned list (the dataset's tagged Products, in order) as tags T1..Tn. */
 export const tagsFromProducts = (products: readonly string[]): TagState => migrateTags(products.map(product => ({ product })))
 export const isPlaced = <T extends Tag>(t: T): t is T & Placed => typeof (t as Partial<Placed>).x === 'number' && typeof (t as Partial<Placed>).y === 'number'
+
+// ASSET-IMPORT-03: hotspot pins on a dataset Scene's photograph. `x` / `y` are normalized (0..1 of the photo's own frame, origin top left) and `rev` is
+// the exact photo revision they were placed on (the manifest's first 16 hex of SHA-256, or photoRevision() of a Seller's own photo). A pin whose
+// revision is not the current photo's "needs review": it is kept, never drawn for Buyers, until the Seller confirms or moves it. Nothing places a pin
+// except the Seller: the source data has no coordinates.
+export interface Pin { x?: number; y?: number; rev?: string }
+export type PinTag = Tag & Pin
+export type PinStatus = 'unpositioned' | 'positioned' | 'needs-review'
+export const pinStatus = (t: PinTag, rev: string | null): PinStatus => (!isPlaced(t) ? 'unpositioned' : rev && t.rev === rev ? 'positioned' : 'needs-review')
+const unit = (n: number) => Math.round(Math.min(1, Math.max(0, Number.isFinite(n) ? n : 0.5)) * 10000) / 10000
+const edit = <T extends PinTag>(s: TagState<T>, id: string, f: (t: T) => T): TagState<T> => ({ ...s, tags: s.tags.map(t => (t.id === id ? f(t) : t)) })
+/** Places (or moves) a tag's pin on the current photo revision. */
+export const placePin = <T extends PinTag>(s: TagState<T>, id: string, x: number, y: number, rev: string): TagState<T> => edit(s, id, t => ({ ...t, x: unit(x), y: unit(y), rev }))
+/** Moves a pin by a step (an unpositioned tag starts from the centre); the moved pin is bound to the current revision. */
+export const nudgePin = <T extends PinTag>(s: TagState<T>, id: string, dx: number, dy: number, rev: string): TagState<T> =>
+  edit(s, id, t => ({ ...t, x: unit((t.x ?? 0.5) + dx), y: unit((t.y ?? 0.5) + dy), rev }))
+/** Keeps a needs-review pin where it is and binds it to the current revision (the Seller checked it on the new photo). */
+export const confirmPin = <T extends PinTag>(s: TagState<T>, id: string, rev: string): TagState<T> => edit(s, id, t => (isPlaced(t) ? { ...t, rev } : t))
+/** Makes a tag unpositioned again (it stays tagged and listed). */
+export const clearPin = <T extends PinTag>(s: TagState<T>, id: string): TagState<T> => edit(s, id, ({ x: _x, y: _y, rev: _r, ...t }) => t as T)
+/** What a Buyer sees on the photo: only pins placed on the CURRENT revision, numbered by composition order (unpositioned and needs-review tags stay in the list). */
+export const visiblePins = (tags: readonly PinTag[], rev: string | null): { product: string; n: number; x: number; y: number }[] =>
+  tags.flatMap((t, i) => (pinStatus(t, rev) === 'positioned' ? [{ product: t.product, n: tagNumber(i), x: t.x!, y: t.y! }] : []))
+export const pinCoverage = (tags: readonly PinTag[], rev: string | null) => {
+  const st = tags.map(t => pinStatus(t, rev))
+  return { tags: tags.length, positioned: st.filter(s => s === 'positioned').length, review: st.filter(s => s === 'needs-review').length }
+}
+/** A 16-hex revision of a Seller's own photo (a data URL) computed in the browser without async crypto: two FNV-1a passes. Not a security hash. */
+export function photoRevision(text: string): string {
+  let a = 0x811c9dc5, b = 0x01000193 ^ text.length
+  for (let i = 0; i < text.length; i++) { const c = text.charCodeAt(i); a = Math.imul(a ^ c, 0x01000193); b = Math.imul(b ^ c, 0x01000197) }
+  return (a >>> 0).toString(16).padStart(8, '0') + (b >>> 0).toString(16).padStart(8, '0')
+}

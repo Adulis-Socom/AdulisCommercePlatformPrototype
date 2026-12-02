@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useState, type ReactNode } from 'react'
 import { AdulisLogo } from '../App'
 import { StoryProvider, useStory } from '../StoryClock'
 import { linkableProducts, productStock, sceneVisibility, stockState, useWorkspace } from '../seller-workspace'
@@ -19,7 +19,9 @@ import {
   sellerProductsAt, sellerServiceAt, shortName, buyerVisibleSellers, trustAt, trustLabel,
   type Availability, type Moment, type ProductId, type SellerId, type ShoppablePostId,
 } from '../demo-data'
-import { LIVE_POSTS as SHOPPABLE_POSTS, LIVE_PRODUCTS as PRODUCTS, LIVE_SELLERS as SELLERS, isUnpublishedSeeded } from '../demo-data/live'
+import { LIVE_POSTS as SHOPPABLE_POSTS, LIVE_PRODUCTS as PRODUCTS, LIVE_SELLERS as SELLERS, isUnpublishedSeeded, livePhoto, livePhotos, liveScenePhoto, liveSellerLogo } from '../demo-data/live'
+import { thumbOf } from '../marketplace/assets'
+import { Pic, usePhoto } from './ShellHelpers'
 
 /* ─────────────────────────────────────
    DATA — read from the canonical demo data (src/demo-data) at the story moment
@@ -52,6 +54,9 @@ interface Product {
   quality: { average: number; ratings: number } | null | undefined
   imgBg: string
   imgLabel: string
+  /** ASSET-IMPORT-03: the Product's photograph for the tile (480 px) and its detail page; the labelled background shows when the file is missing. */
+  photo?: string
+  photoFull?: string
   description?: string
   variants: { label: string; options: readonly string[] }[]
   attributes: { label: string; value: string }[]
@@ -67,6 +72,8 @@ interface ShoppablePost {
   zeroProduct: boolean
   /** No photograph yet (the marketplace dataset has none): the tile says so. */
   pending: boolean
+  /** ASSET-IMPORT-03: the Scene's photograph for the tile ("Photo pending" shows when the file is missing). */
+  photo?: string
 }
 
 interface Review {
@@ -93,7 +100,7 @@ function useStorefront() {
       id, name: p.name, price: formatEtb(currentPrice(id)), availability: p.availability, quality: productQualityAt(id, at),
       regularPrice: discount && formatEtb(p.price), discount: discount && { percent: discount.percent, ends: discount.ends && formatDate(discount.ends) },
       locallyMade: p.locallyMade,
-      imgBg: TILE_BACKGROUNDS[index % TILE_BACKGROUNDS.length], imgLabel: initials(p.name), description: p.description,
+      imgBg: TILE_BACKGROUNDS[index % TILE_BACKGROUNDS.length], imgLabel: initials(p.name), photo: livePhoto(id), photoFull: livePhotos(id)[0], description: p.description,
       // DEMO_DATA gives attributes without labels, and some variant groups without a name.
       variants: p.variants.map(group => ({ label: group.name ?? '—', options: group.options })),
       attributes: p.attributes.map(value => ({ label: '—', value })),
@@ -116,7 +123,7 @@ function useStorefront() {
   // Its public Scenes: a Scene whose tagged Products are all unavailable is Private and not shown (isBuyerVisiblePostAt).
   const seededPosts: ShoppablePost[] = sellerPostsAt(sellerId, at).filter(id => isBuyerVisiblePostAt(id, at)).map((id, index) => {
     const post = SHOPPABLE_POSTS[id]
-    return { id, imgBg: POST_BACKGROUNDS[index % POST_BACKGROUNDS.length], title: post.title, caption: post.caption, taggedProducts: [...post.tags], hasHotspot: post.hotspots > 0, zeroProduct: post.tags.length === 0, pending: !isLegacy && post.positioned === false }
+    return { id, imgBg: POST_BACKGROUNDS[index % POST_BACKGROUNDS.length], photo: thumbOf(liveScenePhoto(id)), title: post.title, caption: post.caption, taggedProducts: [...post.tags], hasHotspot: post.hotspots > 0, zeroProduct: post.tags.length === 0, pending: !isLegacy && post.positioned === false }
   })
   const posts: ShoppablePost[] = [...authoredPosts, ...seededPosts]
   // SIM-003: on the marketplace dataset the Seller's reviews are the simulation's visible ones (none in the current MVP, where the feed is not published).
@@ -443,7 +450,7 @@ function StorefrontView({ tab, setTab, navigate, onOpenAdulisApp, onHome, onShar
 }
 
 function StorefrontHeader({ onSearch, onOpenAdulisApp, onHome, onShare }: { onSearch: () => void; onOpenAdulisApp: (note?: string) => void; onHome?: () => void; onShare: () => void }) {
-  const { seller, trust, products, posts, service } = useStorefront()
+  const { sellerId, seller, trust, products, posts, service } = useStorefront()
   return (
     <div style={{ background: 'var(--color-surface)', borderBottom: '1px solid var(--color-border)', padding: '14px 18px 12px', flexShrink: 0 }}>
       {/* WEB-002 / WEB-PARITY-01: the Adulis logo opens the public browser Buyer's Home (a link on the real web; here the shell's section switch). Nothing private goes with it. */}
@@ -457,7 +464,7 @@ function StorefrontHeader({ onSearch, onOpenAdulisApp, onHome, onShare }: { onSe
       <div className="storefront-identity-row" style={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: 10 }}>
         <div className="storefront-identity" style={{ display: 'flex', gap: 12, alignItems: 'center' }}>
           <div style={{ width: 54, height: 54, borderRadius: 16, background: 'var(--color-brand-muted)', display: 'flex', alignItems: 'center', justifyContent: 'center', fontFamily: 'var(--font-display)', fontWeight: 700, fontSize: 18, color: 'var(--color-brand-text)', flexShrink: 0 }}>
-            {initials(seller.name)}
+            <Pic src={liveSellerLogo(sellerId)} alt={`${seller.name} logo`}>{initials(seller.name)}</Pic>
           </div>
           <div>
             <h1 style={{ fontFamily: 'var(--font-display)', fontWeight: 700, fontSize: 16, color: 'var(--color-text-primary)', margin: 0, lineHeight: 1.2 }}>{seller.name}</h1>
@@ -543,18 +550,27 @@ function ScenesTab({ navigate }: { navigate: (s: Screen) => void }) {
   )
 }
 
+const COVER_IMG = { position: 'absolute', inset: 0, width: '100%', height: '100%', objectFit: 'cover' } as const
+/** ASSET-IMPORT-03: a photograph covering its tile (the tile is `position: relative`); the tile's own label stays when the file is missing. */
+function TilePhoto({ src, children }: { src?: string; children?: ReactNode }) {
+  const [shown, failed] = usePhoto(src)
+  return shown ? <img src={shown} alt="" loading="lazy" decoding="async" onError={failed} data-photo style={COVER_IMG} /> : <>{children}</>
+}
+
 function SceneCard({ post, height, withCaption, onOpen }: { post: ShoppablePost; height: number; withCaption?: boolean; onOpen: () => void }) {
   const tagged = post.taggedProducts.length
+  const [photo, failed] = usePhoto(post.photo)
   return (
     <button
       onClick={onOpen}
       aria-label={`Scene: ${post.title}`}
       style={{ display: 'block', width: '100%', height, background: post.imgBg, borderRadius: 16, border: 'none', overflow: 'hidden', textAlign: 'left', cursor: 'pointer', padding: 0, position: 'relative' }}
     >
+      {photo && <img src={photo} alt="" loading="lazy" decoding="async" onError={failed} data-photo style={COVER_IMG} />}
       <span style={{ position: 'absolute', top: 10, left: 10, fontSize: 9, fontWeight: 700, letterSpacing: '0.08em', background: post.zeroProduct ? 'rgba(0,0,0,0.45)' : 'var(--color-brand)', color: post.zeroProduct ? '#fff' : 'var(--color-on-brand)', padding: '3px 8px', borderRadius: 999, textTransform: 'uppercase', fontFamily: 'var(--font-mono)' }}>
         {post.zeroProduct ? 'Scene' : `${tagged} product${tagged === 1 ? '' : 's'} tagged`}
       </span>
-      {post.pending && <span style={{ position: 'absolute', top: '45%', left: 0, right: 0, textAlign: 'center', fontSize: 10, fontWeight: 700, letterSpacing: '0.08em', textTransform: 'uppercase', color: 'rgba(255,255,255,0.8)' }}>Photo pending</span>}
+      {post.pending && !photo && <span style={{ position: 'absolute', top: '45%', left: 0, right: 0, textAlign: 'center', fontSize: 10, fontWeight: 700, letterSpacing: '0.08em', textTransform: 'uppercase', color: 'rgba(255,255,255,0.8)' }}>Photo pending</span>}
       {post.hasHotspot && (
         <span aria-hidden="true" style={{ position: 'absolute', top: '38%', right: '25%', width: 22, height: 22, background: 'rgba(255,255,255,0.9)', borderRadius: '50%', display: 'flex', alignItems: 'center', justifyContent: 'center', boxShadow: '0 2px 8px rgba(0,0,0,0.25)' }}>
           <span style={{ width: 8, height: 8, background: 'var(--color-brand)', borderRadius: '50%' }} />
@@ -584,7 +600,7 @@ function ProductsTab({ navigate }: { navigate: (s: Screen) => void }) {
         >
           {/* image */}
           <div style={{ height: 130, background: p.imgBg, display: 'flex', alignItems: 'center', justifyContent: 'center', position: 'relative' }}>
-            <span style={{ fontFamily: 'var(--font-display)', fontSize: 28, fontWeight: 700, color: 'rgba(255,255,255,0.6)' }}>{p.imgLabel}</span>
+            <TilePhoto src={p.photo}><span style={{ fontFamily: 'var(--font-display)', fontSize: 28, fontWeight: 700, color: 'rgba(255,255,255,0.6)' }}>{p.imgLabel}</span></TilePhoto>
             {p.discount && (
               <span style={{ position: 'absolute', top: 8, left: 8, fontSize: 10, fontWeight: 700, background: 'var(--color-brand)', color: 'var(--color-on-brand)', padding: '2px 7px', borderRadius: 999 }}>−{p.discount.percent}%</span>
             )}
@@ -743,7 +759,7 @@ function ProductDetailView({ product, onBack, onOpenAdulisApp, onSeller, onShare
   onShare: () => void
 }) {
   const [selectedVariants, setSelectedVariants] = useState<Record<string, string>>({})
-  const { seller, trust, reviews, fulfilment } = useStorefront()
+  const { sellerId, seller, trust, reviews, fulfilment } = useStorefront()
   // Reviews are matched to this Product by identifier.
   const productReviews = reviews.filter(review => review.products.some(p => p.id === product.id))
 
@@ -764,7 +780,7 @@ function ProductDetailView({ product, onBack, onOpenAdulisApp, onSeller, onShare
       <div style={{ flex: 1, overflowY: 'auto' }}>
         {/* product image */}
         <div style={{ height: 260, background: product.imgBg, display: 'flex', alignItems: 'center', justifyContent: 'center', position: 'relative' }}>
-          <span style={{ fontFamily: 'var(--font-display)', fontSize: 52, fontWeight: 700, color: 'rgba(255,255,255,0.4)' }}>{product.imgLabel}</span>
+          <TilePhoto src={product.photoFull ?? product.photo}><span style={{ fontFamily: 'var(--font-display)', fontSize: 52, fontWeight: 700, color: 'rgba(255,255,255,0.4)' }}>{product.imgLabel}</span></TilePhoto>
           {/* image dots */}
           <div style={{ position: 'absolute', bottom: 12, left: 0, right: 0, display: 'flex', justifyContent: 'center', gap: 5 }}>
             {[0, 1, 2].map(i => <div key={i} style={{ width: i === 0 ? 16 : 6, height: 6, borderRadius: 999, background: i === 0 ? '#fff' : 'rgba(255,255,255,0.45)' }} />)}
@@ -792,7 +808,7 @@ function ProductDetailView({ product, onBack, onOpenAdulisApp, onSeller, onShare
 
           {/* Seller trust row */}
           <button onClick={onSeller} data-seller-link aria-label={`Seller: ${seller.name}, open Storefront`} style={{ width: '100%', border: 'none', cursor: 'pointer', textAlign: 'left', display: 'flex', alignItems: 'center', gap: 8, marginTop: 12, padding: '10px 12px', background: 'var(--color-surface-raised)', borderRadius: 10 }}>
-            <div style={{ width: 30, height: 30, borderRadius: 8, background: 'var(--color-brand-muted)', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 11, fontWeight: 700, color: 'var(--color-brand-text)' }}>{initials(seller.name)}</div>
+            <div style={{ width: 30, height: 30, borderRadius: 8, background: 'var(--color-brand-muted)', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 11, fontWeight: 700, color: 'var(--color-brand-text)' }}><Pic src={liveSellerLogo(sellerId)}>{initials(seller.name)}</Pic></div>
             <div style={{ flex: 1 }}>
               <p style={{ fontSize: 12, fontWeight: 700, color: 'var(--color-text-primary)', margin: 0 }}>{seller.name}</p>
               <p style={{ fontSize: 10, color: 'var(--color-text-muted)', margin: 0 }}>{seller.handle}</p>

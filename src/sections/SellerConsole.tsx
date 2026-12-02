@@ -8,6 +8,7 @@ import { OrderTimeline, type TimelineEvent } from '../components/ui/Operational'
 import ProductAuthoring from './console/ProductAuthoring'
 import SellerSetup from './console/SellerSetup'
 import { defaultSetup, useWorkspace } from '../seller-workspace'
+import { liveSellerLogo } from '../demo-data/live'
 import { ChatbotAnswers } from './console/ChatbotLab'
 import { ChatbotTestLab } from './console/ChatbotTestLab'
 import { BotSetup } from './console/BotSetup'
@@ -179,6 +180,7 @@ export default function SellerConsole({ demoTarget }: { demoTarget?: string }) {
   // The top bar's menu button opens the navigation as a drawer: on a phone the only navigation, on a tablet the full,
   // labelled navigation beside the icon rail (index.css; spec §4).
   const drawer = useDrawer()
+  useWorkspace() // ASSET-IMPORT-03: the top bar shows the Seller's effective logo, so a Store setup edit re-renders it
   const { simulation } = usePrototypeMode() // FE-001: Orders and Claims belong to the internal simulation
   const courierDelivery = useCourierDelivery(sellerId) // COURIER-FIX-01: Courier navigation follows the Seller's effective Courier Delivery (null on legacy)
 
@@ -222,7 +224,7 @@ export default function SellerConsole({ demoTarget }: { demoTarget?: string }) {
       {drawer.open && <div className="console-drawer-backdrop" aria-hidden="true" onClick={drawer.close} />}
 
       <div className="flex flex-1 flex-col overflow-hidden">
-        <ConsoleTopBar sellerName={SELLERS[sellerId].name} sellerSelector sellerOptions={sellerOptions} selectedSeller={sellerId} onSelectSeller={switchSeller} menu={drawer.menu('Open Seller Console navigation')} />
+        <ConsoleTopBar sellerName={SELLERS[sellerId].name} sellerLogo={liveSellerLogo(sellerId)} sellerSelector sellerOptions={sellerOptions} selectedSeller={sellerId} onSelectSeller={switchSeller} menu={drawer.menu('Open Seller Console navigation')} />
         {/* Keyed by Seller: each panel starts again from the selected Seller's records. */}
         <div key={sellerId} className="seller-console-content flex-1 overflow-y-auto">
           {activeNav === 'home' && <HomePanel sellerId={sellerId} at={at} onOpenOrder={id => { setActiveNav('orders'); setSelectedOrder(id) }} onOpenOrders={() => navigate('orders')} onOpenContent={() => navigate('content')} onNavigate={navigate} />}
