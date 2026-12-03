@@ -8,7 +8,8 @@ import { BASE_EXTRAS } from './demo-data/base'
 import { setLiveOverlay, type AuthoredLive, type AuthoredProductLive, type AuthoredSceneLive, type ProductOverlay, type SellerOverlay } from './demo-data/live'
 import { findTaxonomy } from './demo-data/taxonomy'
 import { DATASET, datasetKey, isLegacy } from './marketplace/registry'
-import { OPERATIONS } from './marketplace/import'
+import { INDEX, OPERATIONS } from './marketplace/import'
+import { isCountryCode, isLocallyMade, originFromLocallyMade, type Origin } from './countries/origin'
 import { LOW_STOCK_AT } from './marketplace/alerts'
 import type { Knowledge } from './sections/console/chatbot-engine'
 import type { BotConfig } from './chatbot/config'
@@ -34,8 +35,16 @@ export interface WsProduct {
   name: string; description: string; category: string | null
   attributes: Record<string, string>; customAttributes: { name: string; value: string }[]
   options: { name: string; values: string[] }[]; variants: WsVariant[]
-  price: string; stock: string; photos: string[]; fulfilment: Fulfilment[]; locallyMade: boolean; updated: number
+  price: string; stock: string; photos: string[]; fulfilment: Fulfilment[]; updated: number
+  /** ORIGIN-01: ISO 3166-1 alpha-2 manufacturing country, null = the Seller chose Unknown origin, '' = not chosen yet (a new Product cannot be
+   *  published until it is). Absent on Products saved before ORIGIN-01: read through `wsOrigin`, which migrates `locallyMade`. */
+  manufacturingCountryCode?: string | null
+  /** Before ORIGIN-01 only (read for migration, never written). */
+  locallyMade?: boolean
 }
+/** The Product's manufacturing country: the stored code, else the earlier flag migrated (yes = the Market's country, no = unknown); '' = not chosen. */
+export const wsOrigin = (p: Pick<WsProduct, 'manufacturingCountryCode' | 'locallyMade'>): Origin | '' =>
+  p.manufacturingCountryCode !== undefined ? p.manufacturingCountryCode : originFromLocallyMade(p.locallyMade, MARKET)
 /** FR-001: `id` is the tag's immutable identity (never reused); the number shown is its place in the composition (src/scene-tags.ts). */
 /** `review`: the Seller replaced the photo after placing this hotspot, so it is not shown to Buyers until moved or confirmed (ASSET-IMPORT-03). */
 export interface WsHotspot extends Tag { x: number; y: number; review?: boolean }
@@ -70,6 +79,10 @@ export interface WsSetup {
   area?: string
   /** ASSET-IMPORT-03: absent = the supplied logo / cover photograph, null = removed, a string = the Seller's own picture (a small thumbnail or a supplied URL). */
   logo?: string | null; cover?: string | null
+  /** SELLER-INFO-01: the public business type (absent = the dataset's, or not provided). */
+  businessType?: 'COMPANY' | 'INDIVIDUAL'
+  /** SELLER-INFO-01: show the owner name on the public profile (default off: the owner name and mobile number stay private to the Seller and Adulis). */
+  showOwner?: boolean
 }
 /**
  * DEMO-003: what ONE Buyer keeps in this session, stored in `WorkspaceState.buyers` under `buyerKey(...)`: dataset, mode and Buyer. A field that is
@@ -262,7 +275,7 @@ export function effectiveOverlay(state: WorkspaceState): { products: Record<stri
     const prices = productPrices(p)
     products[p.id] = {
       published: p.status === 'published', name: p.name, description: p.description, price: prices.length ? Math.min(...prices) : null,
-      stock, availability: stockState(stock), locallyMade: p.locallyMade, photos: p.photos,
+      stock, availability: stockState(stock), manufacturingCountryCode: wsOrigin(p) || null, photos: p.photos,
       variants: p.options.length ? p.options.map(o => ({ name: o.name, options: o.values })) : undefined,
       // COMP-FIX-01: a seeded Product's exact Variant rows follow the Seller's per-row stock; a row whose price was left blank keeps the dataset price.
       rows: exactVariants(p)?.map(r => { const base = BASE_EXTRAS[p.id]?.rows?.find(b => b.label === r.label); return base && !p.variants.find(v => v.label === r.label)?.price.trim() ? { ...r, price: base.price } : r }),
@@ -273,7 +286,9 @@ export function effectiveOverlay(state: WorkspaceState): { products: Record<stri
   for (const [id, s] of Object.entries(state.setup)) {
     if (!s || s.blank) continue
     const handle = s.handle.trim()
-    sellers[id] = { name: s.storeName.trim(), handle: handle && !handle.startsWith('@') ? `@${handle}` : handle, bio: s.about.trim(), area: s.area?.trim() || undefined, collectionPlace: s.collection.on ? s.collection.place.trim() : '', logo: s.logo, cover: s.cover }
+    sellers[id] = { name: s.storeName.trim(), handle: handle && !handle.startsWith('@') ? `@${handle}` : handle, bio: s.about.trim(), area: s.area?.trim() || undefined, collectionPlace: s.collection.on ? s.collection.place.trim() : '', logo: s.logo, cover: s.cover,
+      // SELLER-INFO-01: only these two Seller-information fields become public; the owner name only by the Seller's choice, the mobile number never.
+      businessType: s.businessType, publicOwner: s.showOwner && s.ownerName.trim() ? s.ownerName.trim() : undefined }
   }
   // FIX-004: published authored Products and public authored Scenes become first-class records (same shape as the seeded ones).
   const authoredProducts: Record<string, AuthoredProductLive> = {}
@@ -282,9 +297,10 @@ export function effectiveOverlay(state: WorkspaceState): { products: Record<stri
     const prices = productPrices(p)
     if (!prices.length) continue
     const stock = productStock(p)
+    const origin = wsOrigin(p) || null
     const details = [...Object.entries(p.attributes).filter(([, v]) => v.trim()).map(([label, value]) => ({ label, value })), ...p.customAttributes.filter(a => a.name.trim() && a.value.trim()).map(a => ({ label: a.name, value: a.value }))]
     authoredProducts[p.id] = {
-      record: { seller: p.seller, name: p.name, price: Math.min(...prices) as Santim, variants: p.options.map(o => ({ name: o.name, options: o.values })), stock, availability: stockState(stock), locallyMade: p.locallyMade, description: p.description, attributes: details.map(d => `${d.label}: ${d.value}`), quality: null },
+      record: { seller: p.seller, name: p.name, price: Math.min(...prices) as Santim, variants: p.options.map(o => ({ name: o.name, options: o.values })), stock, availability: stockState(stock), locallyMade: isLocallyMade(origin, MARKET), manufacturingCountryCode: origin, description: p.description, attributes: details.map(d => `${d.label}: ${d.value}`), quality: null },
       photos: p.photos, category: p.category, rows: exactVariants(p), details,
     }
   }
@@ -384,6 +400,10 @@ export function publicationIssues(p: WsProduct): Issue[] {
     if (parseCount(v.stock) === null) issues.push({ field: `variant:${v.key}`, message: `${v.label}: enter the quantity as a whole number from 0 to ${MAX_STOCK.toLocaleString('en-US')}.` })
   })
   if (!p.seeded && p.fulfilment.length === 0) issues.push({ field: 'fulfilment', message: 'Choose at least one fulfilment method.' })
+  // ORIGIN-01 (provisional, FDS-019): a country from the list or an explicit Unknown origin; never left unanswered on a new Product.
+  const origin = wsOrigin(p)
+  if (origin === '') issues.push({ field: 'origin', message: 'Choose the country of manufacture, or Unknown origin.' })
+  else if (origin !== null && !isCountryCode(origin)) issues.push({ field: 'origin', message: 'Choose a country from the list, or Unknown origin.' })
   return issues
 }
 
@@ -462,7 +482,10 @@ export function defaultSetup(seller: SellerId): WsSetup {
   const s = SELLERS[seller]
   // Marketplace dataset: the cities the Seller's source coverage states plainly ("by arrangement" is not coverage); otherwise its own area.
   const cities = isLegacy ? [] : (s.sellerDelivery?.coverage ?? '').split(/[;,]/).map(c => c.trim()).filter(c => (COVERAGE_AREAS as readonly string[]).includes(c))
-  return { storeName: s.name, handle: s.handle, about: '', contactPhone: '', ownerName: '', coverage: cities.length ? cities : s.area ? [s.area] : [],
+  // SELLER-INFO-01: the marketplace form starts from the canonical record: the store bio, the source's registered demo owner label (fictional, "Demo owner 01")
+  // and business type. No mobile number exists in the source ("no real number"), so none is filled in. The legacy default is unchanged.
+  const src = isLegacy ? undefined : INDEX.seller.get(seller)
+  return { storeName: s.name, handle: s.handle, about: src ? s.bio ?? '' : '', contactPhone: '', ownerName: src?.owner_label ?? '', ...(s.businessType ? { businessType: s.businessType } : {}), coverage: cities.length ? cities : s.area ? [s.area] : [],
     // FR-003: the marketplace form starts from the Seller's EFFECTIVE methods (what the Buyer is offered), not from literals. The legacy default is unchanged.
     collection: { on: isLegacy || !!s.buyerCollection, place: s.buyerCollection?.place ?? s.area ?? '' }, sellerDelivery: { on: !isLegacy && !!s.sellerDelivery, fee: '' },
     // COURIER-FIX-01: the seeded Courier Delivery flag of the marketplace dataset (operations.simulation_courier_settings), so a restored sample keeps it; the live flag is SimState.courierOn.

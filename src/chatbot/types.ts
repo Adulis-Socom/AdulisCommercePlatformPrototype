@@ -56,6 +56,8 @@ export interface ProductFacts {
   /** Taxonomy attribute labels defined for this leaf (not facts: allowed fields). */
   taxonomyLabels: string[]
   attributes: { label: string; value: string }[]
+  /** ORIGIN-01: the Seller's stated country of manufacture (a country name); null or absent = unknown, which the assistant never guesses. */
+  origin?: string | null
   listedDetails: string[]
   options: { name: string; values: string[] }[]
   /** Exact Variants with their own price (santim) and stock; null when the record keeps no per-Variant data. */

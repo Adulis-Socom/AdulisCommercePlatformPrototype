@@ -13,6 +13,7 @@ import { isLegacy } from '../marketplace/registry'
 import { NotPermitted, type Acting } from './companion-team'
 import { sceneStates } from './companion-alerts'
 import { PartnershipRequests } from './seller-partnerships'
+import { sellerPublicFacts } from '../seller-profile'
 
 const LIFECYCLE_LABEL = { ACTIVE: 'Active', DRAFT: 'Draft', SUSPENDED: 'Suspended' } as const
 const LIFECYCLE_TONE = { ACTIVE: 'bg-success-bg text-success', DRAFT: 'bg-info-bg text-info', SUSPENDED: 'bg-danger-bg text-danger' } as const
@@ -75,6 +76,11 @@ export function ProfileTab({ sellerId, at, acting, onConsole, onStorefront }: { 
         </div>
       </div>
       {seller.bio && <p className="mt-3 text-sm leading-relaxed text-text-secondary" data-profile-bio>{seller.bio}</p>}
+      {/* SELLER-INFO-01: the public Seller information exactly as Buyers see it (owner name only when the Seller shows it; never a phone). */}
+      <dl data-profile-public className="mt-3 flex flex-wrap gap-x-4 gap-y-1 text-xs">
+        {sellerPublicFacts(seller).map(([label, value]) => <div key={label} className="flex gap-1"><dt className="text-text-muted">{label}</dt><dd className="font-semibold text-text-secondary">{value}</dd></div>)}
+        {!seller.publicOwner && <div className="flex gap-1"><dt className="text-text-muted">Owner name</dt><dd className="text-text-secondary">private</dd></div>}
+      </dl>
       {lifecycle !== 'ACTIVE' && <p data-lifecycle-note className="mt-3 rounded-xl bg-surface-raised p-3 text-xs leading-relaxed text-text-secondary">{lifecycle === 'DRAFT' ? 'This store is a draft: Buyers cannot see it and the Companion is read-only until it goes live.' : 'This store is suspended: it is hidden from Buyers and the Companion is read-only.'}</p>}
 
       <div className="mt-4 grid grid-cols-3 gap-2">

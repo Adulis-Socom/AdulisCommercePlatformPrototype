@@ -8,7 +8,8 @@ import { OrderTimeline, type TimelineEvent } from '../components/ui/Operational'
 import ProductAuthoring from './console/ProductAuthoring'
 import SellerSetup from './console/SellerSetup'
 import { defaultSetup, useWorkspace } from '../seller-workspace'
-import { liveSellerLogo } from '../demo-data/live'
+import { LIVE_SELLERS, liveSellerLogo } from '../demo-data/live'
+import { BUSINESS_TYPE_LABEL } from '../seller-profile'
 import { ChatbotAnswers } from './console/ChatbotLab'
 import { ChatbotTestLab } from './console/ChatbotTestLab'
 import { BotSetup } from './console/BotSetup'
@@ -1829,7 +1830,12 @@ function StoreSettingsSummary({ sellerId, at, onNavigate }: { sellerId: SellerId
   const method = (mode: string) => methods.find(m => m.mode === mode)
   const collection = method('Buyer Collection'), delivery = method('Seller Delivery'), courier = method('Courier Delivery')
   const rows: [string, string][] = [
-    ['Store name', setup.storeName || '—'], ['Handle', setup.handle || '—'], ['Market', 'Ethiopia'], ['Areas you serve', effectiveCoverage(state, sellerId)],
+    ['Store name', setup.storeName || '—'], ['Handle', setup.handle || '—'], ['About your store', LIVE_SELLERS[sellerId].bio || 'Not provided'],
+    // SELLER-INFO-01: public Seller information as Buyers see it, then the private fields only the team sees.
+    ['Business type (public)', LIVE_SELLERS[sellerId].businessType ? BUSINESS_TYPE_LABEL[LIVE_SELLERS[sellerId].businessType!] : 'Not provided'],
+    ['Owner name', `${setup.ownerName.trim() || 'Not provided'} · ${LIVE_SELLERS[sellerId].publicOwner ? 'shown publicly' : 'private'}`],
+    ['Mobile number (private)', setup.contactPhone.trim() || 'Not provided'],
+    ['Market', 'Ethiopia'], ['Areas you serve', effectiveCoverage(state, sellerId)],
     ['Fulfilment', methods.map(m => m.mode).join(', ') || 'None turned on'],
     ['Buyer Collection', collection ? [collection.place || 'Place not set', collection.hours].filter(Boolean).join(' · ') : 'Not offered'],
     ['Seller Delivery', delivery ? `${chargeText(delivery)}${delivery.coverage ? ` · ${delivery.coverage}` : ''}` : 'Not offered'],

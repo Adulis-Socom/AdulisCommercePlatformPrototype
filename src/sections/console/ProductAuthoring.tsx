@@ -3,11 +3,12 @@ import { Button } from '../../components/ui/Button'
 import { SearchInput, Textarea, TextInput } from '../../components/ui/Input'
 import { ProductMediaEditor } from '../ProductMediaEditor'
 import { useNotSaved } from '../../ToastHost'
-import { PRODUCTS, activeDiscount, fulfilmentOptionsAt, sellerProductsAt, type Moment, type ProductId, type SellerId } from '../../demo-data'
-import { LIVE_PRODUCTS, liveProductDetails } from '../../demo-data/live'
+import { CountryCombobox } from './CountryCombobox'
+import { MARKET, PRODUCTS, activeDiscount, fulfilmentOptionsAt, sellerProductsAt, type Moment, type ProductId, type SellerId } from '../../demo-data'
+import { LIVE_PRODUCTS, liveProductDetails, productOrigin } from '../../demo-data/live'
 import { productPhotoUrls, thumbOf } from '../../marketplace/assets'
 import { TAXONOMY, attributesFor, findTaxonomy, type TaxonomyAttribute } from '../../demo-data/taxonomy'
-import { LOW_STOCK_AT, MAX_VARIANTS, formatBirr, parseCount, parseMoney, productPrices, variantValues, productStock, publicationIssues, stockState, toThumbnail, useWorkspace, type Fulfilment, type WorkspaceState, type WsProduct, type WsVariant } from '../../seller-workspace'
+import { LOW_STOCK_AT, MAX_VARIANTS, formatBirr, parseCount, parseMoney, productPrices, variantValues, productStock, publicationIssues, stockState, toThumbnail, useWorkspace, wsOrigin, type Fulfilment, type WorkspaceState, type WsProduct, type WsVariant } from '../../seller-workspace'
 import { Card, Check, Notice, Page, SelectField, Thumb, focusField } from './kit'
 
 /** SC-002 / SC-003: Product authoring with drafts, category-driven attributes, options, Variants, stock and simulated publication. */
@@ -22,7 +23,7 @@ function offered(state: WorkspaceState, seller: SellerId, at: Moment): Fulfilmen
 }
 
 function blankProduct(id: string, seller: SellerId, state: WorkspaceState, at: Moment): WsProduct {
-  return { id, seller, status: 'draft', name: '', description: '', category: null, attributes: {}, customAttributes: [], options: [], variants: [], price: '', stock: '', photos: [], fulfilment: offered(state, seller, at), locallyMade: false, updated: 0 }
+  return { id, seller, status: 'draft', name: '', description: '', category: null, attributes: {}, customAttributes: [], options: [], variants: [], price: '', stock: '', photos: [], fulfilment: offered(state, seller, at), manufacturingCountryCode: '', updated: 0 }
 }
 
 export function fromSeed(id: ProductId, seller: SellerId, state: WorkspaceState, at: Moment): WsProduct {
@@ -34,7 +35,7 @@ export function fromSeed(id: ProductId, seller: SellerId, state: WorkspaceState,
   const rows = liveProductDetails(id)?.rows ?? []
   const options = rows.length ? [{ name: 'Variant', values: rows.map(r => r.label) }] : []
   const variants = rows.map(r => ({ key: JSON.stringify([r.label]), label: r.label, values: [r.label], price: '', stock: String(r.stock) }))
-  return { id, seller, seeded: true,status: seed.publication === 'Draft' ? 'draft' : 'published', name: seed.name, description: seed.description ?? '', category: liveProductDetails(id)?.category ?? null, attributes: {}, customAttributes: seed.attributes.map(a => ({ name: '', value: a })), options, variants, price: String(seed.price / 100), stock: String(seed.stock), photos: productPhotoUrls(id), fulfilment: offered(state, seller, at), locallyMade: seed.locallyMade, updated: 0 }
+  return { id, seller, seeded: true,status: seed.publication === 'Draft' ? 'draft' : 'published', name: seed.name, description: seed.description ?? '', category: liveProductDetails(id)?.category ?? null, attributes: {}, customAttributes: seed.attributes.map(a => ({ name: '', value: a })), options, variants, price: String(seed.price / 100), stock: String(seed.stock), photos: productPhotoUrls(id), fulfilment: offered(state, seller, at), manufacturingCountryCode: productOrigin(seed), updated: 0 }
 }
 
 /** How many combinations the usable options make. */
@@ -215,7 +216,8 @@ function ProductEditor({ sellerId, at, id, onBack }: { sellerId: SellerId; at: M
               {category && category.subcategories.length > 0 && <SelectField label="Type" value={taxonomy?.sub?.id ?? ''} placeholder="Choose a type" onChange={v => set({ category: v || category.id })} options={category.subcategories.map(s => ({ value: s.id, label: s.name }))} />}
             </div>
             {gapNote && <div className="mt-3"><Notice tone="warning" title="Taxonomy incomplete for this category">{gapNote}</Notice></div>}
-            <div className="mt-3"><Check label="Locally made in Ethiopia" checked={p.locallyMade} onChange={on => set({ locallyMade: on })} detail="Shown to Buyers only when you set it yourself." /></div>
+            {/* ORIGIN-01 (FR-034): the manufacturing country replaces the Ethiopia-only checkbox; Locally made is derived from it. */}
+            <div className="mt-4 max-w-md"><CountryCombobox id="pf-origin" value={wsOrigin(p)} error={err('origin')} market={MARKET} onChange={code => set({ manufacturingCountryCode: code })} /></div>
           </Card>
           <Card step="03" title="Attributes" hint="Attributes depend on the category. The submitted taxonomy does not say which are required.">
             {defs === 'loading' && <p role="status" className="text-sm text-text-muted">Loading attributes…</p>}

@@ -24,8 +24,11 @@ export interface ProductRecord {
   readonly outOfStockSince?: CalendarDate
   /** Product Quality average and rating count, as at 10:25; null when it has no ratings yet. */
   readonly quality?: { readonly average: number; readonly ratings: number } | null
-  /** Explicit approved metadata, set Product by Product; never derived (rule 2.12). */
+  /** Explicit approved metadata, set Product by Product (rule 2.12). ORIGIN-01: where a manufacturing country is recorded, this is DERIVED from it
+   *  (country = the Market's country) and kept for compatibility; read it through `isLocalProduct` (demo-data/live.ts). */
   readonly locallyMade: boolean
+  /** ORIGIN-01: ISO 3166-1 alpha-2 manufacturing country, null = unknown origin; absent (legacy records) = migrated from `locallyMade`. */
+  readonly manufacturingCountryCode?: string | null
   readonly description?: string
   readonly attributes: readonly string[]
   readonly discount?: { readonly price: Santim; readonly percent: number; readonly status: 'Active'; readonly ends?: CalendarDate }

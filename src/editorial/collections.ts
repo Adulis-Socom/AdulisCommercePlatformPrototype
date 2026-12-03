@@ -10,7 +10,7 @@ import {
   activeDiscount, buyerVisiblePostsAt, buyerVisibleProductsAt, currentPrice, etb, FOR_YOU_ORDER, hasAvailableProductAt, minutesBetween, onAdulisSince,
 } from '../demo-data/index.ts'
 import type { Moment, ProductId, SellerId, ShoppablePostId, Santim } from '../demo-data/index.ts'
-import { LIVE_POSTS, LIVE_PRODUCTS, authoredPostIds, liveProductDetails } from '../demo-data/live.ts'
+import { LIVE_POSTS, LIVE_PRODUCTS, authoredPostIds, isLocalProduct, liveProductDetails } from '../demo-data/live.ts'
 import { collectionCoverUrl } from '../marketplace/assets.ts'
 
 /** A Seller counts as new for Fresh Finds and for bounded new-Seller exploration while it joined Adulis this many days ago or fewer (the Seller's own joined date). */
@@ -25,7 +25,7 @@ export interface ProductRule {
   maxPrice?: Santim
   /** The Product has an active discount (a real field; none is ever invented). */
   discounted?: boolean
-  /** The Seller marked it locally made. */
+  /** Locally made: the Seller's stated manufacturing country is the Market's country (ORIGIN-01). */
   locallyMade?: boolean
   /** Listed by a Seller that joined Adulis NEW_SELLER_DAYS ago or fewer, or created during the demo. */
   newlyListed?: boolean
@@ -68,7 +68,7 @@ export const EDITORIAL_COLLECTIONS: readonly EditorialCollection[] = [
   { id: ADCOL(3), title: 'Holiday Discounts', blurb: 'Products with an active discount right now.', rule: 'Products with an active Seller discount at this moment, with the discounted price shown. A Product with no active discount is never in it; when none has one this collection is empty.', fields: ['Product discount (status, price, percent)', 'Product availability'], products: { discounted: true } },
   { id: ADCOL(4), title: 'Scenes Worth a Second Look', blurb: 'Scenes that tag three or more available Products.', rule: 'Eligible Scenes that currently tag three or more Products that are not out of stock. It describes the Scene, not how many people liked it.', fields: ['Scene tags', 'Product availability'], scenes: { minAvailableTags: 3 } },
   { id: ADCOL(5), title: 'The Workday Edit', blurb: 'Outfits for the office, the commute and after work.', rule: 'Hand-picked marketplace Scenes (Monday capsule, Coffee after work, Navy city edit, Smart casual Friday, Boardroom to dinner, Office commute, Muted workwear) and the Products they tag.', fields: ['Scene ids (exact references)', 'Scene tags'], products: { fromScenes: true }, scenes: { ids: [S(1, 1), S(1, 2), S(1, 6), S(2, 1), S(2, 2), S(5, 1), S(23, 1)] } },
-  { id: ADCOL(6), title: 'Made Close to Home', blurb: 'Products their Sellers mark as locally made.', rule: 'Products whose Seller marked them locally made, and the Scenes that tag them. Where a Buyer\'s area is known, Products from Sellers in the Buyer\'s own area and city come first; an unknown area changes nothing.', fields: ['Product locally made flag', 'Seller city and area', 'Buyer area (only when signed in)'], products: { locallyMade: true }, scenes: { taggingMembers: true } },
+  { id: ADCOL(6), title: 'Made Close to Home', blurb: 'Products made in the Market\'s country, as their Sellers state it.', rule: 'Products that are locally made: their Seller states the Market\'s country as the country of manufacture (an unknown origin never counts), and the Scenes that tag them. Where a Buyer\'s area is known, Products from Sellers in the Buyer\'s own area and city come first; an unknown area changes nothing.', fields: ['Product manufacturing country (= the Market\'s country)', 'Seller city and area', 'Buyer area (only when signed in)'], products: { locallyMade: true }, scenes: { taggingMembers: true } },
   { id: ADCOL(7), title: 'Under ETB 1,000', blurb: 'Available Products priced below ETB 1,000.', rule: 'Published Products that are not out of stock and whose current price (the discounted price when there is one) is below ETB 1,000, cheapest first.', fields: ['Product current price', 'Product discount', 'Product availability'], products: { maxPrice: etb('1,000.00'), inStockOnly: true }, order: 'price-asc' },
   { id: ADCOL(8), title: 'Fresh Finds', blurb: 'Products from Sellers who joined Adulis recently.', rule: `Products from Sellers that joined Adulis ${NEW_SELLER_DAYS} days ago or fewer (the Seller's joined date), and Products Sellers created during the demo. Products carry no date of their own in the marketplace data, so this uses the Seller's.`, fields: ['Seller joined date (tenure)', 'Product created (authored Products)'], products: { newlyListed: true } },
   { id: ADCOL(9), title: 'Everyday Beauty', blurb: 'Makeup and skincare.', rule: 'Products in the Makeup and Skincare categories, and the Scenes that tag them.', fields: ['Product taxonomy category'], products: { paths: ['cosmetics/makeup', 'cosmetics/skincare'] }, scenes: { taggingMembers: true } },
@@ -114,7 +114,7 @@ function matchesProduct(rule: ProductRule, id: ProductId, at: Moment): boolean {
   if (rule.nameWords) checks.push(nameHas(p.name, rule.nameWords))
   if (rule.maxPrice !== undefined) checks.push(currentPrice(id) < rule.maxPrice)
   if (rule.discounted) checks.push(activeDiscount(id) !== undefined)
-  if (rule.locallyMade) checks.push(p.locallyMade)
+  if (rule.locallyMade) checks.push(isLocalProduct(p))
   if (rule.newlyListed) checks.push(p.created !== undefined || isNewSeller(p.seller, at))
   if (rule.inStockOnly) checks.push(p.availability !== 'Out of Stock')
   return checks.length > 0 && checks.every(Boolean)

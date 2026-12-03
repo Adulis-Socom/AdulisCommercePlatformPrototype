@@ -57,7 +57,9 @@ import {
   type MessageRecord, type ModerationId, type Moment, type NotificationRecord, type OrderId, type OrderLine, type OrderState, type OrderTotals, type ProductId,
   type Santim, type SellerId, type ShoppablePostId, type Timestamp,
 } from '../demo-data'
-import { LIVE_POSTS as SHOPPABLE_POSTS, LIVE_PRODUCTS as PRODUCTS, LIVE_SELLERS as SELLERS, isUnpublishedSeeded, livePhoto, livePhotos, liveProductDetails, liveSceneMedia, liveScenePhoto, liveScenePins, liveSellerLogo, liveVariantRow } from '../demo-data/live'
+import { originLabel } from '../countries/origin'
+import { sellerPublicFacts } from '../seller-profile'
+import { LIVE_POSTS as SHOPPABLE_POSTS, LIVE_PRODUCTS as PRODUCTS, LIVE_SELLERS as SELLERS, isLocalProduct, isUnpublishedSeeded, liveOrigin, livePhoto, livePhotos, liveProductDetails, liveSceneMedia, liveScenePhoto, liveScenePins, liveSellerLogo, liveVariantRow } from '../demo-data/live'
 
 import { CHECKOUT_PREVIEW_NOTICE, PrototypeModeProvider, SimulationGate, usePrototypeMode } from '../prototype-mode'
 
@@ -2633,7 +2635,7 @@ function Home({ at, guest, signals, channel, onChannel, area, areaChosen, onArea
             : <ChannelMessage message="Sign in to see Scenes from Sellers you follow." action="Sign in / Create account" onAction={onSignInFollowing} />)}
           {products && (
             <div className="px-3 py-4">
-              <p className="mb-3 text-xs text-text-muted">{channel === 'discounts' ? 'Active discounts, the largest first.' : 'Products their Sellers mark as locally made.'}</p>
+              <p className="mb-3 text-xs text-text-muted">{channel === 'discounts' ? 'Active discounts, the largest first.' : `Products made in ${MARKET.country}, as their Sellers state it.`}</p>
               <div role="list" className="flex flex-col gap-5">
                 {products.map(id => <div key={id} role="listitem"><ProductPostCard productId={id} at={at} ends={channel === 'discounts'} onOpen={() => onProduct(id)} /></div>)}
               </div>
@@ -3587,6 +3589,8 @@ function ProductDetail({ productId, at, withdrawn, buyingAgain, onBack, onSeller
           <InfoBlock title="Description">{product.description ?? '—'}</InfoBlock>
           <InfoBlock title="Specifications">{product.attributes.join(' · ') || '—'}</InfoBlock>
           {liveProductDetails(productId)?.category && (() => { const tax = findTaxonomy(liveProductDetails(productId)!.category); return <InfoBlock title="Category">{tax?.label}{!tax?.sub?.attributes && <span role="status" className="mt-1 block text-xs text-text-muted">Details for this category are not defined yet. Ask the Seller for anything you need to know.</span>}</InfoBlock> })()}
+          {/* ORIGIN-01: the Seller's stated manufacturing country, only when known (an unknown origin is never shown as local or imported). */}
+          {liveOrigin(productId) && <InfoBlock title="Made in"><span data-product-origin={liveOrigin(productId)}>{originLabel(liveOrigin(productId))}{isLocalProduct(product) ? ' · Locally made' : ''}</span></InfoBlock>}
           <InfoBlock title="Fulfilment">{describeMethods(cartFulfilment(workspaceState, product.seller, [{ id: productId, name: product.name }], at, simulationOn).methods)}</InfoBlock>
           {/* Reviews: the Product's Product Quality and its Seller's Seller Service, kept apart; it opens both tabs. */}
           <button onClick={onReviews} className="flex w-full items-center gap-3 border-b border-border py-5 text-left">
@@ -3748,6 +3752,7 @@ function SellerAbout({ sellerId, at }: { sellerId: SellerId; at: Moment }) {
   const completed = sellerCompletedOrdersAt(sellerId, at)
   const rows: [string, string][] = [
     ['Category', seller.category],
+    ...sellerPublicFacts(seller),
     ['Based in', `${seller.area}, ${seller.city ?? MARKET.city}`],
     ...(seller.buyerCollection && offersCollection ? [['Collection point', `${seller.buyerCollection.place} · ${seller.buyerCollection.hours}`] as [string, string]] : []),
     ['Fulfilment', describeMethods(offered.methods)],
@@ -3791,7 +3796,7 @@ export function searchIndex(at: Moment) {
   const products: ProductDoc[] = buyerVisibleProductsAt(at).map(id => {
     const rec = PRODUCTS[id], own = liveProductDetails(id), tax = own?.category ? findTaxonomy(own.category)?.label : ''
     return { id, name: rec.name, description: rec.description ?? '', sellerId: rec.seller, sellerName: SELLERS[rec.seller].name, category: tax || SELLERS[rec.seller].category || '',
-      attributes: own ? [...own.details] : [], details: own ? [] : [...rec.attributes], available: isPurchasableAt(id, at), locallyMade: rec.locallyMade }
+      attributes: own ? [...own.details] : [], details: own ? [] : [...rec.attributes], available: isPurchasableAt(id, at), locallyMade: isLocalProduct(rec) }
   })
   const scenes: SceneDoc[] = buyerVisiblePostsAt(at).map(id => ({ id, title: SHOPPABLE_POSTS[id].title, caption: SHOPPABLE_POSTS[id].caption, sellerId: SHOPPABLE_POSTS[id].seller, sellerName: SELLERS[SHOPPABLE_POSTS[id].seller].name, productNames: SHOPPABLE_POSTS[id].tags.map(t => PRODUCTS[t].name) }))
   const sellers: SellerDoc[] = buyerVisibleSellers().map(id => ({ id, name: SELLERS[id].name, handle: SELLERS[id].handle, bio: SELLERS[id].bio ?? '', area: SELLERS[id].area ?? '', category: SELLERS[id].category ?? '' }))

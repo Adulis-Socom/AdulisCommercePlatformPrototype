@@ -8,19 +8,24 @@ import type { ShoppablePostId, ShoppablePostRecord } from './records/posts.ts'
 import type { SellerId, SellerRecord } from './records/sellers.ts'
 import { BASE_EXTRAS, PRODUCTS, PRODUCT_IDS, SELLERS, SHOPPABLE_POSTS, SHOPPABLE_POST_IDS } from './base.ts' // the ACTIVE dataset's base records
 import type { Availability } from './types.ts'
+import { MARKET } from './records/market.ts'
+import { isLocallyMade, originFromLocallyMade, type Origin } from '../countries/origin.ts'
 import { productPhotoUrls, scenePhotoRevision, scenePhotoUrl, sellerCoverUrl, sellerLogoUrl, thumbOf } from '../marketplace/assets.ts'
 
 export interface ProductOverlay {
   published: boolean; name: string; description: string
   /** Regular price in santim; null while no valid price is set (the seeded price then stays, never 0). */
   price: Santim | null
-  stock: number; availability: Availability; locallyMade: boolean
+  stock: number; availability: Availability
+  /** ORIGIN-01: the Seller's manufacturing country (ISO 3166-1 alpha-2), null = unknown origin. Locally made is derived from it. */
+  manufacturingCountryCode: string | null
   variants?: readonly VariantGroup[]; attributes?: readonly string[]; photos: readonly string[]
   /** COMP-FIX-01: the exact Variant rows once the Seller changed a seeded Product that has them (stock per row); absent = the dataset rows. */
   rows?: AuthoredProductLive['rows']
 }
 /** `logo` / `cover` (ASSET-IMPORT-03): absent = the supplied photograph, null = the Seller removed it, a string = the Seller's own picture. */
-export interface SellerOverlay { name?: string; handle?: string; bio?: string; area?: string; collectionPlace?: string; logo?: string | null; cover?: string | null }
+/** SELLER-INFO-01: `businessType` the public business type; `publicOwner` the owner's display name, set only while the Seller chose to show it (absent = not shown). */
+export interface SellerOverlay { name?: string; handle?: string; bio?: string; area?: string; collectionPlace?: string; logo?: string | null; cover?: string | null; businessType?: 'COMPANY' | 'INDIVIDUAL'; publicOwner?: string }
 
 /**
  * FIX-004: Products and Scenes a Seller authored are first-class records here, exactly like the seeded ones, so every Buyer surface
@@ -89,7 +94,7 @@ function liveProduct(id: ProductId): ProductRecord {
     const discount = seed.discount && { ...seed.discount, price: Math.round(price * (100 - seed.discount.percent) / 100) as Santim }
     rec = {
       ...seed, name: o.name || seed.name, description: o.description || seed.description, price, stock: o.stock, availability: o.availability,
-      locallyMade: o.locallyMade, discount, variants: o.variants ?? seed.variants, attributes: o.attributes ?? seed.attributes,
+      manufacturingCountryCode: o.manufacturingCountryCode, locallyMade: isLocallyMade(o.manufacturingCountryCode, MARKET), discount, variants: o.variants ?? seed.variants, attributes: o.attributes ?? seed.attributes,
     }
     productCache.set(id, rec)
   }
@@ -105,6 +110,7 @@ function liveSeller(id: SellerId): SellerRecord {
     rec = {
       ...seed, name: o.name || seed.name, handle: o.handle || seed.handle, bio: o.bio || seed.bio, area: o.area || seed.area,
       buyerCollection: seed.buyerCollection && o.collectionPlace ? { ...seed.buyerCollection, place: o.collectionPlace } : seed.buyerCollection,
+      businessType: o.businessType ?? seed.businessType, publicOwner: o.publicOwner,
     }
     sellerCache.set(id, rec)
   }
@@ -157,3 +163,10 @@ export function liveVariantRow(id: string, options: readonly string[]) {
 }
 /** Seeded Products the Seller returned to draft: Buyers cannot see them. */
 export const isUnpublishedSeeded = (id: ProductId) => products[id]?.published === false || PRODUCTS[id]?.publication === 'Draft'
+/** ORIGIN-01: a Product record's manufacturing country; a legacy record without one is migrated from its yes/no flag (yes = the Market's country, no = unknown). */
+export const productOrigin = (rec: Pick<ProductRecord, 'locallyMade' | 'manufacturingCountryCode'>): Origin =>
+  rec.manufacturingCountryCode !== undefined ? rec.manufacturingCountryCode : originFromLocallyMade(rec.locallyMade, MARKET)
+/** Locally made, derived: the manufacturing country equals the active Market's country. Unknown origin is never local. */
+export const isLocalProduct = (rec: Pick<ProductRecord, 'locallyMade' | 'manufacturingCountryCode'>) => isLocallyMade(productOrigin(rec), MARKET)
+/** The effective manufacturing country of a Product (the Seller's edit, else the dataset's). */
+export const liveOrigin = (id: ProductId): Origin => productOrigin(LIVE_PRODUCTS[id])

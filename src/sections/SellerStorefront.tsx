@@ -1,7 +1,9 @@
 import { useState, type ReactNode } from 'react'
 import { AdulisLogo } from '../App'
 import { StoryProvider, useStory } from '../StoryClock'
-import { linkableProducts, productStock, sceneVisibility, stockState, useWorkspace } from '../seller-workspace'
+import { linkableProducts, productStock, sceneVisibility, stockState, useWorkspace, wsOrigin } from '../seller-workspace'
+import { isLocallyMade, originLabel } from '../countries/origin'
+import { sellerPublicFacts } from '../seller-profile'
 import { describeMethods, sellerMethods } from '../fulfilment'
 import { usePrototypeMode } from '../prototype-mode'
 import { isLegacy } from '../marketplace/registry'
@@ -19,7 +21,7 @@ import {
   sellerProductsAt, sellerServiceAt, shortName, buyerVisibleSellers, trustAt, trustLabel,
   type Availability, type Moment, type ProductId, type SellerId, type ShoppablePostId,
 } from '../demo-data'
-import { LIVE_POSTS as SHOPPABLE_POSTS, LIVE_PRODUCTS as PRODUCTS, LIVE_SELLERS as SELLERS, isUnpublishedSeeded, livePhoto, livePhotos, liveScenePhoto, liveSellerLogo } from '../demo-data/live'
+import { LIVE_POSTS as SHOPPABLE_POSTS, LIVE_PRODUCTS as PRODUCTS, LIVE_SELLERS as SELLERS, isLocalProduct, isUnpublishedSeeded, productOrigin, livePhoto, livePhotos, liveScenePhoto, liveSellerLogo } from '../demo-data/live'
 import { thumbOf } from '../marketplace/assets'
 import { Pic, usePhoto } from './ShellHelpers'
 
@@ -50,6 +52,8 @@ interface Product {
   regularPrice?: string
   discount?: { percent: number; ends?: string }
   locallyMade: boolean
+  /** ORIGIN-01: ISO manufacturing country, null = unknown (not shown). */
+  origin: string | null
   availability: Availability
   quality: { average: number; ratings: number } | null | undefined
   imgBg: string
@@ -99,7 +103,7 @@ function useStorefront() {
     return {
       id, name: p.name, price: formatEtb(currentPrice(id)), availability: p.availability, quality: productQualityAt(id, at),
       regularPrice: discount && formatEtb(p.price), discount: discount && { percent: discount.percent, ends: discount.ends && formatDate(discount.ends) },
-      locallyMade: p.locallyMade,
+      locallyMade: isLocalProduct(p), origin: productOrigin(p),
       imgBg: TILE_BACKGROUNDS[index % TILE_BACKGROUNDS.length], imgLabel: initials(p.name), photo: livePhoto(id), photoFull: livePhotos(id)[0], description: p.description,
       // DEMO_DATA gives attributes without labels, and some variant groups without a name.
       variants: p.variants.map(group => ({ label: group.name ?? '—', options: group.options })),
@@ -109,7 +113,7 @@ function useStorefront() {
   // SF-001: Products and Scenes this Seller authored in the Seller Console. The photo is the tile's background image.
   const cover = (src: string | undefined, fallback: string) => (src ? `url("${src}") center / cover no-repeat` : fallback)
   const authoredProducts: Product[] = Object.values(workspace.products).filter(p => !p.seeded && p.status === 'published' && p.seller === sellerId).map((p, index) => ({
-    id: p.id as ProductId, name: p.name, price: priceLabel(p), availability: stockState(productStock(p)), quality: null, locallyMade: p.locallyMade,
+    id: p.id as ProductId, name: p.name, price: priceLabel(p), availability: stockState(productStock(p)), quality: null, locallyMade: isLocallyMade(wsOrigin(p) || null, MARKET), origin: wsOrigin(p) || null,
     imgBg: cover(p.photos[0], TILE_BACKGROUNDS[index % TILE_BACKGROUNDS.length]), imgLabel: p.photos[0] ? '' : initials(p.name), description: p.description,
     variants: p.options.map(o => ({ label: o.name, options: o.values })),
     attributes: [...(taxonomyOf(p) ? [{ label: 'Category', value: taxonomyOf(p)!.label }] : []), ...Object.entries(p.attributes).filter(([, v]) => v).map(([label, value]) => ({ label, value })), ...p.customAttributes.filter(a => a.value).map(a => ({ label: a.name || '—', value: a.value }))],
@@ -711,6 +715,7 @@ function AboutTab({ onOpenAdulisApp }: { onOpenAdulisApp: () => void }) {
       {/* Info rows */}
       {[
         { label: 'Category', value: seller.category },
+        ...sellerPublicFacts(seller).map(([label, value]) => ({ label, value })),
         { label: 'Based in', value: location },
         ...(collectionPoint ? [{ label: 'Collection point', value: collectionPoint }] : []),
         { label: 'Fulfilment', value: fulfilment },
@@ -855,7 +860,13 @@ function ProductDetailView({ product, onBack, onOpenAdulisApp, onSeller, onShare
         {/* attributes */}
         <div style={{ padding: '14px 16px 0' }}>
           <p style={{ fontSize: 11, fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.06em', color: 'var(--color-text-muted)', fontFamily: 'var(--font-mono)', margin: '0 0 8px' }}>Details</p>
-          {/* Explicit Locally made metadata only (rule 2.12). */}
+          {/* ORIGIN-01: the Seller's stated manufacturing country when known; Locally made is derived from it (rule 2.12). */}
+          {product.origin && (
+            <div data-product-origin={product.origin} style={{ display: 'flex', justifyContent: 'space-between', padding: '7px 0', borderBottom: '1px solid var(--color-border)' }}>
+              <span style={{ fontSize: 12, color: 'var(--color-text-muted)' }}>Made in</span>
+              <span style={{ fontSize: 12, color: 'var(--color-text-secondary)', textAlign: 'right', maxWidth: '60%' }}>{originLabel(product.origin)}</span>
+            </div>
+          )}
           {product.locallyMade && (
             <div style={{ display: 'flex', justifyContent: 'space-between', padding: '7px 0', borderBottom: '1px solid var(--color-border)' }}>
               <span style={{ fontSize: 12, color: 'var(--color-text-muted)' }}>Locally made</span>

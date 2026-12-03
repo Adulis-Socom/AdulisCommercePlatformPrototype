@@ -13,7 +13,7 @@ import {
   SHOPPABLE_POSTS as SEEDED_POSTS, SHOPPABLE_POST_IDS, STAFF,
 } from './base.ts' // the ACTIVE dataset's base records (DEMO-001): legacy = the seeded records untouched
 import type { SellerId, StaffId } from './records/sellers.ts'
-import { LIVE_PRODUCTS, LIVE_POSTS, LIVE_POST_IDS, LIVE_PRODUCT_IDS, authoredPostIds, isUnpublishedSeeded, liveVariantRow } from './live.ts'
+import { LIVE_PRODUCTS, LIVE_POSTS, LIVE_POST_IDS, LIVE_PRODUCT_IDS, authoredPostIds, isLocalProduct, isUnpublishedSeeded, liveVariantRow } from './live.ts'
 import type { ProductId, ProductRecord } from './records/products.ts'
 const SHOPPABLE_POSTS = LIVE_POSTS // authored Scenes are first-class (FIX-004)
 import type { ShoppablePostId } from './records/posts.ts'
@@ -281,9 +281,9 @@ export function discountsAt(at: Moment = DEFAULT_SNAPSHOT): ProductId[] {
     .sort((a, b) => (activeDiscount(b)?.percent ?? 0) - (activeDiscount(a)?.percent ?? 0) || saving(b) - saving(a))
 }
 
-/** Locally Made (rules 2.12–2.13): Buyer-visible marked Products, the available ones in ID order, then those out of stock. */
+/** Locally Made (rules 2.12–2.13): Buyer-visible Products whose manufacturing country is the Market's (ORIGIN-01; unknown origin never), the available ones in ID order, then those out of stock. */
 export function locallyMadeAt(at: Moment = DEFAULT_SNAPSHOT): ProductId[] {
-  const marked = byId(buyerVisibleProductsAt(at).filter(id => LIVE_PRODUCTS[id].locallyMade))
+  const marked = byId(buyerVisibleProductsAt(at).filter(id => isLocalProduct(LIVE_PRODUCTS[id])))
   return [...marked.filter(id => LIVE_PRODUCTS[id].availability !== 'Out of Stock'), ...marked.filter(id => LIVE_PRODUCTS[id].availability === 'Out of Stock')]
 }
 

@@ -35,6 +35,10 @@ export interface SellerRecord {
   readonly paymentProvider?: { readonly status: 'Ready'; readonly confirmed?: CalendarDate }
   /** Marketplace dataset only (absent = ACTIVE): a DRAFT or SUSPENDED Seller is publicly hidden but stays inspectable in Seller and Operator surfaces. */
   readonly lifecycle?: 'ACTIVE' | 'DRAFT' | 'SUSPENDED'
+  /** SELLER-INFO-01 (marketplace dataset): the public business type, from the source `seller_type`. Absent = not provided. */
+  readonly businessType?: 'COMPANY' | 'INDIVIDUAL'
+  /** SELLER-INFO-01: the owner's display name, present ONLY when the Seller chose in Store setup to show it publicly. Never a phone or contact. */
+  readonly publicOwner?: string
 }
 
 const SELLER_RECORDS = {

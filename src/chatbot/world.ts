@@ -1,11 +1,12 @@
 // The engine's view of the shared EFFECTIVE data (BOT-003, FIX-001): seeded DEMO_DATA with the Seller's overrides applied, authored Products
 // and Scenes, the Seller's Store setup and the chatbot configuration. Nothing is copied or re-entered; every call reads current state.
-import { LIVE_POSTS, LIVE_PRODUCTS, LIVE_SELLERS, liveProductDetails } from '../demo-data/live'
+import { LIVE_POSTS, LIVE_PRODUCTS, LIVE_SELLERS, liveProductDetails, productOrigin } from '../demo-data/live'
+import { countryName } from '../countries/origin'
 import {
   CHATBOTS, DEFAULT_SNAPSHOT, MARKET, PRODUCTS, SHOPPABLE_POSTS, buyerVisibleProductsAt, currentPrice, isBuyerVisiblePostAt,
   sellerPostsAt, type Moment, type ProductId, type SellerId, type ShoppablePostId,
 } from '../demo-data'
-import { COVERAGE_AREAS, exactVariants, linkableProducts, parseMoney, productPrices, productStock, sceneVisibility, type WorkspaceState } from '../seller-workspace'
+import { COVERAGE_AREAS, exactVariants, linkableProducts, parseMoney, productPrices, productStock, sceneVisibility, wsOrigin, type WorkspaceState } from '../seller-workspace'
 import { cartFulfilment, sellerMethods } from '../fulfilment'
 import { blankBotConfig, type BotConfig } from './config'
 import type { LeafLabels } from './taxonomy-labels'
@@ -54,12 +55,15 @@ export function productFacts(state: WorkspaceState, labels: LeafLabels | null, a
   const baseRows = seeded ? liveProductDetails(id)?.rows : undefined
   const price = rec ? currentPrice(id as ProductId) : prices.length ? Math.min(...prices) : own ? parseMoney(own.price) : null
   const tax = own?.category ? (labels?.[own.category] ?? []) : []
+  // ORIGIN-01: the canonical manufacturing country (the Seller's edit, else the record's); unknown stays null.
+  const originCode = own ? wsOrigin(own) || null : rec ? productOrigin(rec) : null
   const options = own && own.options.length ? own.options.map(o => ({ name: o.name, values: [...o.values] })) : (rec?.variants ?? []).map(v => ({ name: v.name ?? 'Option', values: [...v.options] }))
   return {
     id, sellerId, name: rec?.name ?? own!.name, description: rec?.description ?? own?.description ?? '',
     // A marketplace Product the Seller has not edited carries its taxonomy id and exact Variant rows from the dataset (liveProductDetails); legacy seeded Products have none.
     categoryId: own?.category ?? (seeded ? liveProductDetails(id)?.category : null) ?? null, categoryPath: own?.category ?? (seeded ? liveProductDetails(id)?.category : null) ?? '', taxonomyLabels: tax,
     attributes: own ? [...Object.entries(own.attributes).filter(([, v]) => v.trim()).map(([label, value]) => ({ label, value })), ...own.customAttributes.filter(a => a.name.trim() && a.value.trim()).map(a => ({ label: a.name, value: a.value }))] : [],
+    origin: originCode ? countryName(originCode) ?? null : null,
     listedDetails: !seeded ? [] : own ? own.customAttributes.filter(a => !a.name.trim() && a.value.trim()).map(a => a.value) : [...(rec?.attributes ?? [])], options, variants: own ? variantRows(own) : baseRows ? [...baseRows] : null,
     price: price !== null && Number.isFinite(price) ? price : null, regularPrice: seeded && rec ? rec.price : null,
     stock: rec ? rec.stock : own ? productStock(own) : 0,

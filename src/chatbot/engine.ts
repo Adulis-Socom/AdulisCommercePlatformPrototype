@@ -424,6 +424,8 @@ export function respond(input: BotInput, state: ChatState, world: World): BotRes
       return say(id, { attribute_label: label, attribute_value: value, product_or_variant: useName ? prod.name : 'this item', product: prod.name }, { kind: 'answer', intent: intent!, dialogue: dlg('C-10'), reason: 'ATTRIBUTE_LISTED' })
     }
     function answerAttribute(question: string, pr: ProductFacts) {
+      // ORIGIN-01: the Product record's country of manufacture answers "where is it made"; an unknown origin falls through (never guessed).
+      if (pr.origin && /\b(made in|where\b.{0,30}\bmade|manufactur\w*|(which|what) country|country of (origin|manufacture))\b/i.test(question)) return attrAnswer('Country of manufacture', pr.origin)
       const candidates = [...new Set([...pr.attributes.map(a => a.label), ...pr.taxonomyLabels])]
       const label = pickLabel(question, candidates, pr.categoryId)
       run.trace.push(`attribute label: ${label ?? 'none matched'}`)

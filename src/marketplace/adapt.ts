@@ -12,6 +12,8 @@ import type { SellerStory } from '../demo-data/stories.ts'
 import type { ConversationRecord, MessageContext, MessageRecord } from '../demo-data/records/conversations.ts'
 import { CATALOGUE, INDEX, OPERATIONS } from './import.ts'
 import { rankNearby } from './geography.ts'
+import { MARKET } from '../demo-data/records/market.ts'
+import { isLocallyMade, originFromLocallyMade, type Origin } from '../countries/origin.ts'
 import type { SrcProduct, SrcScene, SrcSeller } from './types.ts'
 
 const santim = (etb: number) => etb * 100
@@ -39,6 +41,7 @@ function sellerRecord(s: SrcSeller): SellerRecord {
     ...(delivers && fees.length === 1 ? { sellerDelivery: { charge: santim(fees[0]), coverage: s.coverage } } : {}),
     // No `totals`: completed Orders and Seller Service ratings are internal-simulation history (seller_reputation), never shown as an MVP rating; they arrive with the Reviews work order.
     lifecycle: s.lifecycle,
+    ...(s.seller_type === 'COMPANY' || s.seller_type === 'INDIVIDUAL' ? { businessType: s.seller_type } : {}),
   }
 }
 
@@ -49,6 +52,15 @@ function taxonomyId(p: SrcProduct): string | null {
   if (!category) return null
   if (!p.subcategory) return category.id
   return category.subcategories.find(s => s.name === p.subcategory)?.id ?? category.id
+}
+
+/**
+ * ORIGIN-01: the source's `locally_made` flag as a manufacturing country. "Yes" = made in the country of the Seller's Market (the Market record's
+ * code, matched by the Market name the source gives; an unmatched Market stays unknown); "No" says nothing about where, so it is unknown.
+ */
+export function productOrigin(p: Pick<SrcProduct, 'seller_id' | 'locally_made'>): Origin {
+  const market = INDEX.seller.get(p.seller_id)?.market
+  return originFromLocallyMade(p.locally_made === 'Yes', market === MARKET.country ? MARKET : null)
 }
 
 export interface ProductExtras {
@@ -63,10 +75,11 @@ function productRecord(p: SrcProduct): { record: ProductRecord; extras: ProductE
   const variants: VariantGroup[] = vs.length ? [{ name: 'Variant', options: vs.map(v => v.variant_label) }] : []
   const regular = vs.length ? Math.min(...vs.map(v => v.regular_etb)) : p.regular_etb
   const current = vs.length ? Math.min(...vs.map(v => v.current_etb)) : p.current_etb
+  const origin = productOrigin(p)
   const record: ProductRecord = {
     seller: p.seller_id as ProductRecord['seller'], name: p.name, price: santim(regular), variants, stock: p.stock, availability: availabilityOf(p.stock),
     // Source ratings are internal-simulation history, never a genuine MVP rating: none is shown here.
-    quality: null, locallyMade: p.locally_made === 'Yes', attributes: [], publication: p.publication === 'PUBLISHED' ? 'Published' : 'Draft',
+    quality: null, locallyMade: isLocallyMade(origin, MARKET), manufacturingCountryCode: origin, attributes: [], publication: p.publication === 'PUBLISHED' ? 'Published' : 'Draft',
     ...(p.discount_pct > 0 ? { discount: { price: santim(current), percent: p.discount_pct, status: 'Active' as const } } : {}),
   }
   const rows = vs.length ? vs.map(v => ({ values: { Variant: v.variant_label }, label: v.variant_label, price: santim(v.current_etb), stock: v.stock })) : null

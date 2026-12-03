@@ -4,14 +4,35 @@ import { Button } from '../../components/ui/Button'
 import { Textarea, TextInput } from '../../components/ui/Input'
 import { SELLERS, type Moment, type SellerId } from '../../demo-data'
 import { COVERAGE_AREAS, blankSetup, defaultSetup, linkableProducts, readiness, toThumbnail, useWorkspace, type WsSetup } from '../../seller-workspace'
-import { Card, Check, Notice, Page, Thumb } from './kit'
+import { Card, Check, Notice, Page, SelectField, Thumb } from './kit'
 import { sellerCoverUrl, sellerLogoUrl } from '../../marketplace/assets'
 import { ownerOf, useCourierDelivery } from '../../simulation/store'
+import { usePrototypeMode } from '../../prototype-mode'
+import { LIVE_SELLERS } from '../../demo-data/live'
+import { teamOf } from '../../marketplace/seller-ops'
+import { PERMISSION, decide, type Decision } from '../../marketplace/permissions'
+import { INDEX } from '../../marketplace/import'
+import { isLegacy } from '../../marketplace/registry'
+import { BUSINESS_TYPE_LABEL, sellerPublicFacts } from '../../seller-profile'
+
+/**
+ * SELLER-INFO-01: may the Console (which acts as the Seller's Owner) change the store profile? The same gates as every team action (marketplace/permissions
+ * `decide`): the Owner's membership, seller.store:profile_update and the Seller's EFFECTIVE lifecycle (a DRAFT or SUSPENDED Seller is read-only). Legacy: allowed.
+ */
+export function profileDecision(sellerId: SellerId, simulation: boolean): Decision {
+  const team = teamOf(sellerId)
+  const owner = team?.members.find(m => m.owner)
+  if (!team || !owner) return { allowed: true }
+  return decide({ id: owner.id, sellerId, roles: ['OWNER'], status: owner.status }, PERMISSION.updateProfile, { sellerId, lifecycle: LIVE_SELLERS[sellerId].lifecycle ?? team.lifecycle, surface: 'CONSOLE', mode: simulation ? 'INTERNAL_SIMULATION' : 'MVP' })
+}
 
 /** SC-001: Seller onboarding and readiness. Store profile, Seller information, service coverage, fulfilment, catalogue readiness. */
 export default function SellerSetup({ sellerId, at, onNavigate }: { sellerId: SellerId; at: Moment; onNavigate: (key: 'products') => void }) {
   const { state, dispatch } = useWorkspace()
   const notSaved = useNotSaved('workspace') // STAB-003
+  const { simulation } = usePrototypeMode()
+  const permitted = profileDecision(sellerId, simulation)
+  const source = isLegacy ? undefined : INDEX.seller.get(sellerId)
   // COURIER-FIX-01: Courier Delivery is read from, and written to, the shared simulation state (the one flag courierDelivery() decides on); null on legacy.
   const cd = useCourierDelivery(sellerId)
   const stored = state.setup[sellerId] ?? defaultSetup(sellerId)
@@ -34,6 +55,7 @@ export default function SellerSetup({ sellerId, at, onNavigate }: { sellerId: Se
   const done = savedItems.filter(i => i.done).length
 
   const save = () => {
+    if (!permitted.allowed) { setBanner(`Not saved: ${permitted.message}`); return }
     setAttempted(true)
     const sync = syncCourier(form.courier)
     dispatch({ type: 'setup', seller: sellerId, setup: { ...form, courier: sync.courier, blank: false } }, 'Store setup saved.')
@@ -48,7 +70,8 @@ export default function SellerSetup({ sellerId, at, onNavigate }: { sellerId: Se
   return (
     <Page title="Store setup" subtitle={`${SELLERS[sellerId].name} · Market: Ethiopia. Finish these steps before your storefront and Stories can be published.`}
       actions={<><Button variant="tertiary" onClick={() => reset(blankSetup(), 'Started from a blank store (demonstration).')}>Start from a blank store</Button><Button variant="tertiary" onClick={() => reset(defaultSetup(sellerId), 'Restored the sample details.')}>Use sample details</Button></>}>
-      {banner && <div className="mb-4"><Notice tone="success" role="status">{banner}</Notice></div>}
+      {!permitted.allowed && <div className="mb-4" data-setup-read-only={permitted.code}><Notice tone="warning" role="status" title="Read-only">{permitted.message} Nothing here can be saved until that changes.</Notice></div>}
+      {banner && <div className="mb-4"><Notice tone={banner.startsWith('Not saved') ? 'warning' : 'success'} role="status">{banner}</Notice></div>}
       <section aria-label="Readiness" className="mb-6 rounded-2xl border border-brand/20 bg-brand-muted p-5">
         <div className="flex items-center justify-between gap-4">
           <div><div className="text-xs font-semibold uppercase tracking-wider text-brand-dark">Publication readiness</div><div className="mt-1 font-display text-2xl font-semibold">{done} of {savedItems.length} steps complete</div><p className="mt-1 text-xs text-text-secondary">{ready ? 'Everything required is in place. Your storefront can be published (simulated).' : 'Based on your saved details. Fix the steps below, then save.'}</p></div>
@@ -76,13 +99,20 @@ export default function SellerSetup({ sellerId, at, onNavigate }: { sellerId: Se
             <div className="col-span-2 max-sm:col-span-1"><Textarea label="About your store" value={form.about} onChange={e => set({ about: e.target.value })} rows={3} maxLength={400} hint={`${form.about.length} / 400. At least 20 characters.`} /></div>
             <StoreMedia label="Logo" value={form.logo} supplied={sellerLogoUrl(sellerId)} maxSide={320} thumb="h-16 w-16" onChange={logo => set({ logo })} />
             <StoreMedia label="Cover" value={form.cover} supplied={sellerCoverUrl(sellerId)} maxSide={1200} thumb="h-16 w-28" onChange={cover => set({ cover })} />
+            <SelectField label="Business type" value={form.businessType ?? ''} placeholder="Not provided" onChange={v => set({ businessType: v === 'COMPANY' || v === 'INDIVIDUAL' ? v : undefined })} options={Object.entries(BUSINESS_TYPE_LABEL).map(([value, label]) => ({ value, label }))} />
           </div>
           {err('profile')}
         </Card>
-        <Card step="02" title="Seller information" hint="Used by Adulis to contact you. Adulis does not ask for a government ID here.">
-          <div id="setup-seller" tabIndex={-1} className="grid grid-cols-2 gap-4 outline-none max-sm:grid-cols-1">
-            <TextInput label="Owner name" value={form.ownerName} onChange={e => set({ ownerName: e.target.value })} maxLength={60} />
-            <TextInput label="Mobile number" value={form.contactPhone} onChange={e => set({ contactPhone: e.target.value })} placeholder="0912 345 678" inputMode="tel" hint="Ethiopian mobile number." />
+        <Card step="02" title="Seller information" hint="Private: used by Adulis to contact you and seen by your team, never by Buyers or Couriers unless you choose below. Adulis does not ask for a government ID here.">
+          <div id="setup-seller" tabIndex={-1} className="grid grid-cols-2 gap-4 outline-none max-sm:grid-cols-1" data-seller-private>
+            <TextInput label="Owner name" value={form.ownerName} onChange={e => set({ ownerName: e.target.value })} maxLength={60} hint={source && form.ownerName === source.owner_label ? 'The registered demo owner label from the dataset (fictional, not a real person).' : 'Private unless you show it below.'} />
+            <TextInput label="Mobile number" value={form.contactPhone} onChange={e => set({ contactPhone: e.target.value })} placeholder="0912 345 678" inputMode="tel" hint="Ethiopian mobile number. Private: never shown to Buyers, Couriers or visitors." />
+            {source && <div className="col-span-2 text-xs text-text-muted max-sm:col-span-1" data-contact-on-record>Contact on record (private): {source.contact}</div>}
+            <div className="col-span-2 max-sm:col-span-1"><Check label="Show the owner’s name on my public profile" checked={!!form.showOwner} onChange={on => set({ showOwner: on })} detail="Buyers, Couriers and visitors then see it on your profile. Your phone number always stays private." /></div>
+          </div>
+          <div className="mt-3 rounded-xl border border-border bg-surface-raised p-3 text-xs" data-public-preview>
+            <div className="font-semibold text-text-primary">Public profile shows</div>
+            <div className="mt-1 text-text-secondary">{[...sellerPublicFacts({ businessType: form.businessType, publicOwner: form.showOwner && form.ownerName.trim() ? form.ownerName.trim() : undefined }).map(([k, v]) => `${k}: ${v}`), 'About, logo, cover, area and Market'].join(' · ')}</div>
           </div>
           {err('seller')}
         </Card>
@@ -110,7 +140,7 @@ export default function SellerSetup({ sellerId, at, onNavigate }: { sellerId: Se
           {err('catalogue')}
         </Card>
         <div className="sticky bottom-0 z-10 flex items-center gap-3 border-t border-border bg-background/95 py-3 backdrop-blur">
-          <Button onClick={save}>Save setup</Button>
+          <Button onClick={save} disabled={!permitted.allowed}>Save setup</Button>
           <span role="status" className="text-xs text-text-muted">{dirty ? 'Unsaved changes' : notSaved ? 'Kept in memory only (not saved)' : 'All changes saved'}</span>
         </div>
       </div>

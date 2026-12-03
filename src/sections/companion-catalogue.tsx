@@ -4,7 +4,9 @@ import { LIVE_PRODUCTS as PRODUCTS, LIVE_SELLERS as SELLERS } from '../demo-data
 import { MAX_STOCK, formatBirr, linkableProducts, parseCount, productStock, stockState, useWorkspace } from '../seller-workspace'
 import { fromSeed } from './console/ProductAuthoring'
 import { Thumb } from './console/kit'
-import { livePhoto } from '../demo-data/live'
+import { liveOrigin, livePhoto } from '../demo-data/live'
+import { originLabel } from '../countries/origin'
+import { wsOrigin } from '../seller-workspace'
 import { priceLabel, taxonomyOf } from './buyer-authored'
 import { NotPermitted, useActing } from './companion-team'
 import { PERMISSION, type Decision } from '../marketplace/permissions'
@@ -92,7 +94,7 @@ export function CatalogueTab({ sellerId, at, only }: { sellerId: SellerId; at: M
           const tone = label === 'Out of Stock' ? 'bg-danger-bg text-danger' : label === 'Low Stock' ? 'bg-warning-bg text-warning' : 'bg-success-bg text-success'
           return (
             <li key={row.id} data-product-row={row.id} data-stock={row.stock} className="rounded-xl border border-border bg-surface p-3">
-              <div className="flex items-start justify-between gap-2"><Thumb src={livePhoto(row.id as ProductId)} label={row.name} className="h-11 w-11" /><div className="min-w-0 flex-1"><div className="truncate text-sm font-semibold text-text-primary">{row.name}</div><div className="text-xs text-text-secondary">{price}{authored && taxonomyOf(authored) && ` · ${taxonomyOf(authored)!.label}`}</div></div><span className={`flex-shrink-0 rounded-full px-2 py-0.5 text-[10px] font-semibold ${tone}`}>{label}</span></div>
+              <div className="flex items-start justify-between gap-2"><Thumb src={livePhoto(row.id as ProductId)} label={row.name} className="h-11 w-11" /><div className="min-w-0 flex-1"><div className="truncate text-sm font-semibold text-text-primary">{row.name}</div><div className="text-xs text-text-secondary">{price}{authored && taxonomyOf(authored) && ` · ${taxonomyOf(authored)!.label}`}</div><div className="text-[11px] text-text-muted" data-origin={(authored ? wsOrigin(authored) || null : liveOrigin(row.id as ProductId)) ?? 'unknown'}>{originLabel(authored ? wsOrigin(authored) || null : liveOrigin(row.id as ProductId))}</div></div><span className={`flex-shrink-0 rounded-full px-2 py-0.5 text-[10px] font-semibold ${tone}`}>{label}</span></div>
               {variants.length === 0
                 ? <StockEditor label={row.name} current={row.stock} onUpdate={next => setStock(row.id, null, next)} />
                 : <>

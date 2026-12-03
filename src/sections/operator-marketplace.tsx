@@ -5,7 +5,7 @@
 import { useState, type CSSProperties, type ReactNode } from 'react'
 import { SearchInput } from '../components/ui/Input'
 import { Thumb } from './console/kit'
-import { liveSellerCover, liveSellerLogo } from '../demo-data/live'
+import { LIVE_PRODUCTS, LIVE_PRODUCT_IDS, liveOrigin, liveSellerCover, liveSellerLogo } from '../demo-data/live'
 import { portraitUrl } from '../marketplace/assets'
 import { CATALOGUE, OPERATIONS } from '../marketplace/import'
 import { SimulationGate, usePrototypeMode } from '../prototype-mode'
@@ -105,7 +105,7 @@ function SellerInspect({ id, onClose }: { id: string; onClose: () => void }) {
       <p data-op-visibility className="mt-4 rounded-lg px-3 py-2 text-xs" style={{ background: RAISED, color: TEXT }}>{s.lifecycle === 'ACTIVE' ? 'Publicly visible: Buyers, the Storefront and Search show its published Products and Scenes.' : `Publicly hidden: a ${pretty(s.lifecycle)} Seller never appears to Buyers, in the Storefront or in Search. It is inspectable here and in the Seller Console.`}</p>
       <Block title="Profile"><Line>{s.profile}</Line></Block>
       <Block title="Categories (actual paths)">{s.categories.map(c => <Line key={c}>{c}</Line>)}</Block>
-      <Block title="Catalogue"><Line>Products: {s.published} published of {s.products}{s.drafts ? ` (${s.drafts} draft)` : ''}</Line><Line>Scenes: {s.publicScenes} public of {s.scenes}</Line><Line>Stories: {s.liveStories} live of {s.stories}</Line></Block>
+      <Block title="Catalogue"><Line>Products: {s.published} published of {s.products}{s.drafts ? ` (${s.drafts} draft)` : ''}</Line><Line>Scenes: {s.publicScenes} public of {s.scenes}</Line><Line>Stories: {s.liveStories} live of {s.stories}</Line><OriginLine sellerId={s.id} /></Block>
       <Block title={`Team · ${s.team.total} members`}>
         <Line>{s.team.owner} owner · {s.team.active} active · {s.team.invited} invited · {s.team.revoked} revoked · {s.team.suspended} suspended</Line>
         <ul className="mt-2 flex flex-col gap-1">{members.map(m => <li key={m.member_id} className="text-[11px]" style={{ color: MUTED }}><span style={{ color: TEXT }}>{m.display_name}</span> · {m.roles.join(' + ').replace(/_/g, ' ').toLowerCase()} · {pretty(m.membership_status)}</li>)}</ul>
@@ -114,6 +114,13 @@ function SellerInspect({ id, onClose }: { id: string; onClose: () => void }) {
       {simulation && sim && <Block title="Simulated Orders"><SimNote /><Line>{s.orders} simulated Orders on record (see Orders and Handoffs).</Line></Block>}
     </Drawer>
   )
+}
+
+/** ORIGIN-01: the Seller's Products by stated manufacturing country (effective records): the Market's country, other countries, unknown. */
+function OriginLine({ sellerId }: { sellerId: string }) {
+  const origins = LIVE_PRODUCT_IDS.filter(id => LIVE_PRODUCTS[id].seller === sellerId).map(liveOrigin)
+  const local = origins.filter(o => o === MARKET.countryCode).length, unknown = origins.filter(o => o === null).length
+  return <Line><span data-op-origin={`${local}|${origins.length - local - unknown}|${unknown}`}>Manufacturing origin: {local} made in {MARKET.country} · {origins.length - local - unknown} in other countries · {unknown} unknown origin</span></Line>
 }
 
 // ---------- Courier directory ----------
