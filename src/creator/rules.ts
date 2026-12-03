@@ -3,6 +3,7 @@
 // screens and actions on them. Every rule cites its source; PROPOSED/OPEN ones are recorded in CREATOR_POLICY_DECISION_REGISTER (CPD-###) and are
 // prototype behaviour, not approved policy.
 import { reached } from '../simulation/clock.ts'
+import { canAct, type MembershipStatus } from '../marketplace/seller-ops.ts'
 import type { SrcProduct, SrcScene, SrcSeller, SrcTeamMember } from '../marketplace/types.ts'
 import type { AdmissionPolicy, Application, Consent, CreatorProfile, ExternalBusiness, Operator, PrivateReason, Promotion, PromotionRevision, PromotionState, ReferralContext, RegisteredTarget, SocialLink } from './types.ts'
 
@@ -60,9 +61,29 @@ export function creatorCan(accountId: string, creator: CreatorProfile | undefine
   if (action === 'CREATE_DRAFT_PROMOTION') return s === 'APPROVED' || (PRE_APPROVAL as readonly string[]).includes(s) ? { allowed: true } : { allowed: false, code: 'CREATOR_NOT_APPROVED' }
   return s === 'APPROVED' ? { allowed: true } : { allowed: false, code: 'CREATOR_NOT_APPROVED' }
 }
-/** A partnership decision needs the Seller context and, provisionally, the Seller's Owner (CPD-008; no invented team grant). A Creator who owns the Seller decides here, as Seller. */
-export const canDecideConsent = (member: Pick<SrcTeamMember, 'member_id' | 'seller_id' | 'relationship_type'> | undefined, context: string, consent: Pick<Consent, 'seller_id'>): boolean =>
-  context === 'SELLER' && !!member && member.seller_id === consent.seller_id && member.relationship_type === 'OWNERSHIP'
+/** A partnership decision needs the Seller context and, provisionally, the Seller's Owner (CPD-008; no invented team grant). A Creator who owns the Seller decides here, as Seller.
+ *  STAB-001: the membership must also be able to act now (the shared permission model's `canAct`: an Owner relationship or an active membership). */
+export const canDecideConsent = (member: Pick<SrcTeamMember, 'member_id' | 'seller_id' | 'relationship_type' | 'membership_status'> | undefined, context: string, consent: Pick<Consent, 'seller_id'>): boolean =>
+  context === 'SELLER' && !!member && member.seller_id === consent.seller_id && member.relationship_type === 'OWNERSHIP' && canAct(member.membership_status as MembershipStatus)
+export type SellerAuthorityProblem = 'WRONG_CONTEXT' | 'NOT_OWNER' | 'MEMBERSHIP_INACTIVE' | 'SELLER_NOT_ACTIVE'
+/**
+ * STAB-001 (IR-084, IR-067..069 as interpreted in BLK-S-003): may this team member act for `sellerId` in a partnership decision NOW? Read from the CURRENT
+ * World (effective Seller lifecycle, membership standing and relationship), with the same gates as marketplace/permissions.ts `decide`: Seller context,
+ * same Seller, the Owner (CPD-008), a membership that can act, an ACTIVE Seller (a suspended or draft Seller is read-only). Null = allowed.
+ */
+export function sellerAuthority(w: World, memberId: string | undefined, context: string, sellerId: string): SellerAuthorityProblem | null {
+  if (context !== 'SELLER') return 'WRONG_CONTEXT'
+  const m = memberId ? w.member(memberId) : undefined
+  if (!m || m.seller_id !== sellerId || m.relationship_type !== 'OWNERSHIP') return 'NOT_OWNER'
+  if (!canDecideConsent(m, context, { seller_id: sellerId })) return 'MEMBERSHIP_INACTIVE'
+  return w.seller(sellerId)?.lifecycle === 'ACTIVE' ? null : 'SELLER_NOT_ACTIVE'
+}
+export const SELLER_AUTHORITY_MESSAGE: Record<SellerAuthorityProblem, string> = {
+  WRONG_CONTEXT: 'A partnership is decided in Seller context by the Seller, never from Creator mode.',
+  NOT_OWNER: 'Only the Seller\'s Owner can decide partnerships in this prototype: no team permission for partnerships has been approved yet.',
+  MEMBERSHIP_INACTIVE: 'This membership cannot act now (it is not active), so it cannot decide partnerships.',
+  SELLER_NOT_ACTIVE: 'This Seller is not active on Adulis, so its partnerships are read-only until it is.',
+}
 
 // ---------- the marketplace facts a Promotion reads (never copies) ----------
 export interface World {

@@ -13,7 +13,8 @@ import { pinned, profileOrder, promotionsOf, revisionOf, statusOf, REASON_LABEL,
 import { creatorCan } from '../creator/rules'
 import { creatorNotices } from '../creator/notices'
 import { CREATOR_DATA, creatorImageUrl } from '../creator/data'
-import { DISCLOSURES, PROMOTION_STATES, type CreatorProfile, type Disclosure, type Promotion, type PromotionImage, type PromotionState, type Provider } from '../creator/types'
+import { accountBuyerId, requestBuyerAccount } from '../creator/accounts'
+import { DISCLOSURES, PROMOTION_STATES, type CreatorProfile, type CreatorState, type Disclosure, type Promotion, type PromotionImage, type PromotionState, type Provider } from '../creator/types'
 import { LIVE_POSTS, LIVE_PRODUCTS } from '../demo-data/live'
 import { liveSellerPostsAt, liveSellerProductsAt } from '../demo-data/derived'
 import type { SellerId } from '../demo-data/records/sellers'
@@ -23,7 +24,7 @@ import { setSelectedSeller } from '../selected-seller'
 import { companionActions } from '../companion-session'
 import { initials } from '../demo-data'
 import { BottomNav, IconChart, IconGrid, IconHome, IconUser, PhoneFrame, usePhoto } from './ShellHelpers'
-import { CreatorBadge, STATE_LABEL, SimulatedAuthorization, Result } from './creator-application'
+import { CreatorApplication, CreatorBadge, HandleEditor, STATE_LABEL, SimulatedAuthorization, Result } from './creator-application'
 import { DISCLOSURE_LABEL, PromotionEditor } from './creator-promotion-editor'
 // Circular on purpose (render time only): the analytics tab reads PROMOTION_STATE_LABEL from this file.
 import { CreatorAnalytics } from './creator-analytics'
@@ -70,17 +71,7 @@ export function CreatorApp({ account, switches }: { account: string; switches: M
   const [tab, setTab] = useState<Tab>('home')
   if (!store) return null
   const creator = modeCreator(store.state.creators, account)
-  if (!creator) {
-    // Closed from the You tab (or never eligible): no Creator mode, only the way back to the other modes of the same Account.
-    const c = creatorOf(store.state, account)
-    return (
-      <div className="flex flex-1 flex-col justify-center gap-3 p-6 text-center" data-creator-mode="unavailable">
-        <h2 className="font-display text-xl font-semibold">Creator mode is not available</h2>
-        <p className="text-sm leading-relaxed text-text-secondary">{c ? `This Account's Creator profile is ${STATE_LABEL[c.state].toLowerCase()}. Creator mode opens only for an approved Creator profile; the application lives in the Buyer You tab.` : 'This Account has no Creator profile. Apply from the Buyer You tab.'}</p>
-        {switches.map(m => <Button key={m.key} variant="secondary" onClick={m.go} data-mode-switch={m.key}>Switch to {m.label}</Button>)}
-      </div>
-    )
-  }
+  if (!creator) return <ModeBoundary account={account} switches={switches} />
   const suspended = creator.state === 'SUSPENDED'
   const titles: Record<Tab, string> = { home: 'Home', promotions: 'Promotions', analytics: 'Analytics', you: 'You' }
   return (
@@ -108,6 +99,46 @@ export function CreatorApp({ account, switches }: { account: string; switches: M
       />
     </div>
   )
+}
+
+const BOUNDARY: Partial<Record<CreatorState, string>> = {
+  DRAFT: 'Your Creator application is a draft. Finish and submit it; Creator mode opens after Adulis approves it.',
+  PENDING_REVIEW: 'Your application is waiting for Adulis review. Creator mode opens once a Founder Operator approves it; nothing is public until then.',
+  NEEDS_INFORMATION: 'Adulis asked for more information. Reply in your application and submit a new revision; Creator mode opens after approval.',
+  REJECTED: 'This application was not approved. You can prepare and submit a new revision in your application.',
+  CLOSED: 'This Account\'s Creator profile is closed. Your Buyer and Seller accounts are not affected.',
+}
+/**
+ * CRE-UX-02 (FR-047): the access boundary for an Account whose Creator profile cannot enter Creator mode (pre-approval, rejected, closed). It explains the
+ * state and opens the Account's own application (the same screen as the Buyer You tab); it grants nothing: every action is re-checked by the action layer.
+ */
+function ModeBoundary({ account, switches }: { account: string; switches: ModeSwitch[] }) {
+  const store = useCreators()!
+  const [open, setOpen] = useState(false)
+  const c = creatorOf(store.state, account)
+  if (open && c) return (
+    <div className="relative flex flex-1 flex-col overflow-hidden" data-creator-mode="application" data-creator-state={c.state}>
+      <header className="flex h-14 flex-shrink-0 items-center gap-2 border-b border-border px-2">
+        <button type="button" onClick={() => setOpen(false)} className="min-h-11 px-2 text-sm font-semibold text-text-secondary" data-application-back>Back</button>
+        <h1 className="font-display text-lg font-semibold">Creator application</h1>
+      </header>
+      <CreatorApplication account={account} name={c.display_name} handle={c.handle} />
+    </div>
+  )
+  return (
+    <div className="flex flex-1 flex-col justify-center gap-3 p-6 text-center" data-creator-mode="unavailable" data-creator-state={c?.state ?? 'none'}>
+      <h2 className="font-display text-xl font-semibold">Creator mode is not available</h2>
+      <p className="text-sm leading-relaxed text-text-secondary">{c ? BOUNDARY[c.state] ?? `This Account's Creator profile is ${STATE_LABEL[c.state].toLowerCase()}.` : 'This Account has no Creator profile. Apply from the Buyer You tab.'}</p>
+      {c && c.state !== 'CLOSED' && <Button onClick={() => setOpen(true)} data-open-application>Open Creator application</Button>}
+      {switches.map(m => <Button key={m.key} variant="secondary" onClick={m.go} data-mode-switch={m.key}>Switch to {m.label}</Button>)}
+    </div>
+  )
+}
+
+/** The same Account's Seller context, only for an Account that holds a Seller's OWNERSHIP relationship (Nahom / DS-19): independent permissions. */
+export function sellerSwitch(account: string, onNavigate?: (section: string) => void): ModeSwitch[] {
+  const owner = OPERATIONS.team_members.find(m => m.account_id === account && m.relationship_type === 'OWNERSHIP')
+  return owner && onNavigate ? [{ key: 'seller', label: `Seller mode · ${sellerName(owner.seller_id)}`, go: () => { setSelectedSeller(owner.seller_id); companionActions.actAs(owner.seller_id, owner.member_id); onNavigate('06-seller-companion') } }] : []
 }
 
 function Label({ children }: { children: ReactNode }) {
@@ -470,7 +501,8 @@ function YouTab({ account, creator, switches }: { account: string; creator: Crea
           <div className="text-[11px] text-text-muted">Fictional demo Creator</div>
         </div>
       </div>
-      <Label>Bio</Label>
+      <Label>Edit profile</Label>
+      {editable && <div className="mb-4" data-edit-profile><HandleEditor account={account} creator={creator} /></div>}
       {editable ? (
         <div className="flex flex-col gap-2" data-bio-editor>
           <Textarea label="Short bio" rows={3} value={bio} maxLength={280} onChange={e => setBio(e.target.value)} />
@@ -538,9 +570,12 @@ export default function MobileCreator({ onNavigate }: { onNavigate: (section: st
   const [account, setAccount] = useState('AC-CRE-01')
   if (!store) return <div className="p-8 text-sm text-text-secondary" data-creator-mode="legacy">Creator mode needs the marketplace dataset; the legacy regression environment has no Creator data.</div>
   const creator = creatorOf(store.state, account)
-  // An Account that also owns a Seller can switch to that Seller in Seller mode (the Companion), acting as its Owner: an independent permission context.
-  const owner = OPERATIONS.team_members.find(m => m.account_id === account && m.relationship_type === 'OWNERSHIP')
-  const switches: ModeSwitch[] = owner ? [{ key: 'seller', label: `Seller mode · ${sellerName(owner.seller_id)}`, go: () => { setSelectedSeller(owner.seller_id); companionActions.actAs(owner.seller_id, owner.member_id); onNavigate('06-seller-companion') } }] : []
+  // CRE-UX-02: back to the same ordinary Account's Buyer mode (section 05 signed in as it, on its You tab), and, for an Account that also owns a Seller,
+  // that Seller in Seller mode (the Companion), acting as its Owner: independent permission contexts. The selector itself grants nothing.
+  const switches: ModeSwitch[] = [
+    { key: 'buyer', label: 'Buyer mode', go: () => { requestBuyerAccount(accountBuyerId(account)); onNavigate('05-buyer') } },
+    ...sellerSwitch(account, onNavigate),
+  ]
   const toolbar = (
     <div className="prototype-switch mb-3 flex max-w-full flex-wrap items-center justify-center gap-2" role="group" aria-label="Prototype navigation, not production UI">
       <span className="font-mono text-[10px] font-semibold uppercase tracking-wider text-text-muted">PROTOTYPE NAVIGATION — NOT PRODUCTION UI</span>

@@ -10,7 +10,7 @@ import { TextInput } from '../components/ui/Input'
 import { useCreators, type CreatorStore } from '../creator/store'
 import { acknowledgedClaim, currentRevision } from '../creator/authoring'
 import { revisionOf, statusOf, type CreatorAction } from '../creator/promotions'
-import { canDecideConsent } from '../creator/rules'
+import { SELLER_AUTHORITY_MESSAGE, sellerAuthority } from '../creator/rules'
 import type { Consent, ConsentState } from '../creator/types'
 import { LIVE_POSTS, LIVE_PRODUCTS } from '../demo-data/live'
 import type { ProductId } from '../demo-data/records/products'
@@ -27,7 +27,6 @@ type Msg = { ok: boolean; text: string } | null
 type Tab = 'requests' | 'active' | 'history' | 'performance'
 const STATUS_LABEL: Record<ConsentState, string> = { REQUESTED: 'Requested', APPROVED: 'Approved', DECLINED: 'Declined', WITHDRAWN: 'Withdrawn by the Creator', REVOCATION_REQUESTED: 'Revocation requested', REVOKED: 'Revoked', SUPERSEDED: 'Superseded by a newer revision' }
 const targetName = (t: { type: string; id: string }) => (t.type === 'PRODUCT' ? LIVE_PRODUCTS[t.id as ProductId]?.name : LIVE_POSTS[t.id as ShoppablePostId]?.title) ?? t.id
-const NOT_OWNER = 'Only the Seller\'s Owner can decide partnerships in this prototype: no team permission for partnerships has been approved yet.'
 
 /** The pending requests of a Seller (for badges and the Companion). */
 export const pendingRequests = (store: CreatorStore | null, sellerId: string) => store?.state.consents.filter(c => c.seller_id === sellerId && c.status === 'REQUESTED') ?? []
@@ -68,7 +67,7 @@ function RequestCard({ store, consent, memberId, onMsg }: { store: CreatorStore;
   const creator = state.creators.find(c => c.creator_id === consent.creator_id)
   const own = !!creator && world.ownerAccounts(consent.seller_id).includes(creator.account_id)
   const claim = acknowledgedClaim(state, promo.promotion_id, consent.seller_id)
-  const allowed = canDecideConsent(memberId ? world.member(memberId) : undefined, 'SELLER', consent)
+  const why = sellerAuthority(world, memberId, 'SELLER', consent.seller_id), allowed = !why
   const decide = (decision: 'APPROVE' | 'DECLINE') => { if (!memberId) return; const r = store.act({ type: 'DECIDE_CONSENT', member: memberId, context: 'SELLER', consent_id: consent.consent_id, decision, reason }); onMsg({ ok: r.ok, text: r.message }) }
   return (
     <li data-request={consent.consent_id} data-promotion-id={promo.promotion_id} className="rounded-xl border border-border bg-surface p-4">
@@ -90,7 +89,7 @@ function RequestCard({ store, consent, memberId, onMsg }: { store: CreatorStore;
           <div className="min-w-0 flex-1"><TextInput label="Reason for the Creator (optional)" value={reason} maxLength={200} onChange={e => setReason(e.target.value)} /></div>
           <div className="flex gap-2"><Button onClick={() => decide('APPROVE')} data-approve>Approve</Button><Button variant="secondary" onClick={() => decide('DECLINE')} data-decline>Decline</Button></div>
         </div>
-      ) : <p role="note" className="mt-3 rounded-lg bg-surface-raised p-2.5 text-xs text-text-secondary" data-read-only>Read-only. {NOT_OWNER}</p>}
+      ) : <p role="note" className="mt-3 rounded-lg bg-surface-raised p-2.5 text-xs text-text-secondary" data-read-only>Read-only. {why && SELLER_AUTHORITY_MESSAGE[why]}</p>}
     </li>
   )
 }
@@ -119,6 +118,7 @@ export function SellerPartnerships({ sellerId }: { sellerId: string }) {
   const acting = useActing(sellerId as SellerId)
   const [tab, setTab] = useState<Tab>('requests')
   const memberId = acting.member?.id
+  const authority = sellerAuthority(store.world, memberId, 'SELLER', sellerId)
   const { state } = store
   const mine = state.consents.filter(c => c.seller_id === sellerId)
   const tabs: [Tab, string, number?][] = [['requests', 'Requests', pendingRequests(store, sellerId).length], ['active', 'Active'], ['history', 'History'], ['performance', 'Performance']]
@@ -133,7 +133,7 @@ export function SellerPartnerships({ sellerId }: { sellerId: string }) {
           </select>
         </label>
       )}
-      {memberId && !canDecideConsent(store.world.member(memberId), 'SELLER', { seller_id: sellerId }) && <p role="note" data-partnership-read-only className="mb-4 rounded-xl bg-surface-raised p-3 text-xs text-text-secondary">You can see partnerships but not decide them. {NOT_OWNER}</p>}
+      {memberId && authority && <p role="note" data-partnership-read-only={authority} className="mb-4 rounded-xl bg-surface-raised p-3 text-xs text-text-secondary">You can see partnerships but not decide them. {SELLER_AUTHORITY_MESSAGE[authority]}</p>}
       <div role="tablist" aria-label="Partnerships" className="mb-5 flex gap-1 overflow-x-auto border-b border-border">
         {tabs.map(([key, label, n]) => <button key={key} role="tab" id={`partnerships-tab-${key}`} aria-selected={tab === key} aria-controls="partnerships-panel" data-partnerships-tab={key} onClick={() => setTab(key)} className={`min-h-11 flex-shrink-0 border-b-2 px-4 text-sm font-semibold max-sm:flex-1 max-sm:px-1.5 max-sm:text-[13px] ${tab === key ? 'border-brand text-brand-text' : 'border-transparent text-text-muted'}`}>{label}{n ? ` · ${n}` : ''}</button>)}
       </div>
@@ -160,7 +160,7 @@ function Active({ store, list, memberId }: { store: CreatorStore; list: Consent[
         {list.map(c => {
           const promo = store.state.promotions.find(p => p.promotion_id === c.promotion_id)!
           const st = statusOf(store.state, store.world, promo)
-          const allowed = canDecideConsent(memberId ? store.world.member(memberId) : undefined, 'SELLER', c)
+          const why = sellerAuthority(store.world, memberId, 'SELLER', c.seller_id), allowed = !why
           return (
             <li key={c.consent_id} data-active={c.consent_id} data-status={c.status} data-promotion-state={st.state} className="rounded-xl border border-border bg-surface p-4">
               <Who store={store} consent={c} />
@@ -175,7 +175,7 @@ function Active({ store, list, memberId }: { store: CreatorStore; list: Consent[
                   <div className="mt-2 flex gap-2"><Button size="sm" variant="destructive" data-revoke-confirm onClick={() => memberId && run({ type: 'REQUEST_REVOCATION', member: memberId, context: 'SELLER', consent_id: c.consent_id, reason })}>Send revocation request</Button><Button size="sm" variant="tertiary" onClick={() => setOpen(null)}>Cancel</Button></div>
                 </div>
               )}
-              {c.status === 'APPROVED' && !allowed && <p className="mt-2 text-[11px] text-text-muted" data-read-only>{NOT_OWNER}</p>}
+              {c.status === 'APPROVED' && !allowed && <p className="mt-2 text-[11px] text-text-muted" data-read-only>{why && SELLER_AUTHORITY_MESSAGE[why]}</p>}
             </li>
           )
         })}

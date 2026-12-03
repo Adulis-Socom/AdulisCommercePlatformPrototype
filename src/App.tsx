@@ -36,7 +36,7 @@ export type SectionKey =
   | '11-system-states'
   /** WEB-PARITY-01: the public browser Buyer (the Mobile Buyer app without its phone). Not a sidebar entry: the Storefront's Adulis logo and its address open it. */
   | '12-web-app'
-  /** CRE-MOBILE-01: the prototype testing entry for Creator mode as any Creator Account (no sidebar entry: the Prototype Guide and the Master Demo open it). */
+  /** CRE-MOBILE-01 / CRE-UX-02: Creator mode as any fixture Creator Account (sidebar entry 13; the Prototype Guide and the Master Demo open it too). */
   | '13-creator'
 
 const SECTIONS: { key: SectionKey; label: string; short: string }[] = [
@@ -52,6 +52,8 @@ const SECTIONS: { key: SectionKey; label: string; short: string }[] = [
   { key: '09-operator-console',label: '09 — Operator Console',          short: '09' },
   { key: '10-demo-flows',      label: '10 — ADULIS MASTER DEMO',        short: '10' },
   { key: '11-system-states',   label: '11 — System States',              short: '11' },
+  // CRE-UX-02 (FR-047): Creator mode as a visible prototype section (the Guide and the Master Demo still open it too).
+  { key: '13-creator',         label: '13 — Mobile — Creator',          short: '13' },
 ]
 
 function SectionContent({ active, onNavigate, demoTarget, onStartFlow, link, onHome, onWebNavigate }: { active: SectionKey; onNavigate: (s: string) => void; demoTarget?: string; onStartFlow: (id: FlowId) => void; link?: PublicLink; onHome: () => void; onWebNavigate: (link: PublicLink, replace?: boolean) => void }) {
@@ -61,7 +63,7 @@ function SectionContent({ active, onNavigate, demoTarget, onStartFlow, link, onH
     case '02-components':       return <Components />
     case '03-website':          return <CompanyWebsite demoTarget={demoTarget} />
     case '04-storefront':       return <SellerStorefront demoTarget={demoTarget} link={link} onHome={onHome} />
-    case '05-buyer':            return <MobileBuyer demoTarget={demoTarget} />
+    case '05-buyer':            return <MobileBuyer demoTarget={demoTarget} onNavigate={onNavigate} />
     case '06-seller-companion': return <MobileSellerCompanion demoTarget={demoTarget} onNavigate={onNavigate} />
     case '07-courier':          return <MobileCourier demoTarget={demoTarget} />
     case '08-seller-console':   return <SellerConsole demoTarget={demoTarget} />

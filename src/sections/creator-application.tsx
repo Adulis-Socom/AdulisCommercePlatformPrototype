@@ -8,7 +8,8 @@ import { Textarea, TextInput } from '../components/ui/Input'
 import { useCreators } from '../creator/store'
 import { applicationsOf, creatorOf, currentPolicy, latestApplication, linksOf, qualifies, simulatedIdentities, PROVIDER_LABEL, type AdmissionAction } from '../creator/admission'
 import { creatorCan } from '../creator/rules'
-import type { CreatorState, Provider } from '../creator/types'
+import { HANDLE_MAX, handleProblem, handleSlug, normalizeHandle } from '../creator/handles'
+import type { CreatorProfile, CreatorState, Provider } from '../creator/types'
 
 export const STATE_LABEL: Record<CreatorState, string> = { DRAFT: 'Draft', PENDING_REVIEW: 'Pending review', NEEDS_INFORMATION: 'Information requested', APPROVED: 'Approved', REJECTED: 'Not approved', SUSPENDED: 'Suspended', CLOSED: 'Closed' }
 const fmt = (n: number) => n.toLocaleString('en-US')
@@ -40,6 +41,7 @@ export function CreatorApplication({ account, name, handle }: { account: string;
   const [note, setNote] = useState('')
   const creator = store ? creatorOf(store.state, account) : undefined
   const [draft, setDraft] = useState({ name: creator?.display_name ?? name, bio: creator?.bio ?? '' })
+  const [startHandle, setStartHandle] = useState(handle)
   if (!store) return null
   const { state } = store
   const run = (action: AdmissionAction) => { const r = store.act(action); setMsg({ ok: r.ok, text: r.message }); return r }
@@ -55,7 +57,8 @@ export function CreatorApplication({ account, name, handle }: { account: string;
         <li>• You connect each account through the provider's own authorization. Adulis never asks for your password.</li>
         <li>• You keep browsing and buying as a Buyer while Adulis reviews. Your Creator profile, badge and Promotions stay off until approval.</li>
       </ul>
-      <Button size="lg" style={{ width: '100%', marginTop: 20 }} onClick={() => run({ type: 'START', account, display_name: name, handle })}>Start application</Button>
+      <div className="mt-5"><HandleField value={startHandle} onChange={v => { setStartHandle(v); setMsg(null) }} /></div>
+      <Button size="lg" style={{ width: '100%', marginTop: 20 }} disabled={!!handleProblem(state, startHandle)} onClick={() => run({ type: 'START', account, display_name: name, handle: startHandle })} data-creator-start>Start application</Button>
       <Result msg={msg} />
     </div>
   )
@@ -91,6 +94,7 @@ export function CreatorApplication({ account, name, handle }: { account: string;
             <TextInput label="Creator name" value={draft.name} maxLength={60} onChange={e => setDraft(d => ({ ...d, name: e.target.value }))} />
             <Textarea label="Short bio" rows={3} value={draft.bio} maxLength={280} onChange={e => setDraft(d => ({ ...d, bio: e.target.value }))} />
             <Button variant="secondary" onClick={() => run({ type: 'EDIT_PROFILE', account, display_name: draft.name, bio: draft.bio })}>Save draft</Button>
+            <HandleEditor account={account} creator={creator} />
           </div>
         ) : (
           <div className="rounded-xl bg-surface-raised p-4 text-sm"><div className="font-semibold">{creator.display_name}</div><div className="text-text-muted">{creator.handle}</div>{creator.bio && <p className="mt-1 text-text-secondary">{creator.bio}</p>}</div>
@@ -159,6 +163,39 @@ export function SimulatedAuthorization({ provider, account, handle, onClose, onP
         <Result msg={msg && !msg.ok ? msg : null} />
         <div className="mt-4 flex gap-2"><Button style={{ flex: 1 }} onClick={() => onPick(chosen)}>Authorize (simulated)</Button><Button variant="tertiary" onClick={onClose}>Cancel</Button></div>
       </div>
+    </div>
+  )
+}
+
+/**
+ * STAB-002: the Adulis handle field with immediate format and availability feedback from the SAME rule the action layer applies again on Save
+ * (src/creator/handles.ts). `creatorId` = the Creator whose own current and retired handles are allowed (undefined for a new applicant).
+ */
+function HandleField({ value, onChange, current, creatorId }: { value: string; onChange: (v: string) => void; current?: string; creatorId?: string }) {
+  const store = useCreators()!
+  const typed = normalizeHandle(value)
+  const own = typed === current
+  const problem = own ? null : handleProblem(store.state, value, creatorId)
+  return (
+    <div data-handle-feedback={own ? 'own' : problem?.code ?? 'ok'}>
+      <TextInput label="Adulis handle" value={value} maxLength={HANDLE_MAX + 2} autoCapitalize="none" autoComplete="off" spellCheck={false} data-handle-input
+        onChange={e => onChange(e.target.value)} error={problem?.message}
+        hint={own ? 'This is your current handle.' : `${typed} is available. Your public link: /c/${handleSlug(typed)}. Your TikTok and Instagram handles stay separate.`} />
+    </div>
+  )
+}
+/** STAB-002 (FR-046): change the Creator's own handle with an explicit Save; the action layer validates again and keeps the old handle as an alias. */
+export function HandleEditor({ account, creator }: { account: string; creator: CreatorProfile }) {
+  const store = useCreators()!
+  const [value, setValue] = useState(creator.handle)
+  const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null)
+  const blocked = normalizeHandle(value) === creator.handle || !!handleProblem(store.state, value, creator.creator_id)
+  const save = () => { const r = store.act({ type: 'SET_HANDLE', account, handle: value }); setMsg({ ok: r.ok, text: r.message }); if (r.ok) setValue(normalizeHandle(value)) }
+  return (
+    <div className="flex flex-col gap-2" data-handle-editor>
+      <HandleField value={value} onChange={v => { setValue(v); setMsg(null) }} current={creator.handle} creatorId={creator.creator_id} />
+      <Button variant="secondary" disabled={blocked} onClick={save} data-handle-save>Save handle</Button>
+      <Result msg={msg} />
     </div>
   )
 }

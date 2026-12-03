@@ -4,7 +4,8 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { datasetKey } from '../marketplace/registry'
 import { CATALOGUE, OPERATIONS } from '../marketplace/import'
-import { LIVE_POSTS, LIVE_PRODUCTS, isUnpublishedSeeded } from '../demo-data/live'
+import { LIVE_POSTS, LIVE_PRODUCTS, LIVE_SELLERS, isUnpublishedSeeded } from '../demo-data/live'
+import type { SellerId } from '../demo-data/records/sellers'
 import { isBuyerVisiblePostAt } from '../demo-data/derived'
 import type { ProductId } from '../demo-data/records/products'
 import type { ShoppablePostId } from '../demo-data/records/posts'
@@ -32,6 +33,8 @@ function effectiveWorld(): World {
   const base = worldFromMarketplace(CATALOGUE, OPERATIONS.team_members)
   return {
     ...base,
+    // STAB-001: the Seller's lifecycle from its EFFECTIVE record (live.ts), so a session change of standing reaches partnership authority and eligibility at once.
+    seller: id => { const b = base.seller(id); return b && { ...b, lifecycle: LIVE_SELLERS[id as SellerId]?.lifecycle ?? b.lifecycle } },
     product: id => {
       if (!(id in LIVE_PRODUCTS)) return undefined
       const p = LIVE_PRODUCTS[id as ProductId]
@@ -78,6 +81,13 @@ function automated(): boolean {
   return navigator.webdriver === true || (window as unknown as { __ADULIS_AUTOMATED_TEST__?: boolean }).__ADULIS_AUTOMATED_TEST__ === true
 }
 
+/**
+ * UX-FEEDBACK seam (PROTO-STABILIZATION-001 S2): EVERY Creator action result passes here once, after it is applied and stored (never a success before
+ * that). S2 routes it to the shared toast host with `setCreatorFeedbackHandler` (skip the automatic SUPPRESS action); screens keep their inline text.
+ */
+let creatorFeedback: (result: AdmissionResult, action: CreatorAction) => void = () => {}
+export const setCreatorFeedbackHandler = (fn: (result: AdmissionResult, action: CreatorAction) => void) => { creatorFeedback = fn }
+
 export interface CreatorStore {
   state: AdmissionState; world: World; act: (action: CreatorAction) => AdmissionResult; reset: () => void
   /** CRE-ATTR-01: the session's accepted referral events, issued contexts and rejections; the attribution clock (simulated) and whether the log is unreadable. */
@@ -101,6 +111,7 @@ function CreatorStoreProvider({ children }: { children: ReactNode }) {
       setStore(next)
       try { sessionStorage.setItem(CREATOR_STORAGE_KEY, JSON.stringify(next.log)) } catch { /* not persisted */ }
     }
+    creatorFeedback(result, action)
     return result
   }, [])
   // CRE-ATTR-01: the attribution slice. The handler reads refs, so it always sees the current Creator state and log.

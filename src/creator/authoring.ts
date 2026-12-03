@@ -13,7 +13,7 @@
 // Assumptions: CPD-059..067 in CREATOR_POLICY_DECISION_REGISTER.
 import { isoAt, reached } from '../simulation/clock.ts'
 import { creatorOf, type AdmissionResult, type AdmissionState } from './admission.ts'
-import { addCalendarMonth, canDecideConsent, contactEditAllowed, consentCovers, consentEffective, creatorCan, externalProblems, promotionStatus, revisionHash, sameTargets, sourceUrlOk, targetProblems, type PromotionStatus, type World } from './rules.ts'
+import { SELLER_AUTHORITY_MESSAGE, addCalendarMonth, canDecideConsent, sellerAuthority, contactEditAllowed, consentCovers, consentEffective, creatorCan, externalProblems, promotionStatus, revisionHash, sameTargets, sourceUrlOk, targetProblems, type PromotionStatus, type World } from './rules.ts'
 import { DISCLOSURES, PRIVATE_REASONS, type BusinessClaim, type Consent, type ConsentType, type Disclosure, type ExternalBusiness, type ModerationCase, type PrivateReason, type Promotion, type PromotionImage, type PromotionRevision, type Provider, type RegisteredTarget } from './types.ts'
 
 export interface ExternalInput { business_name: string; phones: string[]; website: string | null; address: string | null; social_links: string[] }
@@ -246,7 +246,9 @@ export function applyAuthoring(s: AdmissionState, a: AuthoringAction, w: World):
     if (!c) return no('UNKNOWN_CONSENT', 'Unknown partnership request.')
     // ADU-PROM-01 p.4: never decided through Creator context (even by a Creator who owns the Seller); Owner only, provisionally (CPD-008).
     if (a.context !== 'SELLER') return no('WRONG_CONTEXT', 'A partnership request is decided in Seller context by the Seller, never from Creator mode.')
-    if (!canDecideConsent(w.member(a.member), a.context, c)) return no('NOT_OWNER', 'Only this Seller\'s Owner can decide partnership requests in the prototype.')
+    const who = sellerAuthority(w, a.member, a.context, c.seller_id)
+    if (who === 'NOT_OWNER') return no('NOT_OWNER', 'Only this Seller\'s Owner can decide partnership requests in the prototype.')
+    if (who) return no(who, SELLER_AUTHORITY_MESSAGE[who])
     if (c.status !== 'REQUESTED') return no('NOT_REQUESTED', `This request is already ${c.status.toLowerCase().replace(/_/g, ' ')}.`)
     const promo = s.promotions.find(p => p.promotion_id === c.promotion_id)!
     const draft = draftRevision(s, promo)
@@ -271,7 +273,9 @@ export function applyAuthoring(s: AdmissionState, a: AuthoringAction, w: World):
     const c = s.consents.find(x => x.consent_id === a.consent_id)
     if (!c) return no('UNKNOWN_CONSENT', 'Unknown partnership.')
     if (a.context !== 'SELLER') return no('WRONG_CONTEXT', 'A partnership is revoked in Seller context by the Seller, never from Creator mode.')
-    if (!canDecideConsent(w.member(a.member), a.context, c)) return no('NOT_OWNER', 'Only this Seller\'s Owner can request a revocation in the prototype.')
+    const who = sellerAuthority(w, a.member, a.context, c.seller_id)
+    if (who === 'NOT_OWNER') return no('NOT_OWNER', 'Only this Seller\'s Owner can request a revocation in the prototype.')
+    if (who) return no(who, SELLER_AUTHORITY_MESSAGE[who])
     if (c.status !== 'APPROVED') return no('NOT_APPROVED', `Only an approved partnership can be revoked; this one is ${c.status.toLowerCase().replace(/_/g, ' ')}.`)
     if (!a.reason.trim()) return no('REASON_REQUIRED', 'Document why the partnership should be revoked.')
     const kase: ModerationCase = { case_id: caseId(s), target_type: 'PROMOTION', target_id: c.promotion_id, reason: 'CONSENT_REVOCATION', reporter_kind: 'SELLER', status: 'OPEN', outcome: null, opened_at: at, decided_at: null, operator_id: null, note: `${c.seller_id} asks to revoke ${c.consent_id} (revision ${c.revision_no}): ${a.reason.trim()}` }
@@ -300,6 +304,7 @@ export function applyAuthoring(s: AdmissionState, a: AuthoringAction, w: World):
     if (a.context !== 'SELLER') return no('WRONG_CONTEXT', 'A business claim is made in Seller context.')
     const m = w.member(a.member)
     if (!m || m.relationship_type !== 'OWNERSHIP') return no('NOT_OWNER', 'Only the Seller\'s Owner can claim a business reference in the prototype.')
+    if (!canDecideConsent(m, a.context, m)) return no('MEMBERSHIP_INACTIVE', SELLER_AUTHORITY_MESSAGE.MEMBERSHIP_INACTIVE)
     const seller = w.seller(m.seller_id)
     // ADU-PROM-01 p.5: existing admission and ownership verification first; no registration bypass.
     if (seller?.lifecycle !== 'ACTIVE') return no('SELLER_NOT_VERIFIED', 'Only an active, verified Adulis Seller can claim a business reference. Finish Seller admission first.')

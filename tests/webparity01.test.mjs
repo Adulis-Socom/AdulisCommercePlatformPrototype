@@ -56,7 +56,7 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 
     // ---- 1. No sidebar entry; the Storefront logo is the entry ----
     await open()
     const labels = await page.locator('nav[aria-label="Prototype sections"] button').evaluateAll(b => b.map(x => x.getAttribute('aria-label')))
-    t.ck('the sidebar has the 12 sections 00..11 and no Adulis Web App entry', labels.length === 12 && labels[11] === '11 System States' && !labels.some(l => /web app|^12/i.test(l)), labels)
+    t.ck('the sidebar has the sections 00..11 plus 13 Mobile Creator (CRE-UX-02) and no Adulis Web App entry', labels.length === 13 && labels[11] === '11 System States' && labels[12] === '13 Mobile — Creator' && !labels.some(l => /web app|^12/i.test(l)), labels)
     await t.section('04 Seller Storefront'); await settle(500)
     await w.pick('DS-02')
     await click(sf().getByRole('button', { name: 'Adulis Home' }), 600)

@@ -17,6 +17,7 @@ import { CONVERSATIONS as L_CONVERSATIONS, CONVERSATION_IDS as L_CONVERSATION_ID
 import type { ConversationId, ConversationRecord } from './records/conversations.ts'
 import { FOR_YOU_ORDER as L_FOR_YOU, FOLLOWING_ORDER as L_FOLLOWING, NEARBY_PROXIMITY as L_NEARBY } from './records/channels.ts'
 import type { SellerStory } from './stories.ts'
+import { CREATOR_ACCOUNT_BUYERS } from '../creator/accounts.ts'
 import type { ProductExtras } from '../marketplace/adapt.ts'
 
 // Shortcut: marketplace ids are cast to the seeded id unions here, once; widen the unions to string when the legacy dataset is retired.
@@ -29,7 +30,8 @@ export const PRODUCTS: Readonly<Record<ProductId, ProductRecord>> = merge(M.prod
 export const PRODUCT_IDS = list<ProductId>(M.productIds, L_PRODUCT_IDS)
 export const SHOPPABLE_POSTS: Readonly<Record<ShoppablePostId, ShoppablePostRecord>> = merge(M.posts, L_POSTS)
 export const SHOPPABLE_POST_IDS = list<ShoppablePostId>(M.postIds, L_POST_IDS)
-export const BUYERS: Readonly<Record<BuyerId, BuyerRecord>> = merge(M.buyers, L_BUYERS)
+// STAB-002: the fixture Creator Accounts' minimal Buyer identities, reachable by id only (src/creator/accounts.ts).
+export const BUYERS: Readonly<Record<BuyerId, BuyerRecord>> = merge({ ...M.buyers, ...CREATOR_ACCOUNT_BUYERS }, L_BUYERS)
 export const BUYER_IDS = list<BuyerId>(M.buyerIds, L_BUYER_IDS)
 export const COLLECTIONS: Readonly<Record<CollectionId, CollectionRecord>> = merge(M.collections, L_COLLECTIONS)
 export const COLLECTION_IDS = list<CollectionId>(Object.keys(M.collections), L_COLLECTION_IDS)

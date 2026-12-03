@@ -21,7 +21,7 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 
     await t.open()
     t.ck('the default boot is the marketplace dataset (no ?dataset=legacy in the address)', !page.url().includes('dataset=legacy'))
     const sections = await page.locator('nav[aria-label="Prototype sections"] button').evaluateAll(b => b.map(x => x.getAttribute('aria-label')))
-    t.eq('the shell offers the 12 sections 00..11 (WEB-PARITY-01 removed the Adulis Web App entry)', sections.length, 12)
+    t.eq('the shell offers 13 sections, 00..11 and 13 Mobile Creator (WEB-PARITY-01 removed the Adulis Web App entry; CRE-UX-02 added Creator)', sections.length, 13)
     t.ck('the default section is the Master Demo and it offers no historical flow, only a labelled pointer to ?dataset=legacy', await (async () => {
       const text = await main(page)
       return /dataset=legacy/.test(text) && /not offered on this dataset/i.test(text) && (await page.getByRole('button', { name: 'Start master demo' }).count()) === 0 && !LEGACY.test(text)

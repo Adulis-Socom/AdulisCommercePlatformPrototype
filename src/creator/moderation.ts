@@ -13,7 +13,7 @@
 import { isoAt } from '../simulation/clock.ts'
 import { currentPolicy, type AdmissionResult, type AdmissionState } from './admission.ts'
 import { currentRevision, statusOf } from './authoring.ts'
-import { eligibilityReasons, meetsThreshold, type World } from './rules.ts'
+import { SELLER_AUTHORITY_MESSAGE, canDecideConsent, eligibilityReasons, meetsThreshold, type World } from './rules.ts'
 import type { CaseEvent, CreatorProfile, ModerationCase, Promotion } from './types.ts'
 
 export type ReportReason = 'IMPERSONATION' | 'MISLEADING_PROMOTION' | 'UNAUTHORIZED_BUSINESS_CONTACT'
@@ -91,6 +91,7 @@ export function applyModeration(s: AdmissionState, a: ModerationAction, w: World
       if (a.context !== 'SELLER') return no('WRONG_CONTEXT', 'A business complaint is made in Seller context.')
       const m = w.member(a.actor)
       if (!m || m.relationship_type !== 'OWNERSHIP') return no('NOT_OWNER', 'Only the Seller\'s Owner can file a business complaint in the prototype.')
+      if (!canDecideConsent(m, a.context, m)) return no('MEMBERSHIP_INACTIVE', SELLER_AUTHORITY_MESSAGE.MEMBERSHIP_INACTIVE)
       if (w.seller(m.seller_id)?.lifecycle !== 'ACTIVE') return no('SELLER_NOT_VERIFIED', 'Only an active, verified Adulis Seller can file a business complaint.')
       account = m.account_id
     } else if (!/^AC-[A-Z0-9-]{2,40}$/.test(account)) return no('SIGN_IN_REQUIRED', 'Sign in to report.')

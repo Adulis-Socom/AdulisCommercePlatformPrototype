@@ -30,7 +30,7 @@ export interface PublicLink {
 
 const ID = /^[A-Za-z0-9][A-Za-z0-9_-]{0,39}$/
 const KEYS = ['seller', 'scene', 'product'] as const
-const VIEWS: readonly string[] = ['home', 'search', 'scene', 'product', 'seller', 'collection', 'creator', 'promotion']
+export const VIEWS: readonly string[] = ['home', 'search', 'scene', 'product', 'seller', 'collection', 'creator', 'promotion']
 /** Public slugs are lower-case and opaque (amira-creator-demo, cre-01-pr01). */
 const SLUG = /^[a-z0-9][a-z0-9-]{0,39}$/
 const MAX_QUERY = 80

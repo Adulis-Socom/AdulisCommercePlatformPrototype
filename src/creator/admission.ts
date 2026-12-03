@@ -4,7 +4,8 @@
 // prototype assumptions are CPD-035..041 / FDA-131..137. Suspension, appeals and reports are Batch 29I (CRE-OPS-01): add their actions here.
 import { isoAt } from '../simulation/clock.ts'
 import { approvalProblems, creatorCan, identityConflicts, meetsThreshold, policyAt } from './rules.ts'
-import type { AdmissionPolicy, Application, BusinessClaim, Consent, CreatorFixtures, CreatorProfile, CreatorState, ModerationCase, Operator, Promotion, PromotionRevision, Provider, SocialLink } from './types.ts'
+import { handleProblem, handleSlug, normalizeHandle } from './handles.ts'
+import type { AdmissionPolicy, Application, BusinessClaim, Consent, CreatorFixtures, CreatorProfile, CreatorState, HandleAlias, ModerationCase, Operator, Promotion, PromotionRevision, Provider, SocialLink } from './types.ts'
 
 export const CREATOR_MARKET = 'Ethiopia'
 export interface AdmissionState {
@@ -15,16 +16,20 @@ export interface AdmissionState {
   promotions: Promotion[]; revisions: PromotionRevision[]; consents: Consent[]
   /** PROM-003 (29F part 2): explicit Seller claims of external business references. */
   claims: BusinessClaim[]
+  /** STAB-002: retired handles; each still routes to its own Creator (subject to visibility) and is never given to another Creator. */
+  aliases: HandleAlias[]
 }
 export const seedAdmission = (fx: CreatorFixtures): AdmissionState => ({
   now: 0, policies: fx.admission_policies, creators: fx.creators, links: fx.social_links, applications: fx.applications, cases: fx.moderation_cases, operators: fx.operators,
-  promotions: fx.promotions, revisions: fx.promotion_revisions, consents: fx.consents, claims: fx.business_claims,
+  promotions: fx.promotions, revisions: fx.promotion_revisions, consents: fx.consents, claims: fx.business_claims, aliases: fx.handle_aliases,
 })
 
 export type Decision = 'APPROVE' | 'REQUEST_INFO' | 'REJECT'
 export type AdmissionAction =
   | { type: 'START'; account: string; display_name: string; handle: string }
   | { type: 'EDIT_PROFILE'; account: string; display_name: string; bio: string }
+  /** STAB-002: change the Creator's own Adulis handle (not a provider handle); the old one is retired as an alias of the same Creator. */
+  | { type: 'SET_HANDLE'; account: string; handle: string }
   | { type: 'LINK'; account: string; provider: Provider; subject: string; handle: string; followers: number }
   | { type: 'UNLINK'; account: string; link_id: string }
   | { type: 'SUBMIT'; account: string; note?: string }
@@ -133,9 +138,12 @@ export function applyAdmission(s: AdmissionState, a: AdmissionAction): Admission
     const policy = currentPolicy(s)
     if (!policy) return no('NO_POLICY', 'No admission policy is in force.')
     const id = `CRE-${String(s.creators.length + 1).padStart(2, '0')}`
-    const handle = a.handle.startsWith('@') ? a.handle : `@${a.handle}`
+    // STAB-002: the same uniqueness, format and reserved-word rules as a later handle change (IR-086: they used to apply only on fixture import).
+    const bad = handleProblem(s, a.handle)
+    if (bad) return no(bad.code, bad.message)
+    const handle = normalizeHandle(a.handle)
     const profile: CreatorProfile = {
-      creator_id: id, account_id: a.account, handle, public_slug: handle.slice(1).replace(/[^a-z0-9]+/gi, '-').toLowerCase(), display_name: a.display_name.trim() || handle, bio: '',
+      creator_id: id, account_id: a.account, handle, public_slug: handleSlug(handle), display_name: a.display_name.trim() || handle, bio: '',
       market: CREATOR_MARKET, state: 'DRAFT', revision: 1, approved_at: null, policy_version: null, portrait_asset_id: `${id}-PORTRAIT`, created_at: at, state_changed_at: at, fictional: true,
     }
     const draft: Application = { application_id: `${id}-APP01`, creator_id: id, revision: 1, status: 'DRAFT', submitted_at: null, policy_version: policy.policy_version, threshold_snapshot: policy.follower_threshold, link_ids: [], follower_evidence: [], decision: null }
@@ -156,8 +164,22 @@ export function applyAdmission(s: AdmissionState, a: AdmissionAction): Admission
   }
   // CRE-MOBILE-01 (CPD-041 extended, CPD-043): an APPROVED Creator keeps managing the profile from Creator mode: bio, connected identities. Suspended
   // and closed profiles stay read-only (creatorCan refuses PUBLIC_PROFILE), and an approved Creator never resubmits.
-  const approvedEdit = creator.state === 'APPROVED' && (a.type === 'EDIT_PROFILE' || a.type === 'LINK' || a.type === 'UNLINK') && creatorCan(a.account, creator, 'PUBLIC_PROFILE').allowed
+  const approvedEdit = creator.state === 'APPROVED' && (a.type === 'EDIT_PROFILE' || a.type === 'SET_HANDLE' || a.type === 'LINK' || a.type === 'UNLINK') && creatorCan(a.account, creator, 'PUBLIC_PROFILE').allowed
   if (!approvedEdit && (!gate.allowed || !EDITABLE.includes(creator.state))) return blocked()
+
+  if (a.type === 'SET_HANDLE') {
+    const handle = normalizeHandle(a.handle)
+    if (handle === creator.handle) return { ok: true, code: 'NO_CHANGE', message: `${handle} is already your handle.`, state: s }
+    const bad = handleProblem(s, a.handle, creator.creator_id)
+    if (bad) return no(bad.code, bad.message)
+    // IR-087 / FDS: ids, attribution, consents and Promotions name creator_id, never the handle, so nothing else changes. The old handle stays an alias of
+    // THIS Creator (old Share links keep working while the profile is public); taking back an own retired handle drops that alias.
+    const slug = handleSlug(handle)
+    return yes(`Handle changed to ${handle}. Your old link ${creator.handle} still leads to your profile.`, {
+      creators: put(s.creators, c => c === creator, { handle, public_slug: slug }),
+      aliases: [...s.aliases.filter(x => !(x.creator_id === creator.creator_id && handleSlug(x.old_handle) === slug)), { old_handle: creator.handle, creator_id: creator.creator_id, retired_at: at }],
+    })
+  }
 
   if (a.type === 'EDIT_PROFILE') {
     const name = a.display_name.trim()

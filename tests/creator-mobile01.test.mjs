@@ -111,7 +111,7 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 
     t.ck('You: connected social identities (two verified, simulated)', await you.locator('[data-creator-link][data-link-status="VERIFIED"]').count() === 2)
     t.eq('You: the public profile preview lists the pinned eligible Promotion first', (await you.locator('[data-preview-item]').evaluateAll(e => e.map(x => x.dataset.previewItem))).slice(0, 1).join(), 'CRE-01-PR06')
     t.ck('You: Share link on the proposed /c/ route and Account settings', /\/c\/amira-creator-demo$/m.test(await you.locator('[data-creator-share]').innerText()) && await you.locator('[data-account-settings]').count() === 1)
-    t.eq('You: CRE-01 owns no Seller, so no mode switch is offered from the testing entry', await you.locator('[data-mode-switch]').count(), 0)
+    t.eq('You: CRE-01 owns no Seller, so the only mode switch is back to its own Buyer mode (CRE-UX-02)', (await you.locator('[data-mode-switch]').evaluateAll(e => e.map(x => x.dataset.modeSwitch))).join(), 'buyer')
     await you.getByRole('button', { name: 'Connect Instagram' }).click(); await settle(250)
     await inside('[data-creator-authorize] > div', 'simulated authorization sheet in Creator mode')
     await frame().locator('[data-creator-authorize]').getByRole('button', { name: 'Cancel' }).click(); await settle(200)

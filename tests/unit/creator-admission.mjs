@@ -140,7 +140,7 @@ ck('a revoked (closed) identity no longer blocks another Account — but it need
 
 // ---- unlink / relink ----
 const B = 'AC-BY-03'
-act({ type: 'START', account: B, display_name: 'B', handle: '@b' }); link(B, 'TIKTOK', 0)
+act({ type: 'START', account: B, display_name: 'B', handle: '@bdemo' }); link(B, 'TIKTOK', 0)
 const bl = s.links.at(-1)
 r = act({ type: 'UNLINK', account: B, link_id: bl.link_id })
 ck('UNLINK: the link becomes REVOKED (explicit disconnect)', r.ok && s.links.find(l => l.link_id === bl.link_id).status === 'REVOKED')

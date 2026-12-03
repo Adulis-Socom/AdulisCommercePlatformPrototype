@@ -184,7 +184,7 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 
     await goOp('Creator applications')
     await page.getByRole('button', { name: 'Reset Creator demo' }).click(); await settle()
     t.ck('Reset Creator demo: back to the 8 fixture applications, creator-demo-v1, log cleared', await page.locator('[data-cr-app]').count() === 8 && (await cstate()).policies.length === 1 && (await page.evaluate(k => sessionStorage.getItem(k), KEY)) === null)
-    await hook({ type: 'START', account: ACC, display_name: 'x', handle: '@x' })
+    await hook({ type: 'START', account: ACC, display_name: 'x', handle: '@xdemo' })
     await d.setMode(true)
     await goOp('Unified Work Queue')
     await page.getByRole('button', { name: 'Reset simulation' }).first().click(); await settle()

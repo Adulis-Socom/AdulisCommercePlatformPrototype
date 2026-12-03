@@ -9,6 +9,7 @@ import { score, tokens } from '../buyer-search.ts'
 import type { AdmissionState } from './admission.ts'
 import { coveringConsent, currentRevision, statusOf } from './authoring.ts'
 import { profileOrder } from './promotions.ts'
+import { aliasOwner } from './handles.ts'
 import type { World } from './rules.ts'
 import type { CreatorProfile, Promotion, PromotionRevision, SourceSurface } from './types.ts'
 
@@ -25,8 +26,14 @@ export function publicPromotion(s: AdmissionState, w: World, promotionId: string
   return isPublicCreator(creator) && revision ? { promotion, revision, creator } : undefined
 }
 const SLUG = /^[a-z0-9][a-z0-9-]{0,39}$/
-/** Public routes name the stable opaque slug, never an internal id (ADU-CRE-01 p.7). A malformed slug resolves to nothing. */
-export const creatorBySlug = (s: AdmissionState, slug: string | undefined): CreatorProfile | undefined => (slug && SLUG.test(slug) ? s.creators.find(c => c.public_slug === slug && isPublicCreator(c)) : undefined)
+/** Public routes name the stable opaque slug, never an internal id (ADU-CRE-01 p.7). A malformed slug resolves to nothing. STAB-002: a retired handle's
+ *  slug resolves to the SAME Creator (its alias, never transferred), under the same visibility rule; callers show `public_slug` as the canonical one. */
+export function creatorBySlug(s: AdmissionState, slug: string | undefined): CreatorProfile | undefined {
+  if (!slug || !SLUG.test(slug)) return undefined
+  const id = s.creators.find(c => c.public_slug === slug)?.creator_id ?? aliasOwner(s.aliases, slug)
+  const c = s.creators.find(x => x.creator_id === id)
+  return isPublicCreator(c) ? c : undefined
+}
 export function promotionBySlug(s: AdmissionState, w: World, slug: string | undefined): PublicPromotion | undefined {
   if (!slug || !SLUG.test(slug)) return undefined
   const p = s.promotions.find(x => x.public_slug === slug)

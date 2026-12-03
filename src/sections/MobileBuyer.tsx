@@ -29,7 +29,8 @@ import { findTaxonomy } from '../demo-data/taxonomy'
 import { EditorialContents, EditorialLanding, resolveView } from './editorial-discovery'
 import { InstallPrompt, PublicShareSheet, UnavailableView } from './storefront-public'
 import { CreatorApplication, useCreatorEntry } from './creator-application'
-import { CreatorPhone, useCreatorModeAvailable } from './creator-mode'
+import { CreatorPhone, sellerSwitch, useCreatorModeAvailable } from './creator-mode'
+import { CREATOR_ACCOUNT_BUYER_IDS, clearBuyerAccountRequest, peekBuyerAccount } from '../creator/accounts'
 import { buyerAccount } from '../creator/admission'
 import { buyerLink, installFromSignIn, installMessage, publicUrl, refinesPage, resolveWebRoute, type PublicLink } from '../public-web'
 import { MAX_OPENED, MAX_SEARCHES, orderedDiscounts, orderedFollowing, orderedLocallyMade, rankedForYou, searchTieBreak, type DiscoverySignals } from '../discovery/rank'
@@ -401,13 +402,15 @@ function itemOf(key: SaveKey): CollectionItem {
  * draft of one account can show on another; everything a Buyer keeps lives in the Seller-workspace store under dataset + mode + Buyer, so going back to
  * an account finds it exactly as it was left. Guest is a state of the same mount (it has no Buyer data).
  */
-export default function MobileBuyer({ demoTarget }: { demoTarget?: string }) {
-  const [account, setAccount] = useState<{ buyer: BuyerId; resume?: Screen }>({ buyer: SURFACE_DEFAULTS.buyer })
+export default function MobileBuyer({ demoTarget, onNavigate }: { demoTarget?: string; onNavigate?: (section: string) => void }) {
+  // CRE-UX-02: "Switch to Buyer mode" from the Creator section opens this Account signed in, on its You tab.
+  const [account, setAccount] = useState<{ buyer: BuyerId; resume?: Screen }>(() => { const asked = peekBuyerAccount(); return asked ? { buyer: asked as BuyerId, resume: 'you' } : { buyer: SURFACE_DEFAULTS.buyer } })
+  useEffect(clearBuyerAccountRequest, [])
   // CRE-MOBILE-01: the same signed-in Account in Creator mode, in the same phone; switching back returns to the Buyer's You tab.
   const [creatorMode, setCreatorMode] = useState(false)
   // CRE-DISCOVERY-01: the For You Creator placement experiment (prototype control, off by default, CPD-074); kept across account switches.
   const [fypExperiment, setFypExperiment] = useState(DEFAULT_PLACEMENT.enabled)
-  if (creatorMode) return <CreatorPhone account={buyerAccount(account.buyer)} label={`05 — MOBILE APP · CREATOR MODE · ${shortName(BUYERS[account.buyer].name).toUpperCase()}`} switches={[{ key: 'buyer', label: 'Buyer mode', go: () => { setAccount(a => ({ ...a, resume: 'you' })); setCreatorMode(false) } }]} />
+  if (creatorMode) return <CreatorPhone account={buyerAccount(account.buyer)} label={`05 — MOBILE APP · CREATOR MODE · ${shortName(BUYERS[account.buyer].name).toUpperCase()}`} switches={[{ key: 'buyer', label: 'Buyer mode', go: () => { setAccount(a => ({ ...a, resume: 'you' })); setCreatorMode(false) } }, ...sellerSwitch(buyerAccount(account.buyer), onNavigate)]} />
   return (
     <BuyerCtx.Provider value={account.buyer}>
       <BuyerApp key={account.buyer} demoTarget={demoTarget} buyerId={account.buyer} resume={account.resume} onSwitchAccount={(buyer, resume) => setAccount({ buyer, resume })} onCreatorMode={() => setCreatorMode(true)} fyp={{ on: fypExperiment, set: setFypExperiment }} />
@@ -448,7 +451,8 @@ function publicStart(link: PublicLink | undefined, at: Moment, creators: Creator
     case 'seller': return publicSeller(route.seller) ? { screen: 'seller', seller: route.seller as SellerId } : none
     // CRE-DISCOVERY-01: only an APPROVED Creator and a Promotion whose canonical status is public; anything else (pending, suspended, expired, Private,
     // restricted, unknown, malformed) is the same generic unavailable page, never a hint of what the link named (ADU-CRE-01 p.7, p.9).
-    case 'creator': return creators && creatorBySlug(creators.state, route.slug) ? { screen: 'creator', creator: route.slug } : none
+    // STAB-002: an old (retired) handle's link opens the same Creator under its current slug.
+    case 'creator': { const c = creators && creatorBySlug(creators.state, route.slug); return c ? { screen: 'creator', creator: c.public_slug } : none }
     case 'promotion': return creators && promotionBySlug(creators.state, creators.world, route.slug) ? { screen: 'promotion', promotion: route.slug } : none
     case 'product': {
       const id = route.product as ProductId
@@ -1779,6 +1783,8 @@ function CartCheck({ unavailable, availabilityOf, afterSignIn, seller, sellerRea
 
 /** A Buyer account's label in the prototype selector: the name and where they are. */
 const accountLabel = (id: BuyerId) => { const b = BUYERS[id]; return `${b.name} · ${[b.deliveryArea, b.city].filter(Boolean).join(', ')}` }
+// STAB-002: the fixture Creator Accounts' minimal Buyer identities (no purchases), listed apart from the eleven marketplace Buyers.
+const CREATOR_ACCOUNT_OPTIONS = CREATOR_ACCOUNT_BUYER_IDS.map(id => ({ id, label: `${BUYERS[id as BuyerId].name} · Creator Account` }))
 
 /** The prototype's Buyer account selector (DEMO-003): Guest and the eleven demo Buyers. Switching changes who is signed in and everything that is theirs. */
 function AccountSelect({ value, onChange, label }: { value: string; onChange: (value: string) => void; label: string }) {
@@ -1788,6 +1794,7 @@ function AccountSelect({ value, onChange, label }: { value: string; onChange: (v
       <select aria-label={label} value={value} onChange={event => onChange(event.target.value)} className="h-8 max-w-[11rem] rounded-md border border-border bg-surface px-2 text-xs font-semibold text-text-primary">
         <option value="guest">Guest</option>
         {BUYER_IDS.map(id => <option key={id} value={id}>{accountLabel(id)}</option>)}
+        {CREATOR_ACCOUNT_OPTIONS.length > 0 && <optgroup label="Creator fixture Accounts (no purchases)">{CREATOR_ACCOUNT_OPTIONS.map(o => <option key={o.id} value={o.id}>{o.label}</option>)}</optgroup>}
       </select>
     </label>
   )

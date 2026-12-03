@@ -4,6 +4,7 @@
   "asset03.test.mjs": { "runs": 7, "dataset": "marketplace" },
   "creator-identity01.test.mjs": { "runs": 3, "dataset": "marketplace" },
   "creator-mobile01.test.mjs": { "runs": 3, "dataset": "marketplace" },
+  "stab-s1.test.mjs": { "runs": 3, "dataset": "marketplace" },
   "prom001.test.mjs": { "runs": 3, "dataset": "marketplace" },
   "prom002.test.mjs": { "runs": 3, "dataset": "marketplace" },
   "cre-discovery01.test.mjs": { "runs": 3, "dataset": "marketplace" },
