@@ -13,13 +13,18 @@ import { useWorkspace } from '../seller-workspace'
 import { CREATOR_DATA } from './data'
 import { seedAdmission, type AdmissionResult, type AdmissionState } from './admission'
 import { suppressions } from './authoring'
-import { applyCreator, replayLog, type CreatorAction } from './promotions'
+import { applyCreator, replaySaved, type CreatorAction } from './promotions'
+import { confirmWrite, quarantine, readStored, registerSnapshot, removeStored, reportRecovery, writeStored } from '../persistence'
+import { notify } from '../toast'
 import { worldFromMarketplace, type World } from './rules'
 import { emptyAttribution, issueContext, record, type AttrInput, type AttrState } from './attribution'
 import { onReferral, setReferralHandler, type ReferralHandler, type ReferralSeam, type ReferralStep } from './discovery'
 import { isoAt } from '../simulation/clock'
 
-export const CREATOR_STORAGE_KEY = `${datasetKey('adulis.creator.v1')}|creator`
+// STAB-003: v2 = the founder Creator set (CRE-01..08). A v1 log (which may hold retired CRT/PRM actions) is migrated once: retired-id actions dropped
+// and counted, the rest replayed, then the v1 key is removed (its original bytes are kept under the v2 quarantine key when anything was dropped).
+export const CREATOR_STORAGE_KEY = `${datasetKey('adulis.creator.v2')}|creator`
+export const CREATOR_V1_KEY = `${datasetKey('adulis.creator.v1')}|creator`
 let seeded: AdmissionState | null = null
 const seed = (): AdmissionState => (seeded ??= seedAdmission(CREATOR_DATA!))
 /**
@@ -46,17 +51,27 @@ function effectiveWorld(): World {
 }
 
 function load(): { log: CreatorAction[]; state: AdmissionState } {
-  try {
-    const saved = JSON.parse(sessionStorage.getItem(CREATOR_STORAGE_KEY) ?? '[]') as CreatorAction[]
-    // BUG-29F-3: replayed as history (stock and Scene visibility are not re-checked); the suppression effect below latches what is ineligible NOW.
-    // shortcut: the log stores commands, not events; a real service would store the accepted events.
-    return replayLog(seed(), saved, creatorWorld())
-  } catch { try { sessionStorage.removeItem(CREATOR_STORAGE_KEY) } catch { /* storage unavailable: start from the seed */ } return { log: [], state: seed() } }
+  let read = readStored(CREATOR_STORAGE_KEY), migrating = false
+  if (read.status === 'empty') { read = readStored(CREATOR_V1_KEY); migrating = read.status !== 'empty' }
+  const key = migrating ? CREATOR_V1_KEY : CREATOR_STORAGE_KEY
+  if (read.status === 'corrupt' || (read.status === 'ok' && !Array.isArray(read.value))) {
+    quarantine(key, read.status === 'corrupt' ? read.raw : JSON.stringify(read.value)); reportRecovery('creator', { quarantined: true })
+    return { log: [], state: seed() }
+  }
+  if (read.status !== 'ok') return { log: [], state: seed() }
+  // BUG-29F-3: replayed as history (stock and Scene visibility are not re-checked); the suppression effect below latches what is ineligible NOW.
+  // shortcut: the log stores commands, not events; a real service would store the accepted events.
+  const r = replaySaved(seed(), read.value as unknown[], creatorWorld())
+  if (r.retired || r.skipped) quarantine(CREATOR_STORAGE_KEY, JSON.stringify(read.value))
+  if (migrating || r.retired || r.skipped) { writeStored('creator', CREATOR_STORAGE_KEY, r.log); removeStored([CREATOR_V1_KEY]) }
+  if (r.retired || r.skipped) reportRecovery('creator', { retired: r.retired, skipped: r.skipped })
+  return { log: r.log, state: r.state }
 }
 
 // ---------- CRE-ATTR-01 (29H): referral attribution, a second slice of the same store ----------
 // The accepted EVENTS (not commands) are kept under their own key, so nothing is re-validated on reload; Reset clears them with the Creator log.
-export const ATTRIBUTION_STORAGE_KEY = `${CREATOR_STORAGE_KEY}|attribution`
+// Unchanged key (events, not commands; an unreadable log already shows measurement as unavailable until Reset).
+export const ATTRIBUTION_STORAGE_KEY = `${CREATOR_V1_KEY}|attribution`
 const COUNT_AUTOMATION_KEY = 'adulis.attribution.count-automation' // dev-only test seam (see __ADULIS_ATTR__ below)
 /** `offset` = simulated minutes added to the Creator clock by the dev-only test hook (contexts expire, the baseline turns stale); `unavailable` = the
  *  stored log could not be read: measurement shows as unavailable and records nothing until Reset (browsing is never blocked, ADU-ATTR-01 p.9). */
@@ -85,8 +100,16 @@ function automated(): boolean {
  * UX-FEEDBACK seam (PROTO-STABILIZATION-001 S2): EVERY Creator action result passes here once, after it is applied and stored (never a success before
  * that). S2 routes it to the shared toast host with `setCreatorFeedbackHandler` (skip the automatic SUPPRESS action); screens keep their inline text.
  */
-let creatorFeedback: (result: AdmissionResult, action: CreatorAction) => void = () => {}
-export const setCreatorFeedbackHandler = (fn: (result: AdmissionResult, action: CreatorAction) => void) => { creatorFeedback = fn }
+// S2: `saved` is false when the browser write failed (the change is in memory only). The default handler is the shared toast: refusals as a 3 s
+// error (the inline Result stays the record), successes only once written, the automatic SUPPRESS and an unchanged handle (NO_CHANGE) silent.
+export type CreatorFeedback = (result: AdmissionResult, action: CreatorAction, saved: boolean) => void
+export const creatorToast: CreatorFeedback = (result, action, saved) => {
+  if (action.type === 'SUPPRESS' || result.code === 'NO_CHANGE') return
+  if (!result.ok) notify({ kind: 'error', sticky: false, message: result.message })
+  else confirmWrite(saved, result.message)
+}
+let creatorFeedback: CreatorFeedback = creatorToast
+export const setCreatorFeedbackHandler = (fn: CreatorFeedback) => { creatorFeedback = fn }
 
 export interface CreatorStore {
   state: AdmissionState; world: World; act: (action: CreatorAction) => AdmissionResult; reset: () => void
@@ -103,17 +126,20 @@ function CreatorStoreProvider({ children }: { children: ReactNode }) {
   const [store, setStore] = useState(load)
   const live = useRef(store)
   live.current = store
-  const act = useCallback((action: CreatorAction): AdmissionResult => {
+  registerSnapshot('creator', () => live.current.log)
+  const run = useCallback((action: CreatorAction, quiet: boolean): AdmissionResult => {
     const result = applyCreator(live.current.state, action, creatorWorld())
+    let saved = true
     if (result.state !== live.current.state) { // accepted, or a refused link that recorded its conflict case
       const next = { log: [...live.current.log, action], state: result.state }
       live.current = next
       setStore(next)
-      try { sessionStorage.setItem(CREATOR_STORAGE_KEY, JSON.stringify(next.log)) } catch { /* not persisted */ }
+      saved = writeStored('creator', CREATOR_STORAGE_KEY, next.log)
     }
-    creatorFeedback(result, action)
+    if (!quiet) creatorFeedback(result, action, saved)
     return result
   }, [])
+  const act = useCallback((action: CreatorAction) => run(action, false), [run])
   // CRE-ATTR-01: the attribution slice. The handler reads refs, so it always sees the current Creator state and log.
   const [attr, setAttr] = useState(loadAttr)
   const attrLive = useRef(attr)
@@ -121,8 +147,9 @@ function CreatorStoreProvider({ children }: { children: ReactNode }) {
   const saveAttr = useCallback((next: AttrSlice) => {
     attrLive.current = next
     setAttr(next)
-    try { sessionStorage.setItem(ATTRIBUTION_STORAGE_KEY, JSON.stringify({ state: next.state, offset: next.offset })) } catch { /* not persisted */ }
+    writeStored('attribution', ATTRIBUTION_STORAGE_KEY, { state: next.state, offset: next.offset })
   }, [])
+  registerSnapshot('attribution', () => ({ state: attrLive.current.state, offset: attrLive.current.offset }))
   const attrNow = () => isoAt(live.current.state.now + attrLive.current.offset)
   const handler = useCallback<ReferralHandler>((context, step, viewer) => {
     const a = attrLive.current
@@ -149,7 +176,7 @@ function CreatorStoreProvider({ children }: { children: ReactNode }) {
   // Installed during render, not in an effect: children's mount effects (a shared-link open, a view) run before this provider's effects would.
   if (onReferral !== handler) setReferralHandler(handler)
   const reset = useCallback(() => {
-    try { sessionStorage.removeItem(CREATOR_STORAGE_KEY); sessionStorage.removeItem(ATTRIBUTION_STORAGE_KEY) } catch { /* nothing stored */ }
+    removeStored([CREATOR_STORAGE_KEY, CREATOR_V1_KEY, ATTRIBUTION_STORAGE_KEY])
     const next = { log: [] as CreatorAction[], state: seed() }
     live.current = next
     setStore(next)
@@ -166,7 +193,8 @@ function CreatorStoreProvider({ children }: { children: ReactNode }) {
   }, [workspace, store.state, act])
   // Development and tests only: a DIRECT call into the same action layer the controls use (as window.__ADULIS_SIM__), so a test can prove a refusal the UI never offers.
   if (import.meta.env.DEV && typeof window !== 'undefined') {
-    (window as unknown as { __ADULIS_CREATOR__?: unknown }).__ADULIS_CREATOR__ = { act, state: () => live.current.state, reset }
+    // Quiet (no toast): test set-up and refusal probes are not user feedback.
+    (window as unknown as { __ADULIS_CREATOR__?: unknown }).__ADULIS_CREATOR__ = { act: (a: CreatorAction) => run(a, true), state: () => live.current.state, reset }
     // CRE-ATTR-01 dev-only test seam: read the raw event log, move the attribution clock (expiry, staleness), present a context exactly as the Buyer app
     // would (forgery and stale checks through the real handler) and, for the scripted reconciliation journey only, count this automated session as genuine.
     ;(window as unknown as { __ADULIS_ATTR__?: unknown }).__ADULIS_ATTR__ = {

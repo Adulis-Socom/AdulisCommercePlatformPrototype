@@ -5,7 +5,7 @@
 import { suite, DATASET } from './harness.mjs'
 import { drivers } from './sim-helpers.mjs'
 
-const KEY = 'adulis.creator.v1:marketplace|creator'
+const KEY = 'adulis.creator.v2:marketplace|creator' // STAB-003: the Creator log is versioned v2 (founder set)
 const ACC = 'AC-BY-04'
 const EV = process.env.EVIDENCE_DIR // optional: save the walkthrough screenshots there
 

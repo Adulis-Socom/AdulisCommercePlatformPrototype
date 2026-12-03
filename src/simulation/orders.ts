@@ -291,6 +291,21 @@ function setCourierDelivery(w: World, s: SimState, a: Extract<Action, { type: 'S
   return { ok: true, state: n, note: `Courier Delivery turned off. ${pending.length} pending offer${pending.length === 1 ? '' : 's'} withdrawn. Deliveries already assigned to a Courier continue.` }
 }
 
+/**
+ * STAB-003: replay a saved log over the seed, keeping every action that still applies and skipping (counting) only those that do not, instead of
+ * discarding the whole session when one action no longer replays. A non-object entry is skipped the same way.
+ */
+export function replay(w: World, seed: SimState, saved: readonly unknown[]): { log: Action[]; state: SimState; skipped: number } {
+  let state = seed, skipped = 0
+  const log: Action[] = []
+  for (const a of saved) {
+    let r: Result | null = null
+    try { if (a && typeof a === 'object' && typeof (a as Action).type === 'string') r = apply(w, state, a as Action) } catch { r = null }
+    if (r?.ok) { log.push(a as Action); state = r.state } else skipped++
+  }
+  return { log, state, skipped }
+}
+
 export function apply(w: World, s: SimState, a: Action): Result {
   if (a.type === 'APPLY' || a.type === 'ACCEPT_INVITATION' || a.type === 'WITHDRAW') return relationshipAction(w, s, a)
   if (a.type === 'SELLER_COURIER') return sellerCourierAction(w, s, a)

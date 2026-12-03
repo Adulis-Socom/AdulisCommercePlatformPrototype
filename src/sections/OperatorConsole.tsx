@@ -1163,7 +1163,7 @@ function ChatbotFeedbackPanel() {
   const submit = () => {
     const problem = validateReview(decision, note)
     if (problem || !current || !decision) { setError(problem); return }
-    dispatch({ type: 'feedback-review', id: current.id, review: { decision, note: note.trim(), by: 'Operator (prototype session)', seq: Math.max(0, ...state.botFeedback.map(f => f.review?.seq ?? 0)) + 1 } })
+    dispatch({ type: 'feedback-review', id: current.id, review: { decision, note: note.trim(), by: 'Operator (prototype session)', seq: Math.max(0, ...state.botFeedback.map(f => f.review?.seq ?? 0)) + 1 } }, 'Feedback review recorded.')
     setDecision(''); setNote(''); setError('')
   }
   return (

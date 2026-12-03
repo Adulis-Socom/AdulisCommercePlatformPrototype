@@ -8,20 +8,27 @@ import { usePrototypeMode } from '../prototype-mode'
 import { REPUTATION } from '../demo-data/reputation'
 import { buildFeed } from './feed'
 import { courierConfigured, courierDelivery, type CourierDelivery } from './courier-delivery'
-import { apply, buildWorld, seedState, type Action, type Result, type SimState, type World } from './orders'
+import { apply, buildWorld, replay, seedState, type Action, type Result, type SimState, type World } from './orders'
+import { confirmWrite, quarantine, readStored, registerSnapshot, removeStored, reportRecovery, writeStored } from '../persistence'
+import { notify } from '../toast'
 
 export const STORAGE_KEY = `${datasetKey('adulis.simulation.v1')}|simulation`
 export const WORLD: World = buildWorld(OPERATIONS, CATALOGUE as unknown as Parameters<typeof buildWorld>[1])
 let seeded: SimState | null = null
 export const seed = (): SimState => (seeded ??= seedState(OPERATIONS))
 
+// STAB-003: a corrupt log is quarantined; a readable one keeps every action that still replays and skips only the rest (counted, sticky notice),
+// where it used to discard the whole session when one action failed. The cleaned log is written back.
 function load(): { log: Action[]; state: SimState } {
-  try {
-    const log = JSON.parse(sessionStorage.getItem(STORAGE_KEY) ?? '[]') as Action[]
-    let state = seed()
-    for (const action of log) { const r = apply(WORLD, state, action); if (!r.ok) throw new Error('log no longer replays'); state = r.state }
-    return { log, state }
-  } catch { try { sessionStorage.removeItem(STORAGE_KEY) } catch { /* storage unavailable: the simulation just starts from the seed */ } return { log: [], state: seed() } }
+  const read = readStored(STORAGE_KEY)
+  if (read.status === 'corrupt' || (read.status === 'ok' && !Array.isArray(read.value))) {
+    quarantine(STORAGE_KEY, read.status === 'corrupt' ? read.raw : JSON.stringify(read.value)); reportRecovery('simulation', { quarantined: true })
+    return { log: [], state: seed() }
+  }
+  if (read.status !== 'ok') return { log: [], state: seed() }
+  const r = replay(WORLD, seed(), read.value as unknown[])
+  if (r.skipped) { quarantine(STORAGE_KEY, JSON.stringify(read.value)); writeStored('simulation', STORAGE_KEY, r.log); reportRecovery('simulation', { skipped: r.skipped }) }
+  return { log: r.log, state: r.state }
 }
 
 interface SimContext { sim: SimState; act: (action: Action) => Result; reset: () => void }
@@ -31,20 +38,25 @@ export function SimulationProvider({ children }: { children: ReactNode }) {
   const [store, setStore] = useState(() => (isLegacy ? { log: [] as Action[], state: null as unknown as SimState } : load()))
   const live = useRef(store)
   live.current = store
-  const act = useCallback((action: Action): Result => {
+  registerSnapshot('simulation', () => live.current.log)
+  // UX-FEEDBACK-01: a control's action reports its outcome once it is applied AND written (refusals as a 3 s error; the inline Msg stays the record).
+  const apply_ = useCallback((action: Action, quiet: boolean): Result => {
     const result = apply(WORLD, live.current.state, action)
+    let saved = true
     if (result.ok) {
       const next = { log: [...live.current.log, action], state: result.state }
       live.current = next
       setStore(next)
-      try { sessionStorage.setItem(STORAGE_KEY, JSON.stringify(next.log)) } catch { /* not persisted */ }
+      saved = writeStored('simulation', STORAGE_KEY, next.log)
     }
+    if (!quiet) { if (result.ok) confirmWrite(saved, result.note); else notify({ kind: 'error', sticky: false, message: `Refused: ${result.reason}` }) }
     return result
   }, [])
-  // Development and tests only: a DIRECT call into the shared action layer (the same `act` every control uses), so a test can prove that an action is refused even when the UI hides its control.
-  if (import.meta.env.DEV && typeof window !== 'undefined') (window as unknown as { __ADULIS_SIM__?: unknown }).__ADULIS_SIM__ = { act, state: () => live.current.state }
+  const act = useCallback((action: Action) => apply_(action, false), [apply_])
+  // Development and tests only: a DIRECT call into the shared action layer (the same rules every control uses), so a test can prove that an action is refused even when the UI hides its control. Quiet: test set-up is not user feedback.
+  if (import.meta.env.DEV && typeof window !== 'undefined') (window as unknown as { __ADULIS_SIM__?: unknown }).__ADULIS_SIM__ = { act: (a: Action) => apply_(a, true), state: () => live.current.state }
   const reset = useCallback(() => {
-    try { sessionStorage.removeItem(STORAGE_KEY) } catch { /* nothing stored */ }
+    removeStored([STORAGE_KEY])
     const next = { log: [] as Action[], state: seed() }
     live.current = next
     setStore(next)

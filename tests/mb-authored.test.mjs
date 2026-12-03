@@ -48,7 +48,8 @@ run({ width: 1440, height: 900 }, async (page, h) => {
   await page.locator('input[type=file]').setInputFiles(png); await h.settle(700);
   await page.getByLabel('Price (ETB)').fill('1200'); await page.getByLabel('Available quantity').fill('6');
   await page.getByRole('button', { name: 'Publish Product' }).click(); await h.settle();
-  h.ck('Product published in the Console', /Published \(simulated\)/.test(await txt(page)), (await txt(page)).slice(0, 600));
+  // UX-FEEDBACK-01 (FR-035): the confirmation is the shared toast now (the top-of-page banner was removed); the editor subtitle shows the state.
+  h.ck('Product published in the Console', /· Published/.test(await txt(page)) && /Published \(simulated\)/.test((await page.locator('[data-toast]').allInnerTexts()).join(' ')), (await txt(page)).slice(0, 600));
   await nav(page, h, 'Content'); await page.getByRole('button', { name: 'Create Scene' }).click(); await h.settle();
   await page.locator('input[type=file]').setInputFiles(png); await h.settle(600);
   await page.getByLabel(/Photo description/).fill('A linen dress on a chair'); await page.getByLabel('Caption').fill('Buyer scene caption');

@@ -1,3 +1,4 @@
+import { useNotSaved } from '../../ToastHost'
 import { useMemo, useRef, useState, type KeyboardEvent, type MouseEvent } from 'react'
 import { Button } from '../../components/ui/Button'
 import { Textarea, TextInput } from '../../components/ui/Input'
@@ -98,7 +99,7 @@ function SeededSceneEditor({ sceneId, sellerId, at, onBack }: { sceneId: string;
   const choices = free.map(p => ({ value: p.id, label: `${p.name} (${p.stock} in stock)` }))
   const nameOf = (pid: string) => state.products[pid]?.name || PRODUCTS[pid as keyof typeof PRODUCTS]?.name || pid
   const live = new Set(eligible.map(p => p.id))
-  const save = (next: TagState<PinTag>, message: string) => { dispatch({ type: 'scene-tags', scene: sceneId, tags: next }); setBanner(message) }
+  const save = (next: TagState<PinTag>, message: string) => { dispatch({ type: 'scene-tags', scene: sceneId, tags: next }, message); setBanner(message) }
   const visibility = seededStatus(sceneId, at)
   const [photo, photoFailed] = usePhoto(own?.image ?? scenePhotoUrl(sceneId))
   const canPlace = !!photo && !!rev
@@ -122,7 +123,7 @@ function SeededSceneEditor({ sceneId, sellerId, at, onBack }: { sceneId: string;
   const onFile = async (file: File | undefined) => {
     if (!file) return
     if (!ACCEPT.includes(file.type) || file.size > MAX_BYTES) { setFileError('Choose a JPEG, PNG or WebP photo up to 10 MB.'); return }
-    setFileError(''); dispatch({ type: 'scene-photo', scene: sceneId, photo: { image: await toThumbnail(file, 1200), alt: own?.alt ?? '' } })
+    setFileError(''); dispatch({ type: 'scene-photo', scene: sceneId, photo: { image: await toThumbnail(file, 1200), alt: own?.alt ?? '' } }, 'Scene photo replaced.')
     setBanner(cov.positioned ? 'Photo replaced. Placed tags now need review: confirm or move each one before Buyers see it.' : 'Photo replaced.')
   }
   return (
@@ -136,7 +137,7 @@ function SeededSceneEditor({ sceneId, sellerId, at, onBack }: { sceneId: string;
             <span data-pin-coverage role="status" className="text-sm font-semibold">{cov.positioned} of {cov.tags} tag{cov.tags === 1 ? '' : 's'} positioned{cov.review ? ` · ${cov.review} need${cov.review === 1 ? 's' : ''} review` : ''}</span>
             <span className="flex-1" />
             <label className="inline-flex min-h-11 cursor-pointer items-center rounded-lg border border-border bg-surface px-4 text-sm font-semibold hover:bg-surface-raised">Replace photo<input type="file" accept={ACCEPT.join(',')} className="sr-only" onChange={e => { void onFile(e.target.files?.[0]); e.target.value = '' }} /></label>
-            {own && scenePhotoUrl(sceneId) && <Button variant="tertiary" size="sm" onClick={() => { dispatch({ type: 'scene-photo', scene: sceneId, photo: null }); setBanner('The supplied photo is back. Pins placed on it show again; pins placed on your photo need review.') }}>Use supplied photo</Button>}
+            {own && scenePhotoUrl(sceneId) && <Button variant="tertiary" size="sm" onClick={() => { dispatch({ type: 'scene-photo', scene: sceneId, photo: null }, 'Supplied Scene photo restored.'); setBanner('The supplied photo is back. Pins placed on it show again; pins placed on your photo need review.') }}>Use supplied photo</Button>}
           </div>
           {fileError && <p role="alert" className="mb-2 text-xs text-danger">{fileError}</p>}
           {own && <div className="mb-3 max-w-md"><TextInput label="Photo description (for people who cannot see it)" value={own.alt} maxLength={140} onChange={e => dispatch({ type: 'scene-photo', scene: sceneId, photo: { ...own, alt: e.target.value } })} /></div>}
@@ -184,6 +185,7 @@ function SeededSceneEditor({ sceneId, sellerId, at, onBack }: { sceneId: string;
 
 function SceneEditor({ sellerId, at, id, onBack }: { sellerId: SellerId; at: Moment; id: string | null; onBack: (message?: string) => void }) {
   const { state, dispatch, next } = useWorkspace()
+  const notSaved = useNotSaved('workspace') // STAB-003
   const initial: WsScene = useMemo(() => (id && state.scenes[id]) || { id: '', seller: sellerId, status: 'draft', caption: '', image: null, alt: '', tags: [], updated: 0 }, [])
   const [s, setS] = useState<WsScene>(initial)
   const baseline = useRef(JSON.stringify(initial))
@@ -226,7 +228,7 @@ function SceneEditor({ sellerId, at, id, onBack }: { sellerId: SellerId; at: Mom
 
   const persist = (status: WsScene['status'], message: string) => {
     const saved = { ...s, id: s.id || next('scene'), status, updated: Date.now() }
-    dispatch({ type: 'scene', item: saved }); setS(saved); baseline.current = JSON.stringify(saved); setAttempted(false); setBanner(message)
+    dispatch({ type: 'scene', item: saved }, message); setS(saved); baseline.current = JSON.stringify(saved); setAttempted(false); setBanner(message)
   }
   const saveDraft = () => persist('draft', 'Draft saved. Nothing is visible to Buyers.')
   const publish = () => {
@@ -292,8 +294,8 @@ function SceneEditor({ sellerId, at, id, onBack }: { sellerId: SellerId; at: Mom
             {s.status === 'draft' && <><Button variant="secondary" onClick={saveDraft}>Save draft</Button><Button onClick={publish}>Publish Scene</Button></>}
             {s.status === 'published' && <><Button onClick={publish} disabled={!dirty}>Save changes</Button><Button variant="tertiary" onClick={() => persist('draft', 'Returned to draft. Buyers no longer see this Scene.')}>Return to draft</Button><Button variant="tertiary" onClick={() => persist('archived', 'Archived. Buyers no longer see this Scene; return it to draft to publish it again.')}>Archive</Button></>}
             {s.status === 'archived' && <Button variant="secondary" onClick={() => persist('draft', 'Returned to draft. Edit it, then publish again.')}>Return to draft</Button>}
-            {s.id && s.status === 'draft' && <Button variant="tertiary" onClick={() => { dispatch({ type: 'remove', collection: 'scenes', id: s.id }); onBack('Draft deleted.') }}>Delete draft</Button>}
-            <span role="status" className="text-xs text-text-muted">{dirty ? 'Unsaved changes' : s.id ? 'All changes saved' : ''}</span>
+            {s.id && s.status === 'draft' && <Button variant="tertiary" onClick={() => { dispatch({ type: 'remove', collection: 'scenes', id: s.id }, 'Scene draft deleted.'); onBack('Draft deleted.') }}>Delete draft</Button>}
+            <span role="status" className="text-xs text-text-muted">{dirty ? 'Unsaved changes' : s.id ? (notSaved ? 'Kept in memory only (not saved)' : 'All changes saved') : ''}</span>
           </div>
         </div>
         <ScenePreview s={s} state={state} at={at} visibility={visibility} nameOf={nameOf} />

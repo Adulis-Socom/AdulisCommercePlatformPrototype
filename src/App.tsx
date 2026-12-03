@@ -19,6 +19,7 @@ import { PrototypeModeProvider, SimulationBadge } from './prototype-mode'
 import { SellerWorkspaceProvider } from './seller-workspace'
 import { SimulationProvider } from './simulation/store'
 import { CreatorProvider } from './creator/store'
+import { ToastHost } from './ToastHost'
 import { parsePublicLink, parsePublicPath, publicUrl, type PublicLink } from './public-web'
 
 export type SectionKey =
@@ -326,6 +327,8 @@ export default function App() {
           <div className="flow-guide-actions mt-4 flex items-center gap-2"><button disabled={journey.stage === 0} onClick={() => moveFlow(-1)} className="rounded-lg border border-border px-3 py-2 text-xs font-semibold text-text-secondary disabled:opacity-40">Previous</button><span className="flex-1" />{journey.stage < flow.stages.length - 1 ? <button onClick={() => moveFlow(1)} className="rounded-lg bg-brand px-3 py-2 text-xs font-semibold text-on-brand">Next frame →</button> : <button onClick={() => { setJourney(null); setActive('10-demo-flows') }} className="rounded-lg bg-success px-3 py-2 text-xs font-semibold text-on-status">Finish demo</button>}</div>
         </div>
       )}
+      {/* UX-FEEDBACK-01 / STAB-003: the one shared toast host and the persistent "Not saved" note, for every section. */}
+      <ToastHost />
     </div>
     </CreatorProvider>
     </SimulationProvider>

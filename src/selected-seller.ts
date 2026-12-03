@@ -4,6 +4,7 @@
 // Session only (sessionStorage, namespaced by dataset); a reload returns to the surface default, as the whole prototype does.
 import { useSyncExternalStore } from 'react'
 import { datasetKey } from './marketplace/registry'
+import { writeStored } from './persistence'
 
 const KEY = datasetKey('adulis.selected-seller.v1')
 let current: string | undefined = (() => { try { return sessionStorage.getItem(KEY) ?? undefined } catch { return undefined } })()
@@ -13,7 +14,7 @@ export const getSelectedSeller = (): string | undefined => current
 export function setSelectedSeller(id: string): void {
   if (id === current) return
   current = id
-  try { sessionStorage.setItem(KEY, id) } catch { /* the choice still holds until reload */ }
+  writeStored('selected-seller', KEY, id) // a failure is reported; the choice still holds until reload
   listeners.forEach(l => l())
 }
 export const useSelectedSeller = (): string | undefined => useSyncExternalStore(l => { listeners.add(l); return () => { listeners.delete(l) } }, getSelectedSeller)

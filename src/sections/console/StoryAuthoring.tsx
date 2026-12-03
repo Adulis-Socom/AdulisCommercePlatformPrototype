@@ -43,8 +43,8 @@ export default function StoryAuthoring({ sellerId, at }: { sellerId: SellerId; a
               <Thumb src={story.image} label="Story" className="h-14 w-14" />
               <div className="min-w-0 flex-1"><div className="truncate text-sm font-semibold">{story.text || 'Photo only'}</div><div className="font-mono text-[10px] text-text-muted">{story.id}{target ? ` · links to ${target}` : ''}{phase === 'live' || phase === 'hidden' ? ` · ${left(hoursLeft)}` : ''}</div>{phase === 'hidden' && <div className="text-xs text-warning">Hidden from Buyers: the linked {story.link?.kind} is not available right now.</div>}</div>
               <span className={`rounded-full px-2.5 py-1 text-[11px] font-semibold ${PHASE[phase].cls}`}>{PHASE[phase].label}</span>
-              {(phase === 'live' || phase === 'hidden') && <Button size="sm" variant="tertiary" onClick={() => dispatch({ type: 'story', item: { ...story, status: 'withdrawn' } })}>Withdraw</Button>}
-              {phase === 'draft' && <><Button size="sm" variant="secondary" aria-label={`Edit draft ${story.id}`} onClick={() => { setNotice(''); setEditing({ id: story.id }) }}>Edit</Button><Button size="sm" variant="tertiary" aria-label={`Delete draft ${story.id}`} onClick={() => dispatch({ type: 'remove', collection: 'stories', id: story.id })}>Delete</Button></>}
+              {(phase === 'live' || phase === 'hidden') && <Button size="sm" variant="tertiary" onClick={() => dispatch({ type: 'story', item: { ...story, status: 'withdrawn' } }, 'Story withdrawn. Buyers no longer see it.')}>Withdraw</Button>}
+              {phase === 'draft' && <><Button size="sm" variant="secondary" aria-label={`Edit draft ${story.id}`} onClick={() => { setNotice(''); setEditing({ id: story.id }) }}>Edit</Button><Button size="sm" variant="tertiary" aria-label={`Delete draft ${story.id}`} onClick={() => dispatch({ type: 'remove', collection: 'stories', id: story.id }, 'Story draft deleted.')}>Delete</Button></>}
             </li>
           )
         })}</ul>}
@@ -86,11 +86,11 @@ function StoryEditor({ sellerId, at, id, onBack }: { sellerId: SellerId; at: Mom
   const build = (status: WsStory['status']): WsStory => ({ id: draft?.id ?? next('story'), seller: sellerId, image, alt, text: text.trim(), link: kind === 'none' || !target ? null : { kind, id: target }, status, publishedAt: status === 'published' ? state.clockHours : null })
   const publish = () => {
     if (problems().length) { setAttempted(true); requestAnimationFrame(() => summary.current?.focus()); return }
-    dispatch({ type: 'story', item: build('published') }); onBack(`Story published (simulated). It stays live for ${STORY_LIFETIME_HOURS} prototype hours.`)
+    dispatch({ type: 'story', item: build('published') }, 'Story published (simulated).'); onBack(`Story published (simulated). It stays live for ${STORY_LIFETIME_HOURS} prototype hours.`)
   }
   const saveDraft = () => {
     if (!image) { setAttempted(true); requestAnimationFrame(() => summary.current?.focus()); return }
-    dispatch({ type: 'story', item: build('draft') }); onBack('Draft saved.')
+    dispatch({ type: 'story', item: build('draft') }, 'Story draft saved.'); onBack('Draft saved.')
   }
 
   return (

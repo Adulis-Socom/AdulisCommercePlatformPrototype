@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Button } from '../../components/ui/Button'
 import { SearchInput, Textarea, TextInput } from '../../components/ui/Input'
 import { ProductMediaEditor } from '../ProductMediaEditor'
+import { useNotSaved } from '../../ToastHost'
 import { PRODUCTS, activeDiscount, fulfilmentOptionsAt, sellerProductsAt, type Moment, type ProductId, type SellerId } from '../../demo-data'
 import { LIVE_PRODUCTS, liveProductDetails } from '../../demo-data/live'
 import { productPhotoUrls, thumbOf } from '../../marketplace/assets'
@@ -109,6 +110,7 @@ function ProductList({ sellerId, at, notice, onOpen }: { sellerId: SellerId; at:
 
 function ProductEditor({ sellerId, at, id, onBack }: { sellerId: SellerId; at: Moment; id: string | null; onBack: (message?: string) => void }) {
   const { state, dispatch, next } = useWorkspace()
+  const notSaved = useNotSaved('workspace') // STAB-003: the bar never says "saved" while writes fail
   const initial = useMemo(() => {
     if (!id) return blankProduct('', sellerId, state, at)
     if (id in PRODUCTS) return fromSeed(id as ProductId, sellerId, state, at)
@@ -119,7 +121,6 @@ function ProductEditor({ sellerId, at, id, onBack }: { sellerId: SellerId; at: M
   // Errors are derived once publishing has been attempted, so each disappears as soon as its field is fixed.
   const [attempted, setAttempted] = useState(false)
   const [nameError, setNameError] = useState(false)
-  const [banner, setBanner] = useState('')
   const [preview, setPreview] = useState(false)
   const [confirm, setConfirm] = useState<'discard' | 'delete' | null>(null)
   const [defs, setDefs] = useState<readonly TaxonomyAttribute[] | null | 'loading'>(null)
@@ -156,15 +157,17 @@ function ProductEditor({ sellerId, at, id, onBack }: { sellerId: SellerId; at: M
   const persist = (status: WsProduct['status'], message: string) => {
     const attributes = defs === 'loading' ? p.attributes : Object.fromEntries(Object.entries(p.attributes).filter(([k, v]) => v && fits(k, v)))
     const saved: WsProduct = { ...p, attributes, id: p.id || next('product'), status, updated: Date.now() }
-    dispatch({ type: 'product', item: saved })
-    setP(saved); baseline.current = comparable(saved); setAttempted(false); setNameError(false); setBanner(message)
+    // UX-FEEDBACK-01 (FR-035): confirmed by the shared toast once written, not by a banner inserted far above a Seller who saved from the bottom
+    // of the form (that insertion shifted the content in browsers without scroll anchoring and was off screen). The sticky bar still says "All changes saved" (or "Kept in memory only").
+    dispatch({ type: 'product', item: saved }, message)
+    setP(saved); baseline.current = comparable(saved); setAttempted(false); setNameError(false)
   }
   const saveDraft = () => {
     if (p.name.trim().length < 2) { setNameError(true); focusField('name'); return }
     persist('draft', 'Draft saved. Nothing is visible to Buyers.')
   }
   const publish = () => {
-    if (issues.length) { setAttempted(true); setBanner(''); requestAnimationFrame(() => summary.current?.focus()); return }
+    if (issues.length) { setAttempted(true); requestAnimationFrame(() => summary.current?.focus()); return }
     persist('published', p.status === 'published' ? 'Changes saved.' : 'Published (simulated). This Product can now be tagged in Scenes and linked from Stories.')
   }
   const back = () => { if (dirty) setConfirm('discard'); else onBack() }
@@ -189,7 +192,6 @@ function ProductEditor({ sellerId, at, id, onBack }: { sellerId: SellerId; at: M
       actions={<><Button variant="tertiary" onClick={back}>← Back to Products</Button><Button variant="tertiary" onClick={() => setPreview(v => !v)} aria-pressed={preview}>{preview ? 'Close preview' : 'Preview'}</Button></>}>
       {confirm === 'discard' && <div className="mb-4"><Notice tone="warning" role="alert" title="Leave without saving?"><div className="mt-2 flex gap-2"><Button size="sm" onClick={() => onBack()}>Discard changes</Button><Button size="sm" variant="tertiary" onClick={() => setConfirm(null)}>Keep editing</Button></div></Notice></div>}
       {confirm === 'delete' && <div className="mb-4"><Notice tone="danger" role="alert" title="Delete this draft?"><p>It disappears from this session. Published Products are never deleted here.</p><div className="mt-2 flex gap-2"><Button size="sm" onClick={() => { dispatch({ type: 'remove', collection: 'products', id: p.id }); onBack('Draft deleted.') }}>Delete draft</Button><Button size="sm" variant="tertiary" onClick={() => setConfirm(null)}>Cancel</Button></div></Notice></div>}
-      {banner && <div className="mb-4"><Notice tone="success" role="status">{banner}</Notice></div>}
       {errors.length > 0 && (
         <div ref={summary} tabIndex={-1} role="alert" className="mb-4 rounded-xl border border-danger bg-danger-bg p-4 text-sm outline-none">
           <div className="font-semibold">{errors.length === 1 ? '1 thing to fix before publishing' : `${errors.length} things to fix before publishing`}</div>
@@ -283,7 +285,7 @@ function ProductEditor({ sellerId, at, id, onBack }: { sellerId: SellerId; at: M
             {p.status === 'draft' && <><Button variant="secondary" onClick={saveDraft}>Save draft</Button><Button onClick={publish}>Publish Product</Button></>}
             {p.status === 'published' && <><Button onClick={publish} disabled={!dirty}>Save changes</Button><Button variant="tertiary" onClick={() => persist('draft', 'Returned to draft. Buyers no longer see this Product.')}>Return to draft</Button></>}
             {!p.seeded && p.id && p.status === 'draft' && <Button variant="tertiary" onClick={() => setConfirm('delete')}>Delete draft</Button>}
-            <span className="text-xs text-text-muted" role="status">{dirty ? 'Unsaved changes' : p.id ? 'All changes saved' : ''}</span>
+            <span className="text-xs text-text-muted" role="status">{dirty ? 'Unsaved changes' : p.id ? (notSaved ? 'Kept in memory only (not saved)' : 'All changes saved') : ''}</span>
           </div>
         </div>
         {preview && <ProductPreview p={p} stock={stock} />}

@@ -7,6 +7,7 @@
 import { createContext, useContext, useEffect, useLayoutEffect, useState, type ReactNode } from 'react'
 import { BASELINE_ID, isCandidate, isFixed, paletteById, type ThemeMode } from './palettes'
 import { ctoTokens, themeTokens } from './tokens'
+import { writeStored } from '../persistence'
 
 export type ModeChoice = ThemeMode | 'system'
 
@@ -33,13 +34,8 @@ export function readStoredChoice(): ThemeChoice {
   return DEFAULT_CHOICE
 }
 
-function storeChoice(choice: ThemeChoice) {
-  try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(choice))
-  } catch {
-    // Storage unavailable: the choice lasts for this page only.
-  }
-}
+// STAB-003: a failed write is reported through the shared persistence helper (the choice lasts for this page only).
+const storeChoice = (choice: ThemeChoice) => writeStored('theme', STORAGE_KEY, choice, () => localStorage)
 
 const systemMode = (): ThemeMode => (window.matchMedia?.(DARK_QUERY).matches ? 'dark' : 'light')
 

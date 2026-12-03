@@ -1,5 +1,6 @@
 import type { Generated } from './notifications/buyer'
-import { createContext, useContext, useEffect, useMemo, useReducer, type Dispatch, type ReactNode } from 'react'
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { confirmWrite, keepValidSections, quarantine, readStored, registerSnapshot, reportRecovery, writeStored } from './persistence'
 import { migrateTags, photoRevision, tagNumber, tagsFromProducts, visiblePins, type PinTag, type Tag, type TagState } from './scene-tags'
 import { scenePhotoRevision } from './marketplace/assets'
 import { DEFAULT_SNAPSHOT, MARKET, PRODUCTS, SELLERS, SHOPPABLE_POSTS, SURFACE_DEFAULTS, buyerVisibleSellers, sellerProductsAt, type Moment, type ProductId, type Santim, type SellerId } from './demo-data'
@@ -196,24 +197,50 @@ function moveClock(state: WorkspaceState, delta: number): WorkspaceState {
   return { ...state, clockHours, stories }
 }
 
+/**
+ * STAB-003: a corrupt saved copy is quarantined (`<key>|quarantine`), never silently dropped; a readable one keeps every section and Scene that is
+ * still valid and skips only what is not, with a sticky notice. The cleaned copy is written back at once.
+ */
 const load = (): WorkspaceState => {
-  try {
-    const saved = { ...EMPTY, ...JSON.parse(sessionStorage.getItem(KEY) ?? 'null') } as WorkspaceState
-    return { ...saved, scenes: Object.fromEntries(Object.entries(saved.scenes).map(([id, scene]) => [id, migrateScene(scene)])) } // FR-001: old Scenes get tag ids
-  } catch { return EMPTY }
+  const read = readStored(KEY)
+  if (read.status === 'corrupt') { quarantine(KEY, read.raw); reportRecovery('workspace', { quarantined: true }); return EMPTY }
+  if (read.status !== 'ok') return EMPTY
+  const { value: saved, dropped } = keepValidSections(read.value, EMPTY)
+  const scenes: Record<string, WsScene> = {}
+  for (const [id, scene] of Object.entries(saved.scenes)) { try { scenes[id] = migrateScene(scene) } catch { dropped.push(`scenes.${id}`) } } // FR-001: old Scenes get tag ids
+  const state = { ...saved, scenes }
+  if (dropped.length) { quarantine(KEY, JSON.stringify(read.value)); writeStored('workspace', KEY, state); reportRecovery('workspace', { dropped }) }
+  return state
 }
 
-const Ctx = createContext<{ state: WorkspaceState; dispatch: Dispatch<Action>; next: (kind: 'product' | 'scene' | 'story') => string }>({ state: EMPTY, dispatch: () => {}, next: () => '' })
+/** `dispatch(action, confirm?)`: applies the action, writes the session, and only then shows `confirm` as a success toast (or says it is kept in
+ *  memory only when the write failed). Returns false when the action changed nothing (no toast). */
+export type WorkspaceDispatch = (action: Action, confirm?: string) => boolean
+const Ctx = createContext<{ state: WorkspaceState; dispatch: WorkspaceDispatch; next: (kind: 'product' | 'scene' | 'story') => string }>({ state: EMPTY, dispatch: () => false, next: () => '' })
 
 export function SellerWorkspaceProvider({ children }: { children: ReactNode }) {
-  const [state, rawDispatch] = useReducer(reducer, undefined, load)
-  useEffect(() => { try { sessionStorage.setItem(KEY, JSON.stringify(state)) } catch { /* quota: the workspace still works until reload */ } }, [state])
+  const [state, setState] = useState(load)
+  // STAB-003: written synchronously inside dispatch (not in an effect), so a confirmation follows the actual write. The ref lets several dispatches in one event chain.
+  const live = useRef(state)
+  live.current = state
+  registerSnapshot('workspace', () => live.current)
+  // Once at start (after load has quarantined anything unreadable): the session owns its key from the first render, and a storage that cannot be
+  // written is reported before the first change.
+  useEffect(() => { writeStored('workspace', KEY, live.current) }, [])
+  const dispatch = useCallback<WorkspaceDispatch>((action, confirm) => {
+    const next = reducer(live.current, action)
+    if (next === live.current) return false
+    live.current = next
+    setState(next)
+    const saved = writeStored('workspace', KEY, next)
+    if (confirm) confirmWrite(saved, confirm)
+    return true
+  }, [])
   // Ids come from a counter in the state, so they are stable and readable (PRD-NEW-001), never random.
   // FIX-001: publish the effective seeded Product/Seller values before children render (idempotent; keyed on the state).
   const overlay = useMemo(() => effectiveOverlay(state), [state])
   setLiveOverlay(overlay.products, overlay.sellers, overlay.authored)
   const value = useMemo(() => {
-    const dispatch: Dispatch<Action> = rawDispatch
     const next = (kind: 'product' | 'scene' | 'story') => {
       const prefix = `${{ product: 'PRD', scene: 'SCN', story: 'STY' }[kind]}-NEW-`
       const pool = { product: state.products, scene: state.scenes, story: state.stories }[kind]
@@ -221,7 +248,7 @@ export function SellerWorkspaceProvider({ children }: { children: ReactNode }) {
       return `${prefix}${String(max + 1).padStart(3, '0')}`
     }
     return { state, dispatch, next }
-  }, [state])
+  }, [state, dispatch])
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>
 }
 export const useWorkspace = () => useContext(Ctx)

@@ -52,7 +52,7 @@ export function BotSetup({ sellerId, at }: { sellerId: SellerId; at: Moment }) {
     if (form.warrantyOffered === 'yes' && !form.warranty.trim()) return setError('Add the warranty summary, or choose "Not set".')
     if (partial) { setNotice(''); setError('Returns and exchanges is partly filled. The assistant uses it only when all four parts are present: add the rest or clear them.'); return }
     setError('')
-    dispatch({ type: 'bot', seller: sellerId, config: { ...form, products: Object.fromEntries(Object.entries(form.products).filter(([, k]) => Object.values(k).some(v => (Array.isArray(v) ? v.length : String(v ?? '').trim())))) } })
+    dispatch({ type: 'bot', seller: sellerId, config: { ...form, products: Object.fromEntries(Object.entries(form.products).filter(([, k]) => Object.values(k).some(v => (Array.isArray(v) ? v.length : String(v ?? '').trim())))) } }, 'Assistant policies saved.')
     setNotice('Saved. Missing items only limit what the assistant answers; they never stop a Product from being published.')
   }
   const dirty = JSON.stringify(form) !== JSON.stringify({ ...blankBotConfig(), ...saved })

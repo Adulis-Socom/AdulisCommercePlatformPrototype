@@ -7,6 +7,8 @@ import { Thumb } from '../sections/console/kit'
 import { productPhotoUrls } from '../marketplace/assets'
 import { useSim, WORLD } from './store'
 import { useCreators } from '../creator/store'
+import { exportSession } from '../persistence'
+import { notify } from '../toast'
 import { courierDelivery } from './courier-delivery'
 import { OrderFeedback } from './feedback-ui'
 import { OrderReview, ReviewChip } from './reviews-ui'
@@ -45,7 +47,9 @@ export function SimBar() {
         <span data-sim-clock className="font-mono">Simulated time {fmtAt(isoAt(sim.now))} (+{sim.now} min)</span>
         <span className="font-semibold">Advance simulated time</span>
         {[5, 15].map(m => <button key={m} type="button" aria-label={`Advance simulated time by ${m} minutes`} onClick={() => act({ type: 'ADVANCE_TIME', minutes: m })} className="min-h-7 rounded-full bg-surface px-2.5 font-semibold text-brand-text">+{m} min</button>)}
-        <button type="button" onClick={() => { reset(); creators?.reset() }} className="min-h-7 rounded-full bg-surface px-2.5 font-semibold text-danger">Reset simulation</button>
+        <button type="button" onClick={() => { reset(); creators?.reset(); notify({ kind: 'info', message: 'Simulation and Creator session reset to the seeded demo data.' }) }} className="min-h-7 rounded-full bg-surface px-2.5 font-semibold text-danger">Reset simulation</button>
+        {/* STAB-003: the same scope as Reset, downloaded as JSON before (or instead of) clearing it. No network. */}
+        <button type="button" data-export-simulation onClick={() => exportSession(['simulation', 'creator', 'attribution'], 'adulis-simulation')} className="min-h-7 rounded-full bg-surface px-2.5 font-semibold text-brand-text">Export session</button>
       </div>
     </div>
   )

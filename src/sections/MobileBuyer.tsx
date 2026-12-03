@@ -2,6 +2,7 @@ import { Fragment, createContext, useContext, useEffect, useId, useLayoutEffect,
 import { Button } from '../components/ui/Button'
 import { PhoneInput, SearchInput, Select, Textarea, TextInput } from '../components/ui/Input'
 import { BuyerChat } from './buyer-chat'
+import { ToastSlot } from '../ToastHost'
 import { useBuyerFeed, type BuyerFeed } from './buyer-notifications'
 import { TYPE_DETAIL, TYPE_LABEL, settingsFor, type BuyerNotification, type NotificationType } from '../notifications/buyer'
 import { buyerKey, sessionOf, useWorkspace, type BuyerSession } from '../seller-workspace'
@@ -1540,7 +1541,7 @@ function BuyerApp({ demoTarget, buyerId, resume, onSwitchAccount, onCreatorMode,
   if (pub) return (
     <PublicView.Provider value={true}>
       <div className="buyer-public-stage flex h-full justify-center bg-background" data-public-buyer data-public-screen={shown}>
-        <div className="buyer-public relative flex h-full w-full max-w-[480px] flex-col overflow-hidden bg-surface shadow-[0_0_0_1px_var(--color-border)]">{body}</div>
+        <div className="buyer-public relative flex h-full w-full max-w-[480px] flex-col overflow-hidden bg-surface shadow-[0_0_0_1px_var(--color-border)]">{body}<ToastSlot /></div>
       </div>
     </PublicView.Provider>
   )

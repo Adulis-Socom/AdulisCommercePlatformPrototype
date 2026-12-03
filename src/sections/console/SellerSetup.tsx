@@ -1,3 +1,4 @@
+import { useNotSaved } from '../../ToastHost'
 import { useMemo, useState } from 'react'
 import { Button } from '../../components/ui/Button'
 import { Textarea, TextInput } from '../../components/ui/Input'
@@ -10,6 +11,7 @@ import { ownerOf, useCourierDelivery } from '../../simulation/store'
 /** SC-001: Seller onboarding and readiness. Store profile, Seller information, service coverage, fulfilment, catalogue readiness. */
 export default function SellerSetup({ sellerId, at, onNavigate }: { sellerId: SellerId; at: Moment; onNavigate: (key: 'products') => void }) {
   const { state, dispatch } = useWorkspace()
+  const notSaved = useNotSaved('workspace') // STAB-003
   // COURIER-FIX-01: Courier Delivery is read from, and written to, the shared simulation state (the one flag courierDelivery() decides on); null on legacy.
   const cd = useCourierDelivery(sellerId)
   const stored = state.setup[sellerId] ?? defaultSetup(sellerId)
@@ -34,7 +36,7 @@ export default function SellerSetup({ sellerId, at, onNavigate }: { sellerId: Se
   const save = () => {
     setAttempted(true)
     const sync = syncCourier(form.courier)
-    dispatch({ type: 'setup', seller: sellerId, setup: { ...form, courier: sync.courier, blank: false } })
+    dispatch({ type: 'setup', seller: sellerId, setup: { ...form, courier: sync.courier, blank: false } }, 'Store setup saved.')
     if (sync.courier !== form.courier) set({ courier: sync.courier })
     const remaining = items.filter(i => !i.done)
     setBanner((remaining.length ? `Saved. ${remaining.length} of ${items.length} items still need attention.` : 'Saved. Your store is ready to publish.') + sync.note)
@@ -109,7 +111,7 @@ export default function SellerSetup({ sellerId, at, onNavigate }: { sellerId: Se
         </Card>
         <div className="sticky bottom-0 z-10 flex items-center gap-3 border-t border-border bg-background/95 py-3 backdrop-blur">
           <Button onClick={save}>Save setup</Button>
-          <span role="status" className="text-xs text-text-muted">{dirty ? 'Unsaved changes' : 'All changes saved'}</span>
+          <span role="status" className="text-xs text-text-muted">{dirty ? 'Unsaved changes' : notSaved ? 'Kept in memory only (not saved)' : 'All changes saved'}</span>
         </div>
       </div>
     </Page>

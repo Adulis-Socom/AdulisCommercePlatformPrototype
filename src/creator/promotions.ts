@@ -115,11 +115,31 @@ export const applyCreator = (s: AdmissionState, a: CreatorAction, w: World): Adm
  * eligible stays published after a later stock-out and a reload; the store's suppression latch then makes it Private. An action that still does not apply
  * (a structural change, an unknown id) is dropped instead of discarding the whole log.
  */
+/**
+ * STAB-003 (FDS-009): ids of the RETIRED synthetic Creator set (CRT-nn, AC-CRT-nn, APP-CRT-nn and the seed Promotions PRM-001..PRM-035; reconciliation
+ * PROTO-PRESENTATION-001). An action from an old session that names one is never replayed over the founder data (a START by AC-CRT-01 would otherwise
+ * create a Creator). Promotions authored in the app are PRM-036 onward and stay valid. shortcut: matched anywhere in the action's JSON, so free text
+ * quoting such an id is dropped too; acceptable for a session log.
+ */
+const RETIRED_REF = /\b(?:AC-)?CRT-\d+\b|\bAPP-CRT-|\bPRM-0(?:0[1-9]|[12]\d|3[0-5])\b/
+export const isRetiredAction = (a: unknown): boolean => RETIRED_REF.test(JSON.stringify(a) ?? '')
+/** Replay a saved log after dropping retired-id actions and non-actions: what was kept, and how many were retired or skipped (no longer apply). */
+export function replaySaved(seed: AdmissionState, saved: readonly unknown[], w: World): { log: CreatorAction[]; state: AdmissionState; retired: number; skipped: number } {
+  const usable = saved.filter(a => !!a && typeof a === 'object' && typeof (a as CreatorAction).type === 'string')
+  const current = usable.filter(a => !isRetiredAction(a)) as CreatorAction[]
+  const r = replayLog(seed, current, w)
+  return { ...r, retired: usable.length - current.length, skipped: saved.length - usable.length + current.length - r.log.length }
+}
+
 export function replayLog(seed: AdmissionState, saved: readonly CreatorAction[], w: World): { log: CreatorAction[]; state: AdmissionState } {
   const history = replayWorld(w)
   let state = seed
   const log: CreatorAction[] = []
-  for (const action of saved) { const next = applyCreator(state, action, history).state; if (next !== state) { log.push(action); state = next } }
+  for (const action of saved) {
+    let next = state
+    try { next = applyCreator(state, action, history).state } catch { /* a malformed saved action is skipped, not fatal (STAB-003) */ }
+    if (next !== state) { log.push(action); state = next }
+  }
   return { log, state }
 }
 

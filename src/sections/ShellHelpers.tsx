@@ -2,6 +2,7 @@
 
 import { useEffect, useId, useRef, useState, ReactNode, type KeyboardEvent, type Ref } from 'react'
 import { initials } from '../demo-data'
+import { ToastSlot } from '../ToastHost'
 
 /* ─── Phone Frame ─── */
 /** `clock` is the status-bar time: the story moment the surface shows ('10:25'). */
@@ -55,6 +56,8 @@ export function PhoneFrame({ children, label, clock, toolbar }: { children: Reac
             <StatusBattery />
           </div>
         </div>
+        {/* UX-FEEDBACK-01: shared toasts show inside this device viewport, above the bottom navigation (a <section>, so the div hooks stay). */}
+        <ToastSlot />
         {/* Content */}
         <div className="flex-1 flex flex-col overflow-hidden">
           {children}
@@ -118,6 +121,7 @@ export function BottomNav({
 }) {
   return (
     <nav
+      data-bottom-nav
       className="flex-shrink-0 flex items-center border-t"
       style={{
         height: 83,

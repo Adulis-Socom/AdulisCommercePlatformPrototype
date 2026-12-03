@@ -69,10 +69,10 @@ export function CatalogueTab({ sellerId, at, only }: { sellerId: SellerId; at: M
     if (!base) return 'This Product is no longer in your catalogue. Nothing was changed.'
     if (variantKey === null) {
       if (base.variants.length) return 'This Product has Variants: update a Variant row. Nothing was changed.'
-      dispatch({ type: 'product', item: { ...base, stock: String(next), updated: Date.now() } })
+      dispatch({ type: 'product', item: { ...base, stock: String(next), updated: Date.now() } }, `Stock updated: ${base.name}, ${next} in stock.`)
     } else {
       if (!base.variants.some(v => v.key === variantKey)) return 'That Variant no longer exists. Nothing was changed.'
-      dispatch({ type: 'product', item: { ...base, variants: base.variants.map(v => (v.key === variantKey ? { ...v, stock: String(next) } : v)), updated: Date.now() } })
+      dispatch({ type: 'product', item: { ...base, variants: base.variants.map(v => (v.key === variantKey ? { ...v, stock: String(next) } : v)), updated: Date.now() } }, `Stock updated: ${base.name}, ${next} in stock for this Variant.`)
     }
     return null
   }

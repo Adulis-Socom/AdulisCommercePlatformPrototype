@@ -201,7 +201,7 @@ export function EditProfileSheet({ sellerId, onClose }: { sellerId: SellerId; on
     setErrors(e)
     if (Object.keys(e).length) return
     const base = state.setup[sellerId] ?? defaultSetup(sellerId)
-    dispatch({ type: 'setup', seller: sellerId, setup: { ...base, storeName: form.name.trim(), handle: form.handle.trim(), about: form.bio.trim(), area: form.area.trim(), blank: false } })
+    dispatch({ type: 'setup', seller: sellerId, setup: { ...base, storeName: form.name.trim(), handle: form.handle.trim(), about: form.bio.trim(), area: form.area.trim(), blank: false } }, 'Store profile saved.')
     setSaved(true)
   }
   return (

@@ -1505,3 +1505,115 @@ textarea {
 .phone-frame:has([data-auth-screen]) [data-auth-screen] {
   padding-top: 44px;
 }
+
+/* UX-FEEDBACK-01 (FR-035): the shared toast host (ToastHost.tsx; ADU-DS-01 pp.7, 14). In a phone frame or the public Buyer column the stack sits in
+   the device viewport above the bottom navigation (83 px) and the safe area; on consoles and pages it is fixed bottom-right of main.app-main (placed
+   by the host). 180 ms ease-out entry and ease-in exit; reduced motion removes the movement. Existing tokens only. */
+.toast-slot {
+  position: absolute;
+  left: 12px;
+  right: 12px;
+  bottom: calc(16px + env(safe-area-inset-bottom, 0px));
+  z-index: 80;
+  pointer-events: none;
+}
+
+.phone-frame:has([data-bottom-nav]) > .toast-slot,
+.buyer-public:has([data-bottom-nav]) > .toast-slot {
+  bottom: calc(95px + env(safe-area-inset-bottom, 0px));
+}
+
+.toast-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  pointer-events: none;
+}
+
+.toast-stack-workspace {
+  position: fixed;
+  z-index: 600;
+  width: min(360px, calc(100vw - 32px));
+}
+
+.toast-card {
+  /* Clicks pass through a toast to the control beneath; only its Dismiss / Export buttons take the pointer. */
+  pointer-events: none;
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 10px 6px 10px 14px;
+  border: 1px solid var(--color-border);
+  border-left: 4px solid var(--color-info);
+  border-radius: 12px;
+  background: var(--color-surface);
+  color: var(--color-text-primary);
+  box-shadow: var(--shadow-lg);
+  font-family: var(--font-body);
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 1.4;
+  animation: toast-in 180ms ease-out both;
+}
+
+.toast-card[data-leaving] {
+  animation: toast-out 180ms ease-in both;
+}
+
+.toast-text {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  padding-top: 4px;
+  overflow-wrap: anywhere;
+}
+
+.toast-close,
+.toast-action {
+  pointer-events: auto;
+}
+
+.toast-close {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  border-radius: 8px;
+  color: var(--color-text-muted);
+}
+
+.toast-close:hover {
+  color: var(--color-text-primary);
+  background: var(--color-surface-raised);
+}
+
+.toast-action {
+  flex: none;
+  align-self: center;
+  min-height: 32px;
+  padding: 0 12px;
+  border: 1px solid var(--color-border-strong);
+  border-radius: 8px;
+  background: var(--color-surface);
+  color: var(--color-text-primary);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+@keyframes toast-in {
+  from { opacity: 0; transform: translateY(8px); }
+  to { opacity: 1; transform: none; }
+}
+
+@keyframes toast-out {
+  from { opacity: 1; transform: none; }
+  to { opacity: 0; transform: translateY(8px); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .toast-card,
+  .toast-card[data-leaving] {
+    animation: none;
+  }
+}

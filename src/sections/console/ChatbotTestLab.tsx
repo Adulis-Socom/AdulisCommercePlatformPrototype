@@ -78,7 +78,7 @@ export function ChatbotTestLab({ sellerId, at }: { sellerId: SellerId; at: Momen
     const problem = validateFeedback(signal, note, expected)
     if (problem) { setNoteError(problem); return }
     // Kept in the shared workspace, bound to the response, subject, intent, template version and fact references; an Operator reviews it.
-    dispatch({ type: 'feedback-add', item: createFeedback({ seq: state.botFeedback.length + 1, sellerId, signal, note, expected, question: last.text, subjectLabel: last.subjectLabel, result: last.result }) })
+    dispatch({ type: 'feedback-add', item: createFeedback({ seq: state.botFeedback.length + 1, sellerId, signal, note, expected, question: last.text, subjectLabel: last.subjectLabel, result: last.result }) }, 'Feedback sent for Operator review.')
     setSignal(null); setNote(''); setExpected(''); setNoteError('')
   }
   const loadScenario = (id: string) => {
