@@ -38,5 +38,7 @@ export const subscribeToasts = (l: () => void) => { listeners.add(l); return () 
 export const toastSnapshot = (): readonly Toast[] => toasts
 /** The toasts on screen (oldest first); the rest are queued behind them. */
 export const visibleToasts = (list: readonly Toast[] = toasts): readonly Toast[] => list.slice(0, MAX_VISIBLE)
+/** A confirmation belongs to the surface that caused it: switching surface drops transient toasts (sticky errors stay until addressed). */
+export const clearTransientToasts = () => { if (toasts.some(t => !t.sticky)) { toasts = toasts.filter(t => t.sticky); emit() } }
 /** Tests only: start from an empty queue. */
 export const clearToasts = () => { toasts = []; emit() }

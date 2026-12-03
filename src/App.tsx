@@ -20,6 +20,7 @@ import { SellerWorkspaceProvider } from './seller-workspace'
 import { SimulationProvider } from './simulation/store'
 import { CreatorProvider } from './creator/store'
 import { ToastHost } from './ToastHost'
+import { clearTransientToasts } from './toast'
 import { parsePublicLink, parsePublicPath, publicUrl, type PublicLink } from './public-web'
 
 export type SectionKey =
@@ -147,6 +148,7 @@ export default function App() {
     return short
   })
   const [active, setActive] = useState<SectionKey>(publicLink ? (publicLink.surface === 'home' ? '03-website' : publicLink.surface === 'web' ? '12-web-app' : '04-storefront') : '10-demo-flows')
+  useEffect(clearTransientToasts, [active]) // a Seller Console confirmation must not reappear inside the Buyer phone (BUG-S4-03)
   const [sidebarOpen, setSidebarOpen] = useState(true)
   const [journey, setJourney] = useState<{ id: FlowId; stage: number } | null>(null)
   // FE-001: the ordinary prototype is the current MVP; the historical paid-commerce design is an explicit, labelled simulation.
