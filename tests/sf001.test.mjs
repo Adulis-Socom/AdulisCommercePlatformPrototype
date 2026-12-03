@@ -24,8 +24,9 @@ run({ width: 1440, height: 900 }, async (page, h) => {
   await page.getByLabel('Type', { exact: true }).selectOption({ index: 1 }); await h.settle(600);
   await page.locator('input[type=file]').setInputFiles(png); await h.settle(700);
   await page.getByLabel('Price (ETB)').fill('1500'); await page.getByLabel('Available quantity').fill('5');
+  await page.locator('#pf-origin').click(); await page.locator('#pf-origin').press('Enter'); // ORIGIN-01 (S4): a new Product needs a country or an explicit Unknown origin
   await page.getByRole('button', { name: 'Publish Product' }).click(); await h.settle();
-  h.ck('Product published in the Console', /Published \(simulated\)/.test(await txt(page)), (await txt(page)).slice(0, 400));
+  h.ck('Product published in the Console', /· Published/.test(await txt(page)), (await txt(page)).slice(0, 400));
   await nav(page, h, 'Content'); await page.getByRole('button', { name: 'Create Scene' }).click(); await h.settle();
   await page.locator('input[type=file]').setInputFiles(png); await h.settle(600);
   await page.getByLabel(/Photo description/).fill('A dress'); await page.getByLabel('Caption').fill('Storefront scene caption');

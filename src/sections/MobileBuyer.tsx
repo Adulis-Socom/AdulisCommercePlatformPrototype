@@ -62,6 +62,7 @@ import { sellerPublicFacts } from '../seller-profile'
 import { LIVE_POSTS as SHOPPABLE_POSTS, LIVE_PRODUCTS as PRODUCTS, LIVE_SELLERS as SELLERS, isLocalProduct, isUnpublishedSeeded, liveOrigin, livePhoto, livePhotos, liveProductDetails, liveSceneMedia, liveScenePhoto, liveScenePins, liveSellerLogo, liveVariantRow } from '../demo-data/live'
 
 import { CHECKOUT_PREVIEW_NOTICE, PrototypeModeProvider, SimulationGate, usePrototypeMode } from '../prototype-mode'
+import { formatLeft } from '../story-duration'
 
 type TabKey = 'home' | 'shop' | 'saved' | 'orders' | 'you'
 /** Buyer Home's discovery channels (rule 2.3, specification §7). For You is the FYP; the others aren't synonyms for it. */
@@ -2795,7 +2796,7 @@ function StoryViewer({ group, at, onClose, onProduct, onPost, onAuthored }: {
         <span className="flex h-9 w-9 flex-shrink-0 items-center justify-center rounded-full bg-brand-muted text-xs font-bold text-brand-dark"><Pic src={liveSellerLogo(group.seller)}>{initials(seller.name)}</Pic></span>
         <div className="min-w-0 flex-1">
           <div className="truncate text-sm font-semibold">{seller.name}</div>
-          <div className="text-xs text-white/70">{trustLabel(trustAt(group.seller, at))} seller · {story.hoursLeft !== undefined ? `${story.hoursLeft} h left` : formatAge(story.posted, at.at)}</div>
+          <div className="text-xs text-white/70">{trustLabel(trustAt(group.seller, at))} seller · {story.hoursLeft !== undefined ? formatLeft(Math.round(story.hoursLeft * 60)) : formatAge(story.posted, at.at)}</div>
         </div>
         <button ref={close} onClick={onClose} aria-label="Close story" style={ON_PHOTO} className="flex h-9 w-9 flex-shrink-0 items-center justify-center rounded-full bg-white/15 text-lg">×</button>
       </div>

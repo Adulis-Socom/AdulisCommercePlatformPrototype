@@ -11,10 +11,11 @@
 //   info      activity, not work: Followers, the response rate, live Stories, finished tasks. Always its own section.
 // A DRAFT or SUSPENDED Seller gets no stock, Scene, Story or Inbox alerts (it is not selling); it gets its lifecycle alert, its tasks and its activity.
 // Orders, delivery, handoff and moderation inputs are read only when `simulation` is true: the current MVP never produces them.
+import { formatLeft } from '../story-duration.ts'
 
 /** The app's existing "low stock" threshold (seller-workspace re-exports it): 1 to 3 units. */
 export const LOW_STOCK_AT = 3
-/** A live Story with this many hours or fewer left is "expiring" (a display threshold; Stories live 24 hours). */
+/** A live Story with this many hours or fewer left is "expiring" (a display threshold; a Story lives 1 minute to 24 hours). */
 export const STORY_EXPIRING_HOURS = 6
 /** A task due within this many days of today is "due soon". */
 export const TASK_DUE_SOON_DAYS = 1
@@ -75,7 +76,7 @@ export function buildAlerts(input: AlertInput): Alert[] {
       else if (s.visibility === 'public' && s.availableTags < s.tags) add({ id: `scene:tags:${s.id}`, kind: 'scene_tags', priority: 'routine', title: 'Scene tag unavailable', detail: `${s.title} · ${s.tags - s.availableTags} tagged Product${s.tags - s.availableTags === 1 ? '' : 's'} unavailable`, dest: { type: 'scene', id: s.id }, action: 'Review' })
     }
     for (const t of input.inbox) add({ id: `inbox:${t.id}`, kind: 'buyer_waiting', priority: 'high', title: 'Buyer is waiting', detail: `${t.buyer} · ${t.text}`, dest: { type: 'inbox', id: t.id }, action: 'Reply' })
-    for (const s of input.stories) if (s.hoursLeft <= STORY_EXPIRING_HOURS) add({ id: `story:${s.id}`, kind: 'story_expiring', priority: 'routine', title: 'Story expiring', detail: `${s.text} · ${Math.max(0, Math.round(s.hoursLeft))} h left`, dest: { type: 'story', id: s.id }, action: 'View' })
+    for (const s of input.stories) if (s.hoursLeft <= STORY_EXPIRING_HOURS) add({ id: `story:${s.id}`, kind: 'story_expiring', priority: 'routine', title: 'Story expiring', detail: `${s.text} · ${formatLeft(Math.round(s.hoursLeft * 60))}`, dest: { type: 'story', id: s.id }, action: 'View' })
   }
 
   for (const t of input.tasks) {
@@ -96,7 +97,7 @@ export function buildAlerts(input: AlertInput): Alert[] {
     add({ id: 'info:followers', kind: 'followers', priority: 'info', title: `${sm.followers.toLocaleString('en-US')} followers`, detail: `${sm.newFollowers} new this period`, dest: { type: 'none' } })
     add({ id: 'info:response', kind: 'response', priority: 'info', title: 'Buyer inquiries', detail: `${sm.responded} of ${sm.inquiries} answered this period`, dest: { type: 'inbox' } })
   }
-  if (selling && input.stories.length) add({ id: 'info:stories', kind: 'stories', priority: 'info', title: `${input.stories.length} live Stor${input.stories.length === 1 ? 'y' : 'ies'}`, detail: input.stories.map(s => `${Math.max(0, Math.round(s.hoursLeft))} h left`).join(' · '), dest: { type: 'none' } })
+  if (selling && input.stories.length) add({ id: 'info:stories', kind: 'stories', priority: 'info', title: `${input.stories.length} live Stor${input.stories.length === 1 ? 'y' : 'ies'}`, detail: input.stories.map(s => formatLeft(Math.round(s.hoursLeft * 60))).join(' · '), dest: { type: 'none' } })
   const done = input.tasks.filter(t => t.status === 'DONE').length
   if (done) add({ id: 'info:tasks', kind: 'tasks_done', priority: 'info', title: `${done} task${done === 1 ? '' : 's'} finished`, detail: 'Completed by the team', dest: { type: 'none' } })
 

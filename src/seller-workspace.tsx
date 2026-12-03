@@ -11,6 +11,7 @@ import { DATASET, datasetKey, isLegacy } from './marketplace/registry'
 import { INDEX, OPERATIONS } from './marketplace/import'
 import { isCountryCode, isLocallyMade, originFromLocallyMade, type Origin } from './countries/origin'
 import { LOW_STOCK_AT } from './marketplace/alerts'
+import { minutesLeft, storyMinutes } from './story-duration'
 import type { Knowledge } from './sections/console/chatbot-engine'
 import type { BotConfig } from './chatbot/config'
 import type { ChatMsg, Conversation } from './chatbot/chat'
@@ -71,7 +72,9 @@ export const seededSceneRevision = (state: Pick<WorkspaceState, 'scenePhotos'>, 
   const own = state.scenePhotos?.[sceneId]
   return own ? photoRevision(own.image) : scenePhotoRevision(sceneId)
 }
-export interface WsStory { id: string; seller: SellerId; image: string | null; alt: string; text: string; link: { kind: 'product' | 'scene'; id: string } | null; status: 'draft' | 'published' | 'withdrawn' | 'expired'; publishedAt: number | null }
+export interface WsStory { id: string; seller: SellerId; image: string | null; alt: string; text: string; link: { kind: 'product' | 'scene'; id: string } | null; status: 'draft' | 'published' | 'withdrawn' | 'expired'; publishedAt: number | null
+  /** STORY-01: the exact duration in whole minutes, 1..1440 (absent on Stories saved before it: 24 hours). Expiry = publishedAt + duration. */
+  durationMinutes?: number }
 export interface WsSetup {
   storeName: string; handle: string; about: string; contactPhone: string; ownerName: string
   coverage: string[]; collection: { on: boolean; place: string }; sellerDelivery: { on: boolean; fee: string }; courier: boolean; blank: boolean
@@ -150,6 +153,8 @@ type Action =
   | { type: 'product'; item: WsProduct } | { type: 'scene'; item: WsScene } | { type: 'story'; item: WsStory }
   | { type: 'remove'; collection: 'products' | 'scenes' | 'stories'; id: string }
   | { type: 'scene-tags'; scene: string; tags: TagState<PinTag> }
+  /** STAB-004: a validated hotspot mapping import, applied to several catalogue Scenes in one write. */
+  | { type: 'scene-tags-many'; tags: Record<string, TagState<PinTag>> }
   | { type: 'scene-photo'; scene: string; photo: { image: string; alt: string } | null }
   | { type: 'restrict'; scene: string; reason: string | null }
   | { type: 'bot'; seller: SellerId; config: BotConfig }
@@ -170,6 +175,7 @@ function reducer(state: WorkspaceState, action: Action): WorkspaceState {
     case 'scene': return { ...state, scenes: { ...state.scenes, [action.item.id]: action.item } }
     case 'story': return { ...state, stories: { ...state.stories, [action.item.id]: action.item } }
     case 'scene-tags': return { ...state, sceneTags: { ...state.sceneTags, [action.scene]: action.tags } }
+    case 'scene-tags-many': return Object.keys(action.tags).length ? { ...state, sceneTags: { ...state.sceneTags, ...action.tags } } : state
     case 'scene-photo': { const next = { ...state.scenePhotos }; if (action.photo) next[action.scene] = action.photo; else delete next[action.scene]; return { ...state, scenePhotos: next } }
     case 'remove': { const next = { ...state[action.collection] }; delete next[action.id]; return { ...state, [action.collection]: next } }
     case 'setup': return { ...state, setup: { ...state.setup, [action.seller]: action.setup } }
@@ -195,16 +201,16 @@ function reducer(state: WorkspaceState, action: Action): WorkspaceState {
 }
 
 /**
- * Moves the prototype clock. A Story that has run its 24 hours becomes `expired` for good, and a rewind keeps every live Story's
+ * Moves the prototype clock. A Story that has run its duration becomes `expired` for good, and a rewind keeps every live Story's
  * remaining time (publishedAt moves with the clock), so neither a restock nor a clock reset can bring a finished Story back.
  */
 function moveClock(state: WorkspaceState, delta: number): WorkspaceState {
-  const clockHours = Math.max(0, state.clockHours + delta)
+  const clockHours = Math.max(0, Math.round((state.clockHours + delta) * 60) / 60) // STORY-01: whole minutes
   const applied = clockHours - state.clockHours
   const reach = Math.max(clockHours, state.clockHours)
   const stories = Object.fromEntries(Object.entries(state.stories).map(([id, s]) => {
     if (s.status !== 'published') return [id, s]
-    if (STORY_LIFETIME_HOURS - (reach - (s.publishedAt ?? 0)) <= 0) return [id, { ...s, status: 'expired' as const }]
+    if (minutesLeft(s, reach) <= 0) return [id, { ...s, status: 'expired' as const }]
     return [id, applied < 0 ? { ...s, publishedAt: (s.publishedAt ?? 0) + applied } : s]
   }))
   return { ...state, clockHours, stories }
@@ -461,19 +467,20 @@ export function sceneIssues(scene: WsScene, state: WorkspaceState, at: Moment): 
 
 export const STORY_LIFETIME_HOURS = 24
 export type StoryPhase = 'draft' | 'live' | 'expired' | 'withdrawn' | 'hidden'
-/** Live for 24 prototype hours from publication; hidden while its linked Product or Scene is not publicly eligible (fail closed). */
-export function storyPhase(story: WsStory, state: WorkspaceState, at: Moment): { phase: StoryPhase; hoursLeft: number } {
-  if (story.status === 'draft') return { phase: 'draft', hoursLeft: STORY_LIFETIME_HOURS }
-  if (story.status === 'withdrawn') return { phase: 'withdrawn', hoursLeft: 0 }
-  if (story.status === 'expired') return { phase: 'expired', hoursLeft: 0 }
-  const left = STORY_LIFETIME_HOURS - (state.clockHours - (story.publishedAt ?? 0))
-  if (left <= 0) return { phase: 'expired', hoursLeft: 0 }
+/** Live for its own duration (STORY-01, 1 minute..24 hours) from publication; hidden while its linked Product or Scene is not publicly eligible (fail closed). */
+export function storyPhase(story: WsStory, state: WorkspaceState, at: Moment): { phase: StoryPhase; hoursLeft: number; minutesLeft: number } {
+  const timed = (phase: StoryPhase, minutes: number) => ({ phase, hoursLeft: minutes / 60, minutesLeft: minutes })
+  if (story.status === 'draft') return timed('draft', storyMinutes(story))
+  if (story.status === 'withdrawn') return timed('withdrawn', 0)
+  if (story.status === 'expired') return timed('expired', 0)
+  const left = minutesLeft(story, state.clockHours)
+  if (left <= 0) return timed('expired', 0)
   const link = story.link
   if (link) {
     const linkOk = link.kind === 'product' ? productAvailableNow(state, link.id, story.seller, at) : (() => { const s = state.scenes[link.id]; return !!s && sceneVisibility(s, state, at) === 'public' })()
-    if (!linkOk) return { phase: 'hidden', hoursLeft: left }
+    if (!linkOk) return timed('hidden', left)
   }
-  return { phase: 'live', hoursLeft: left }
+  return timed('live', left)
 }
 
 // ---------- Setup readiness (SC-001) ----------

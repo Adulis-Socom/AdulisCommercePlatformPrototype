@@ -47,6 +47,7 @@ run({ width: 1440, height: 900 }, async (page, h) => {
   await page.getByLabel('Type', { exact: true }).selectOption({ index: 1 }); await h.settle(600);
   await page.locator('input[type=file]').setInputFiles(png); await h.settle(700);
   await page.getByLabel('Price (ETB)').fill('1200'); await page.getByLabel('Available quantity').fill('6');
+  await page.locator('#pf-origin').click(); await page.locator('#pf-origin').press('Enter'); // ORIGIN-01 (S4): a new Product needs a country or an explicit Unknown origin
   await page.getByRole('button', { name: 'Publish Product' }).click(); await h.settle();
   // UX-FEEDBACK-01 (FR-035): the confirmation is the shared toast now (the top-of-page banner was removed); the editor subtitle shows the state.
   h.ck('Product published in the Console', /· Published/.test(await txt(page)) && /Published \(simulated\)/.test((await page.locator('[data-toast]').allInnerTexts()).join(' ')), (await txt(page)).slice(0, 600));

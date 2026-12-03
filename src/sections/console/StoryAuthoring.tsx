@@ -1,49 +1,65 @@
 import { useMemo, useRef, useState } from 'react'
 import { Button } from '../../components/ui/Button'
 import { TextInput } from '../../components/ui/Input'
-import { type Moment, type SellerId } from '../../demo-data'
+import { DEFAULT_SNAPSHOT, type Moment, type SellerId } from '../../demo-data'
+import { DEFAULT_STORY_MINUTES, changeLiveDuration, clockIso, clockMinutes, expiryMinute, formatDuration, formatLeft, marketTime, parseStoryDuration, splitMinutes, storyMinutes } from '../../story-duration'
 import { STORY_LIFETIME_HOURS, linkableProducts, readiness, sceneVisibility, storyPhase, toThumbnail, useWorkspace, type StoryPhase, type WsStory } from '../../seller-workspace'
 import { Card, Notice, SelectField, Thumb } from './kit'
 import { isLegacy } from '../../marketplace/registry'
 import { CATALOGUE } from '../../marketplace/import'
 
-/** SC-005: Seller Stories (ADU-STORY-01). One still photo, optional short text, at most one same-Seller Product or Scene link, 24 simulated hours. */
+/** SC-005: Seller Stories (ADU-STORY-01). One still photo, optional short text, at most one same-Seller Product or Scene link. STORY-01: a custom duration
+ *  of 1 minute to 24 hours (src/story-duration.ts), counted from the actual publication on the shared prototype clock. */
 
 const ACCEPT = ['image/jpeg', 'image/png', 'image/webp']
 const PHASE: Record<StoryPhase, { label: string; cls: string }> = {
   draft: { label: 'Draft', cls: 'bg-surface-raised text-text-muted' }, live: { label: 'Live', cls: 'bg-success-bg' }, expired: { label: 'Expired', cls: 'bg-surface-raised text-text-muted' },
   withdrawn: { label: 'Withdrawn', cls: 'bg-surface-raised text-text-muted' }, hidden: { label: 'Hidden', cls: 'bg-warning-bg' },
 }
-const left = (h: number) => (h >= 1 ? `${Math.floor(h)} h left` : 'under 1 h left')
+/** Market time of a minute on the prototype clock (snapshot + clock, +03:00). */
+const marketAt = (minute: number) => marketTime(clockIso(DEFAULT_SNAPSHOT.at, minute))
 
-export default function StoryAuthoring({ sellerId, at }: { sellerId: SellerId; at: Moment }) {
+/** STORY-01: hours + minutes, validated together (1 minute..24 hours, whole numbers). The message sits under Hours; Minutes points to it. */
+function DurationFields({ id, hours, minutes, onChange, error }: { id: string; hours: string; minutes: string; onChange: (h: string, m: string) => void; error?: string }) {
+  return (
+    <div data-story-duration className="grid grid-cols-2 gap-4">
+      <TextInput id={`${id}-hours`} label="Hours" inputMode="numeric" value={hours} onChange={e => onChange(e.target.value, minutes)} error={error} />
+      <TextInput id={`${id}-minutes`} label="Minutes" inputMode="numeric" value={minutes} onChange={e => onChange(hours, e.target.value)} aria-describedby={error ? `${id}-hours-help` : undefined} />
+    </div>
+  )
+}
+
+export default function StoryAuthoring({ sellerId, at: atMoment }: { sellerId: SellerId; at: Moment }) {
   const { state, dispatch } = useWorkspace()
   const [editing, setEditing] = useState<{ id: string | null } | null>(null)
+  const [changing, setChanging] = useState<string | null>(null)
   const [notice, setNotice] = useState('')
   const stories = Object.values(state.stories).filter(s => s.seller === sellerId).sort((a, b) => Number(b.id.slice(-3)) - Number(a.id.slice(-3)))
-  if (editing) return <StoryEditor key={editing.id ?? 'new'} sellerId={sellerId} at={at} id={editing.id} onBack={m => { setEditing(null); if (m) setNotice(m) }} />
+  if (editing) return <StoryEditor key={editing.id ?? 'new'} sellerId={sellerId} at={atMoment} id={editing.id} onBack={m => { setEditing(null); if (m) setNotice(m) }} />
   return (
     <div>
-      <div className="mb-4 flex flex-wrap items-center justify-between gap-3"><p className="max-w-2xl text-sm text-text-muted">A Story is one photo with optional short text and one link to your own Product or Scene. It stays live for {STORY_LIFETIME_HOURS} hours. Buyers cannot reply, react or comment.</p><Button onClick={() => { setNotice(''); setEditing({ id: null }) }}>Create Story</Button></div>
+      <div className="mb-4 flex flex-wrap items-center justify-between gap-3"><p className="max-w-2xl text-sm text-text-muted">A Story is one photo with optional short text and one link to your own Product or Scene. You choose how long it stays live, from 1 minute to 24 hours. Buyers cannot reply, react or comment.</p><Button onClick={() => { setNotice(''); setEditing({ id: null }) }}>Create Story</Button></div>
       <div className="mb-4 flex flex-wrap items-center gap-2 rounded-xl border border-border bg-surface p-3 text-xs" role="group" aria-label="Prototype clock">
-        <span className="font-semibold">Prototype clock: hour {state.clockHours}</span><span className="text-text-muted">Simulated time for demonstration, so expiry can be seen without waiting.</span>
+        <span data-story-clock className="font-semibold">Prototype clock: {marketAt(clockMinutes(state.clockHours))}</span><span className="text-text-muted">Simulated Market time (+{formatDuration(clockMinutes(state.clockHours))} since the start), so expiry can be seen without waiting.</span>
         <span className="flex-1" />
-        {[1, 12, 24].map(h => <Button key={h} size="sm" variant="secondary" onClick={() => dispatch({ type: 'clock', hours: h })}>+{h} h</Button>)}
+        {[['+1 min', 1], ['+30 min', 30], ['+1 h', 60], ['+12 h', 720], ['+24 h', 1440]].map(([label, m]) => <Button key={label} size="sm" variant="secondary" onClick={() => dispatch({ type: 'clock', hours: Number(m) / 60 })}>{label}</Button>)}
         <Button size="sm" variant="tertiary" onClick={() => dispatch({ type: 'clock', hours: -state.clockHours })} disabled={state.clockHours === 0} title="Rewinds the clock. Stories that already expired stay expired; live ones keep their remaining time.">Reset clock</Button>
       </div>
       {notice && <div className="mb-4"><Notice tone="success" role="status">{notice}</Notice></div>}
       {!isLegacy && <CatalogueStories sellerId={sellerId} clockHours={state.clockHours} />}
       {stories.length === 0
-        ? <div className="rounded-2xl border border-dashed border-border-strong bg-surface p-10 text-center"><div className="font-display text-lg font-semibold">No Stories yet</div><p className="mt-1 text-sm text-text-muted">Share a photo that links to a Product or Scene. It disappears after {STORY_LIFETIME_HOURS} hours.</p></div>
+        ? <div className="rounded-2xl border border-dashed border-border-strong bg-surface p-10 text-center"><div className="font-display text-lg font-semibold">No Stories yet</div><p className="mt-1 text-sm text-text-muted">Share a photo that links to a Product or Scene. It disappears when its duration (up to 24 hours) ends.</p></div>
         : <ul className="overflow-hidden rounded-2xl border border-border bg-surface">{stories.map(story => {
-          const { phase, hoursLeft } = storyPhase(story, state, at)
-          const target = story.link ? (story.link.kind === 'product' ? linkableProducts(state, sellerId, at, true).find(p => p.id === story.link!.id)?.name : state.scenes[story.link.id]?.caption) : null
+          const { phase, minutesLeft } = storyPhase(story, state, atMoment)
+          const end = expiryMinute(story)
+          const target = story.link ? (story.link.kind === 'product' ? linkableProducts(state, sellerId, atMoment, true).find(p => p.id === story.link!.id)?.name : state.scenes[story.link.id]?.caption) : null
           return (
-            <li key={story.id} className="flex flex-wrap items-center gap-4 border-t border-border p-4 first:border-t-0">
+            <li key={story.id} data-story-id={story.id} data-story-phase={phase} className="flex flex-wrap items-center gap-4 border-t border-border p-4 first:border-t-0">
               <Thumb src={story.image} label="Story" className="h-14 w-14" />
-              <div className="min-w-0 flex-1"><div className="truncate text-sm font-semibold">{story.text || 'Photo only'}</div><div className="font-mono text-[10px] text-text-muted">{story.id}{target ? ` · links to ${target}` : ''}{phase === 'live' || phase === 'hidden' ? ` · ${left(hoursLeft)}` : ''}</div>{phase === 'hidden' && <div className="text-xs text-warning">Hidden from Buyers: the linked {story.link?.kind} is not available right now.</div>}</div>
+              <div className="min-w-0 flex-1"><div className="truncate text-sm font-semibold">{story.text || 'Photo only'}</div><div className="font-mono text-[10px] text-text-muted">{story.id}{target ? ` · links to ${target}` : ''}{phase === 'live' || phase === 'hidden' ? ` · ${formatLeft(minutesLeft)}` : ''}</div><div data-story-expiry className="text-xs text-text-muted">{phase === 'draft' ? `Duration ${formatDuration(storyMinutes(story))}, counted from publication` : end !== null ? `${formatDuration(storyMinutes(story))} · ${phase === 'live' || phase === 'hidden' ? 'expires' : 'ended or ends'} ${marketAt(end)}` : ''}</div>{phase === 'hidden' && <div className="text-xs text-warning">Hidden from Buyers: the linked {story.link?.kind} is not available right now.</div>}</div>
               <span className={`rounded-full px-2.5 py-1 text-[11px] font-semibold ${PHASE[phase].cls}`}>{PHASE[phase].label}</span>
-              {(phase === 'live' || phase === 'hidden') && <Button size="sm" variant="tertiary" onClick={() => dispatch({ type: 'story', item: { ...story, status: 'withdrawn' } }, 'Story withdrawn. Buyers no longer see it.')}>Withdraw</Button>}
+              {(phase === 'live' || phase === 'hidden') && <><Button size="sm" variant="tertiary" aria-expanded={changing === story.id} onClick={() => setChanging(changing === story.id ? null : story.id)}>Change duration</Button><Button size="sm" variant="tertiary" onClick={() => dispatch({ type: 'story', item: { ...story, status: 'withdrawn' } }, 'Story withdrawn. Buyers no longer see it.')}>Withdraw</Button></>}
+              {changing === story.id && (phase === 'live' || phase === 'hidden') && <ChangeDuration key={story.id} story={story} clockHours={state.clockHours} onDone={() => setChanging(null)} />}
               {phase === 'draft' && <><Button size="sm" variant="secondary" aria-label={`Edit draft ${story.id}`} onClick={() => { setNotice(''); setEditing({ id: story.id }) }}>Edit</Button><Button size="sm" variant="tertiary" aria-label={`Delete draft ${story.id}`} onClick={() => dispatch({ type: 'remove', collection: 'stories', id: story.id }, 'Story draft deleted.')}>Delete</Button></>}
             </li>
           )
@@ -59,6 +75,9 @@ function StoryEditor({ sellerId, at, id, onBack }: { sellerId: SellerId; at: Mom
   const [image, setImage] = useState<string | null>(draft?.image ?? null); const [alt, setAlt] = useState(draft?.alt ?? ''); const [text, setText] = useState(draft?.text ?? '')
   const [kind, setKind] = useState<'none' | 'product' | 'scene'>(draft?.link?.kind ?? 'none'); const [target, setTarget] = useState(draft?.link?.id ?? '')
   const [attempted, setAttempted] = useState(false); const [fileError, setFileError] = useState('')
+  const initialDuration = splitMinutes(draft ? storyMinutes(draft) : DEFAULT_STORY_MINUTES)
+  const [hours, setHours] = useState(String(initialDuration.hours)); const [mins, setMins] = useState(String(initialDuration.minutes))
+  const duration = parseStoryDuration(hours, mins)
   const summary = useRef<HTMLDivElement>(null)
   const products = linkableProducts(state, sellerId, at)
   const scenes = useMemo(() => Object.values(state.scenes).filter(s => s.seller === sellerId && sceneVisibility(s, state, at) === 'public'), [state, sellerId, at])
@@ -76,6 +95,7 @@ function StoryEditor({ sellerId, at, id, onBack }: { sellerId: SellerId; at: Mom
   const problems = (): string[] => {
     const list: string[] = []
     if (notReady) list.push('Complete your Store setup before publishing a Story.')
+    if (!duration.ok) list.push(duration.error)
     if (!image) list.push('Choose one photo.')
     if (image && alt.trim().length < 3) list.push('Describe the photo for people who cannot see it.')
     if (kind !== 'none' && !target) list.push(`Choose the ${kind} to link, or choose “No link”.`)
@@ -83,13 +103,14 @@ function StoryEditor({ sellerId, at, id, onBack }: { sellerId: SellerId; at: Mom
     return list
   }
   const errors = attempted ? problems() : []
-  const build = (status: WsStory['status']): WsStory => ({ id: draft?.id ?? next('story'), seller: sellerId, image, alt, text: text.trim(), link: kind === 'none' || !target ? null : { kind, id: target }, status, publishedAt: status === 'published' ? state.clockHours : null })
+  // STORY-01: the exact duration is stored; expiry = the ACTUAL publication time (the clock now) + duration, never the draft's creation time.
+  const build = (status: WsStory['status']): WsStory => ({ id: draft?.id ?? next('story'), seller: sellerId, image, alt, text: text.trim(), link: kind === 'none' || !target ? null : { kind, id: target }, status, publishedAt: status === 'published' ? state.clockHours : null, durationMinutes: duration.ok ? duration.minutes : DEFAULT_STORY_MINUTES })
   const publish = () => {
     if (problems().length) { setAttempted(true); requestAnimationFrame(() => summary.current?.focus()); return }
-    dispatch({ type: 'story', item: build('published') }, 'Story published (simulated).'); onBack(`Story published (simulated). It stays live for ${STORY_LIFETIME_HOURS} prototype hours.`)
+    dispatch({ type: 'story', item: build('published') }, 'Story published (simulated).'); onBack(`Story published (simulated). It stays live for ${duration.ok ? formatDuration(duration.minutes) : ''}, until ${duration.ok ? marketAt(clockMinutes(state.clockHours) + duration.minutes) : ''}.`)
   }
   const saveDraft = () => {
-    if (!image) { setAttempted(true); requestAnimationFrame(() => summary.current?.focus()); return }
+    if (!image || !duration.ok) { setAttempted(true); requestAnimationFrame(() => summary.current?.focus()); return }
     dispatch({ type: 'story', item: build('draft') }, 'Story draft saved.'); onBack('Draft saved.')
   }
 
@@ -114,6 +135,10 @@ function StoryEditor({ sellerId, at, id, onBack }: { sellerId: SellerId; at: Mom
             </div>
             {kind === 'scene' && !scenes.length && <p className="mt-2 text-xs text-text-muted">Only published, public Scenes can be linked. A Private Scene cannot be exposed through a Story.</p>}
           </Card>
+          <Card step="04" title="How long it stays live" hint="From 1 minute to 24 hours, in whole minutes. The time counts from when you publish, not from now.">
+            <DurationFields id="story-duration" hours={hours} minutes={mins} onChange={(h, m) => { setHours(h); setMins(m) }} error={!duration.ok && (attempted || hours.trim() !== '' || mins.trim() !== '') ? duration.error : undefined} />
+            {duration.ok && <p data-expiry-preview role="status" className="mt-2 text-sm">Live for <span className="font-semibold">{formatDuration(duration.minutes)}</span>. Published now ({marketAt(clockMinutes(state.clockHours))}), it would expire <span className="font-semibold">{marketAt(clockMinutes(state.clockHours) + duration.minutes)}</span>.</p>}
+          </Card>
           <div className="sticky bottom-0 z-10 flex gap-2 border-t border-border bg-background/95 py-3 backdrop-blur"><Button variant="secondary" onClick={saveDraft}>Save draft</Button><Button onClick={publish}>Publish Story</Button>{draft && <Button variant="tertiary" onClick={() => { dispatch({ type: 'remove', collection: 'stories', id: draft.id }); onBack('Draft deleted.') }}>Delete draft</Button>}</div>
         </div>
         <aside aria-label="Story preview" className="h-fit lg:sticky lg:top-4">
@@ -125,7 +150,7 @@ function StoryEditor({ sellerId, at, id, onBack }: { sellerId: SellerId; at: Mom
               {linkName && <span className="absolute inset-x-3 bottom-4 rounded-full bg-white px-3 py-2 text-center text-xs font-semibold text-ink">View {kind === 'product' ? 'Product' : 'Scene'}: {linkName}</span>}
             </div>
           </div>
-          <p className="mt-2 text-center text-[11px] text-text-muted">Buyer preview · simulated · expires after {STORY_LIFETIME_HOURS} h</p>
+          <p className="mt-2 text-center text-[11px] text-text-muted">Buyer preview · simulated · {duration.ok ? `expires ${formatDuration(duration.minutes)} after publication` : 'choose a duration'}</p>
         </aside>
       </div>
     </div>
@@ -152,5 +177,25 @@ function CatalogueStories({ sellerId, clockHours }: { sellerId: string; clockHou
         )
       })}</ul>
     </section>
+  )
+}
+
+/** STORY-01: a LIVE Story's duration may change within 24 hours of its original publication and must stay longer than the time already elapsed. */
+function ChangeDuration({ story, clockHours, onDone }: { story: WsStory; clockHours: number; onDone: () => void }) {
+  const { dispatch } = useWorkspace()
+  const start = splitMinutes(storyMinutes(story))
+  const [hours, setHours] = useState(String(start.hours)); const [mins, setMins] = useState(String(start.minutes)); const [tried, setTried] = useState(false)
+  const parsed = parseStoryDuration(hours, mins)
+  const check = parsed.ok ? changeLiveDuration(story, parsed.minutes, clockHours) : parsed
+  const save = () => {
+    if (!check.ok) { setTried(true); return }
+    dispatch({ type: 'story', item: { ...story, durationMinutes: check.minutes } }, `Story duration changed to ${formatDuration(check.minutes)}.`); onDone()
+  }
+  return (
+    <div data-change-duration className="w-full rounded-xl border border-border bg-surface-raised p-3">
+      <DurationFields id={`dur-${story.id}`} hours={hours} minutes={mins} onChange={(h, m) => { setHours(h); setMins(m) }} error={!check.ok && (tried || hours.trim() !== '' || mins.trim() !== '') ? check.error : undefined} />
+      {check.ok && <p role="status" className="mt-2 text-xs">New expiry: <span className="font-semibold">{marketAt((expiryMinute(story) ?? 0) - storyMinutes(story) + check.minutes)}</span> (still counted from the original publication).</p>}
+      <div className="mt-2 flex gap-2"><Button size="sm" onClick={save}>Save duration</Button><Button size="sm" variant="tertiary" onClick={onDone}>Cancel</Button></div>
+    </div>
   )
 }

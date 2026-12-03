@@ -53,8 +53,9 @@ run({ width: 1440, height: 900 }, async (page, h) => {
   await page.getByLabel('Price (ETB)').fill('650'); await page.getByLabel('Available quantity').fill('8');
   await page.getByRole('button', { name: 'Preview' }).first().click(); await h.settle();
   h.ck('journey 2-3/6 Product created and previewed', await page.getByRole('img', { name: /Preview of Journey Scarf/ }).count() === 1);
+  await page.locator('#pf-origin').click(); await page.locator('#pf-origin').press('Enter'); // ORIGIN-01 (S4): a new Product needs a country or an explicit Unknown origin
   await page.getByRole('button', { name: 'Publish Product' }).click(); await h.settle();
-  h.ck('Product published', /Published \(simulated\)/.test(await content(page)));
+  h.ck('Product published', /· Published/.test(await content(page))); // UX-FEEDBACK-01 (S2): the top banner became a toast; the editor subtitle shows the state
   await goto(page, h, 'Content');
   await page.getByRole('button', { name: 'Create Scene' }).click(); await h.settle();
   await page.locator('input[type=file]').setInputFiles(png); await h.settle(600);

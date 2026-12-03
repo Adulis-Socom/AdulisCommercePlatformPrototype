@@ -4,6 +4,7 @@ import {
   type Moment, type SellerId,
 } from '../demo-data'
 import { LIVE_POSTS, LIVE_PRODUCTS } from '../demo-data/live'
+import { formatLeft } from '../story-duration'
 import { defaultSetup, linkableProducts, productAvailableNow, readiness, sceneVisibility, stockState, storyPhase, useWorkspace, type WorkspaceState } from '../seller-workspace'
 import { buildAlerts, unreadCount, type Alert, type AlertInput, type Destination } from '../marketplace/alerts'
 import { teamOf, summaryOf } from '../marketplace/seller-ops'
@@ -196,8 +197,8 @@ export function SceneDetail({ sellerId, sceneId, at }: { sellerId: SellerId; sce
 export function StoryDetail({ story }: { story?: AlertInput['stories'][number] }) {
   return (
     <div data-story-detail className="p-4">
-      <div className="rounded-2xl bg-surface-raised p-4"><h2 className="font-display text-xl font-semibold">{story?.text ?? 'Story'}</h2><div className="mt-1 text-sm text-text-secondary">{story ? `${Math.max(0, Math.round(story.hoursLeft))} h left of 24` : 'This Story is no longer live.'}</div></div>
-      <p className="mt-4 text-center text-xs leading-relaxed text-text-muted">Stories expire after 24 hours. Author or withdraw them in the Seller Console.</p>
+      <div className="rounded-2xl bg-surface-raised p-4"><h2 className="font-display text-xl font-semibold">{story?.text ?? 'Story'}</h2><div className="mt-1 text-sm text-text-secondary">{story ? formatLeft(Math.round(story.hoursLeft * 60)) : 'This Story is no longer live.'}</div></div>
+      <p className="mt-4 text-center text-xs leading-relaxed text-text-muted">Stories expire when their duration (up to 24 hours) ends. Author or withdraw them in the Seller Console.</p>
     </div>
   )
 }

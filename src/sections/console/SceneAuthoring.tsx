@@ -1,5 +1,7 @@
 import { useNotSaved } from '../../ToastHost'
-import { useMemo, useRef, useState, type KeyboardEvent, type MouseEvent } from 'react'
+import { useMemo, useRef, useState, type KeyboardEvent, type MouseEvent, type ReactNode } from 'react'
+import { ProductEditor } from './ProductAuthoring'
+import { HotspotMappingTool } from './HotspotMappingTool'
 import { Button } from '../../components/ui/Button'
 import { Textarea, TextInput } from '../../components/ui/Input'
 import { PRODUCTS, SHOPPABLE_POSTS, hasAvailableTagAt, isPubliclyEligibleAt, type Moment, type SellerId } from '../../demo-data'
@@ -15,7 +17,46 @@ import { Card, Notice, SelectField, Thumb } from './kit'
 
 const ACCEPT = ['image/jpeg', 'image/png', 'image/webp']
 const MAX_BYTES = 10 * 1024 * 1024
-const clamp = (n: number) => Math.min(100, Math.max(0, Math.round(n)))
+// SCENE-FIX-01: authored hotspots are percent of the rendered photo box, kept to 2 decimals (was whole percent: up to half a percent off).
+const clamp = (n: number) => Math.round(Math.min(100, Math.max(0, Number.isFinite(n) ? n : 50)) * 100) / 100
+/** "Place at centre" never stacks a pin exactly on another one (it looked as if nothing was added): the first spot with no pin within 6 %. */
+const SPOTS = [[50, 50], [62, 50], [38, 50], [50, 62], [50, 38], [62, 62], [38, 38], [62, 38], [38, 62], [74, 50], [26, 50], [50, 74], [50, 26]]
+const freeSpot = (tags: readonly { x: number; y: number }[]) => SPOTS.find(([x, y]) => !tags.some(t => Math.abs(t.x - x) < 6 && Math.abs(t.y - y) < 6)) ?? [50, 50]
+const focusPin = (id: string) => requestAnimationFrame(() => document.querySelector<HTMLElement>(`[data-pin-editor] [data-pin="${id}"]`)?.focus())
+
+/**
+ * SCENE-FIX-02: "Create new Product" from a Scene editor. The Scene editor stays MOUNTED (hidden) while the SAME Product editor the Products page uses
+ * is open, so its unsaved caption, photo, tags, selection and Product choice survive exactly; Back returns to it with focus on the button. A Product
+ * saved there is offered for tagging only when the ordinary rules pass (same Seller, published, in stock, not already tagged); nothing is published for the Seller.
+ */
+function useCreateProduct(sellerId: SellerId, at: Moment, isFree: (id: string) => boolean, onEligible: (id: string) => void) {
+  const { state } = useWorkspace()
+  const [open, setOpen] = useState(false)
+  const [note, setNote] = useState<{ tone: 'success' | 'warning'; text: string } | null>(null)
+  const created = useRef<string | null>(null)
+  const close = () => {
+    setOpen(false)
+    const id = created.current, p = id ? state.products[id] : undefined
+    created.current = null
+    if (id && p) {
+      const name = p.name.trim() || 'The new Product'
+      const ok = linkableProducts(state, sellerId, at).some(x => x.id === id) && isFree(id)
+      if (ok) onEligible(id)
+      setNote(ok ? { tone: 'success', text: `“${name}” is published with stock and ready to tag: it is selected in “Product to tag”.` }
+        : { tone: 'warning', text: `“${name}” is saved but cannot be tagged yet: ${p.status !== 'published' ? 'it is a draft. Publish it with stock on the Products page' : 'it is out of stock. Add stock'} to tag it. Nothing was published for you.` })
+    } else setNote(null)
+    requestAnimationFrame(() => document.querySelector<HTMLElement>('[data-create-product]')?.focus())
+  }
+  const view: ReactNode = open && (
+    <div data-scene-create-product className="-mx-8 max-sm:-mx-4">
+      <div className="mx-auto max-w-7xl px-8 max-sm:px-4"><Notice tone="info" role="status">Creating a Product for your Scene. Your unsaved Scene is kept as it is: “← Back to Scene” returns to it.</Notice></div>
+      <ProductEditor sellerId={sellerId} at={at} id={null} backLabel="Back to Scene" onSaved={p => { created.current = p.id }} onBack={close} />
+    </div>
+  )
+  const trigger = <Button variant="tertiary" size="sm" data-create-product onClick={() => { setNote(null); setOpen(true); document.querySelector('.seller-console-content')?.scrollTo?.({ top: 0 }) }}>+ Create new Product</Button>
+  const notice = note && <div className="mt-3"><Notice tone={note.tone} role="status">{note.text}</Notice></div>
+  return { open, view, trigger, notice }
+}
 const VISIBILITY: Record<SceneVisibility, string> = { draft: 'Draft', public: 'Public', private: 'Private', archived: 'Archived', restricted: 'Restricted' }
 const BADGE: Record<SceneVisibility, string> = { public: 'bg-success-bg', private: 'bg-warning-bg', restricted: 'bg-danger-bg text-danger', draft: 'bg-surface-raised text-text-muted', archived: 'bg-surface-raised text-text-muted' }
 
@@ -50,6 +91,7 @@ export default function SceneAuthoring({ sellerId, at }: { sellerId: SellerId; a
           return <li key={id} className="border-t border-border first:border-t-0"><button type="button" aria-label={`${post.title} (${id})`} onClick={() => { setNotice(''); setEditingSeeded(id) }} className="flex w-full items-center gap-4 p-4 text-left hover:bg-surface-raised"><Thumb src={thumbOf(liveScenePhoto(id as never))} label={post.title} className="h-14 w-14" /><span className="min-w-0 flex-1"><span className="block truncate text-sm font-semibold">{post.title}</span><span className="block font-mono text-[10px] text-text-muted">{id} · {count} tag{count === 1 ? '' : 's'} · {cov.positioned ? `${cov.positioned} of ${count} positioned` : 'unpositioned'}{cov.review ? ` · ${cov.review} need${cov.review === 1 ? 's' : ''} review` : ''}</span></span><span className={`rounded-full px-2.5 py-1 text-[11px] font-semibold ${BADGE[label]}`}>{VISIBILITY[label]}</span></button></li>
         })}</ul>
       </section>}
+      {seeded.length > 0 && <HotspotMappingTool />}
     </div>
   )
 }
@@ -99,6 +141,7 @@ function SeededSceneEditor({ sceneId, sellerId, at, onBack }: { sceneId: string;
   const choices = free.map(p => ({ value: p.id, label: `${p.name} (${p.stock} in stock)` }))
   const nameOf = (pid: string) => state.products[pid]?.name || PRODUCTS[pid as keyof typeof PRODUCTS]?.name || pid
   const live = new Set(eligible.map(p => p.id))
+  const create = useCreateProduct(sellerId, at, pid => !tags.tags.some(t => t.product === pid), setPick)
   const save = (next: TagState<PinTag>, message: string) => { dispatch({ type: 'scene-tags', scene: sceneId, tags: next }, message); setBanner(message) }
   const visibility = seededStatus(sceneId, at)
   const [photo, photoFailed] = usePhoto(own?.image ?? scenePhotoUrl(sceneId))
@@ -108,8 +151,12 @@ function SeededSceneEditor({ sceneId, sellerId, at, onBack }: { sceneId: string;
   const numberOf = (id: string) => tagNumber(tags.tags.findIndex(t => t.id === id))
   // After placing, the next tag that is not yet positioned is selected, so a Scene is placed in a few clicks.
   const nextUnplaced = (after: TagState<PinTag>, from: string) => after.tags.find(t => t.id !== from && pinStatus(t, rev) !== 'positioned')?.id ?? from
+  const [hint, setHint] = useState('')
   const onPhotoClick = (event: MouseEvent<HTMLImageElement>) => {
-    if (!selected || !rev) return
+    // SCENE-FIX-01: on a reopened Scene whose tags are all placed nothing is selected; a click used to do nothing and say nothing.
+    if (!selected || !tags.tags.some(t => t.id === selected)) { setHint('Select a tag below (Place or Move), then click the photo.'); return }
+    if (!rev) return
+    setHint('')
     const r = event.currentTarget.getBoundingClientRect()
     const next = placePin(tags, selected, (event.clientX - r.left) / r.width, (event.clientY - r.top) / r.height, rev)
     save(next, `Tag ${numberOf(selected)} placed.`); setSelected(nextUnplaced(next, selected))
@@ -127,7 +174,8 @@ function SeededSceneEditor({ sceneId, sellerId, at, onBack }: { sceneId: string;
     setBanner(cov.positioned ? 'Photo replaced. Placed tags now need review: confirm or move each one before Buyers see it.' : 'Photo replaced.')
   }
   return (
-    <div>
+    <>{create.view}
+    <div hidden={create.open} data-scene-editor={sceneId}>
       <div className="mb-4 flex flex-wrap items-center justify-between gap-2"><h2 className="font-display text-2xl font-semibold">{post.title} <span className="font-mono text-xs font-normal text-text-muted">{sceneId}</span></h2><Button variant="tertiary" onClick={onBack}>← Back to Scenes</Button></div>
       {banner && <div className="mb-4"><Notice tone="success" role="status">{banner}</Notice></div>}
       <div className="mb-4"><Notice tone="info">{post.caption} <span className={`ml-1 rounded-full px-2 py-0.5 text-[11px] font-semibold ${BADGE[visibility]}`}>{VISIBILITY[visibility]}</span><br />The catalogue gives this Scene's tags no positions, so none are invented: a tag shows on the photo only once you place it.</Notice></div>
@@ -147,20 +195,23 @@ function SeededSceneEditor({ sceneId, sellerId, at, onBack }: { sceneId: string;
                 {tags.tags.map((t, i) => {
                   const st = pinStatus(t, rev)
                   if (st === 'unpositioned') return null
-                  return <button key={t.id} type="button" data-pin={t.id} data-pin-status={st} aria-pressed={selected === t.id} aria-label={`Tag ${tagNumber(i)}: ${nameOf(t.product)}, ${PIN_LABEL[st].toLowerCase()}. Arrow keys move it, Delete clears it.`}
+                  return <button key={t.id} type="button" data-pin={t.id} data-pin-status={st} data-x={t.x} data-y={t.y} aria-pressed={selected === t.id} aria-label={`Tag ${tagNumber(i)}: ${nameOf(t.product)}, ${PIN_LABEL[st].toLowerCase()}. Arrow keys move it, Delete clears it.`}
                     onClick={() => setSelected(t.id)} onKeyDown={e => onPinKey(t.id, e)}
                     className={`absolute flex h-8 w-8 -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-full border-2 text-xs font-bold leading-none shadow-md ${st === 'needs-review' ? 'border-dashed border-warning bg-surface text-warning' : 'border-white bg-brand text-on-brand'} ${selected === t.id ? 'ring-4 ring-brand/40' : ''}`}
                     style={{ left: `${t.x! * 100}%`, top: `${t.y! * 100}%` }}>{tagNumber(i)}</button>
                 })}
               </div>
             : <div role="img" aria-label="Scene photo missing" className="flex aspect-[4/5] max-h-[320px] items-center justify-center rounded-xl bg-surface-raised p-4 text-center text-xs leading-normal text-text-muted">Photo file missing on this computer: tags stay listed and positions cannot be placed.</div>}
-          {selected && canPlace && <p className="mt-2 text-xs font-semibold text-brand-text" role="status">Click the photo to place tag {numberOf(selected)}: {nameOf(tags.tags.find(t => t.id === selected)?.product ?? '')}.</p>}
+          {selected && canPlace && tags.tags.some(t => t.id === selected) && <p className="mt-2 text-xs font-semibold text-brand-text" role="status">Click the photo to place tag {numberOf(selected)}: {nameOf(tags.tags.find(t => t.id === selected)?.product ?? '')}. Or use Place at centre, then the arrow keys.</p>}
+          {(!selected || !tags.tags.some(t => t.id === selected)) && hint && <p className="mt-2 text-xs font-semibold text-warning" role="status">{hint}</p>}
         </Card>
         <Card step="02" title="Tagged Products" hint="Numbers follow the order below. Removing a tag renumbers the rest; a Product going out of stock never does.">
           <div className="flex flex-wrap items-end gap-2">
             <div className="min-w-56 flex-1"><SelectField label="Product to tag" value={pick} onChange={setPick} placeholder={free.length ? 'Choose a Product' : 'No more eligible Products'} options={choices} disabled={!free.length} /></div>
-            <Button variant="secondary" disabled={!pick} onClick={() => { const next = addTag(tags, pick, {}); save(next, 'Tag added.'); setSelected(next.tags.at(-1)?.id ?? null); setPick('') }}>Add tag</Button>
+            <Button variant="secondary" disabled={!pick} onClick={() => { const next = addTag(tags, pick, {}); save(next, 'Tag added.'); setSelected(next.tags.at(-1)?.id ?? null); setPick(''); setHint('') }}>Add tag</Button>
+            {create.trigger}
           </div>
+          {create.notice}
           {tags.tags.length === 0 && <p className="mt-3 text-sm text-text-muted">No Products are tagged in this Scene.</p>}
           {tags.tags.length > 0 && <ul aria-label="Tags" className="mt-3 flex flex-col gap-2">{tags.tags.map((t, i) => {
             const st = pinStatus(t, rev)
@@ -168,7 +219,8 @@ function SeededSceneEditor({ sceneId, sellerId, at, onBack }: { sceneId: string;
               <li key={t.id} data-tag-id={t.id} data-pin-status={st} className={`flex flex-wrap items-center gap-2 rounded-xl border p-2 ${selected === t.id ? 'border-brand bg-brand-muted' : 'border-border'}`}>
                 <span data-tag-number className="flex h-7 w-7 items-center justify-center rounded-full bg-brand text-xs font-bold text-on-brand">{tagNumber(i)}</span>
                 <span className="min-w-32 flex-1 text-sm font-semibold">{nameOf(t.product)}{!live.has(t.product) && <span className="ml-2 text-xs font-semibold text-warning">Unavailable now</span>}<span className={`ml-2 text-xs ${st === 'needs-review' ? 'font-semibold text-warning' : 'font-normal text-text-muted'}`}>{PIN_LABEL[st]}</span></span>
-                {canPlace && <Button variant="tertiary" size="sm" aria-pressed={selected === t.id} aria-label={`Select tag ${tagNumber(i)} to place`} onClick={() => setSelected(t.id)}>{selected === t.id ? 'Selected' : st === 'unpositioned' ? 'Place' : 'Move'}</Button>}
+                {canPlace && <Button variant="tertiary" size="sm" aria-pressed={selected === t.id} aria-label={`Select tag ${tagNumber(i)} to place`} onClick={() => { setSelected(t.id); setHint('') }}>{selected === t.id ? 'Selected' : st === 'unpositioned' ? 'Place' : 'Move'}</Button>}
+                {canPlace && st === 'unpositioned' && rev && <Button variant="tertiary" size="sm" aria-label={`Place tag ${tagNumber(i)} at the centre (then move it with the arrow keys)`} onClick={() => { save(placePin(tags, t.id, 0.5, 0.5, rev), `Tag ${tagNumber(i)} placed at the centre: move it with the arrow keys.`); setSelected(t.id); focusPin(t.id) }}>Place at centre</Button>}
                 {st === 'needs-review' && rev && <Button variant="tertiary" size="sm" aria-label={`Confirm position of tag ${tagNumber(i)}`} onClick={() => save(confirmPin(tags, t.id, rev), `Tag ${tagNumber(i)} confirmed on this photo.`)}>Confirm position</Button>}
                 {st !== 'unpositioned' && <Button variant="tertiary" size="sm" aria-label={`Clear position of tag ${tagNumber(i)}`} onClick={() => save(clearPin(tags, t.id), `Tag ${tagNumber(i)} is unpositioned again.`)}>Clear position</Button>}
                 <TagActions n={tagNumber(i)} options={choices}
@@ -180,6 +232,7 @@ function SeededSceneEditor({ sceneId, sellerId, at, onBack }: { sceneId: string;
         </Card>
       </div>
     </div>
+    </>
   )
 }
 
@@ -192,10 +245,13 @@ function SceneEditor({ sellerId, at, id, onBack }: { sellerId: SellerId; at: Mom
   const [attempted, setAttempted] = useState(false)
   const [banner, setBanner] = useState(''); const [fileError, setFileError] = useState('')
   const [pick, setPick] = useState(''); const [leave, setLeave] = useState(false)
+  // SCENE-FIX-01: a hotspot can be SELECTED (click its pin or its row's Select) and then moved by clicking the photo or with the arrow keys.
+  const [selected, setSelected] = useState<string | null>(null); const [hint, setHint] = useState('')
   const summary = useRef<HTMLDivElement>(null)
   const set = (patch: Partial<WsScene>) => setS(prev => ({ ...prev, ...patch }))
   const eligible = linkableProducts(state, sellerId, at)
-  const nameOf = (pid: string) => linkableProducts(state, sellerId, at, true).find(p => p.id === pid)?.name ?? pid
+  // SCENE-FIX-01: an unpublished Product's tag showed its raw id (the lookup only knew published Products).
+  const nameOf = (pid: string) => linkableProducts(state, sellerId, at, true).find(p => p.id === pid)?.name ?? (state.products[pid]?.name || PRODUCTS[pid as keyof typeof PRODUCTS]?.name || pid)
   const availableIds = new Set(eligible.map(p => p.id))
   const visibility = sceneVisibility({ ...s, status: s.status }, state, at)
   const reasons = s.id ? sceneReasons({ ...s }, state, at) : []
@@ -203,6 +259,8 @@ function SceneEditor({ sellerId, at, id, onBack }: { sellerId: SellerId; at: Mom
   const errors = attempted ? sceneIssues(s, state, at) : []
   const err = (f: string) => errors.find(e => e.field === f)?.message
   const untagged = eligible.filter(p => !s.tags.some(t => t.product === p.id))
+  const create = useCreateProduct(sellerId, at, pid => !s.tags.some(t => t.product === pid), setPick)
+  const selectedIndex = s.tags.findIndex(t => t.id === selected)
 
   const onFile = async (file: File | undefined) => {
     if (!file) return
@@ -216,14 +274,30 @@ function SceneEditor({ sellerId, at, id, onBack }: { sellerId: SellerId; at: Mom
   // FR-001: tags carry an immutable id; the number shown is the tag's place in the list (src/scene-tags.ts).
   const tagState = (): TagState<WsHotspot> => ({ tags: s.tags, next: s.nextTag ?? 1 })
   const applyTags = (next: TagState<WsHotspot>) => set({ tags: next.tags, nextTag: next.next })
-  const placeTag = (x = 50, y = 50) => { if (!pick) return; applyTags(addTag(tagState(), pick, { x, y })); setPick('') }
-  const onImageClick = (event: MouseEvent<HTMLImageElement>) => { const r = event.currentTarget.getBoundingClientRect(); placeTag(clamp(((event.clientX - r.left) / r.width) * 100), clamp(((event.clientY - r.top) / r.height) * 100)) }
+  /** Adds the chosen Product as a new tag at (x, y), or (keyboard path) at the first free spot near the centre and focuses its pin for the arrow keys. */
+  const placeTag = (x?: number, y?: number) => {
+    if (!pick) return
+    const [px, py] = x === undefined || y === undefined ? freeSpot(s.tags) : [x, y]
+    const after = addTag(tagState(), pick, { x: px, y: py })
+    const added = after.tags.at(-1)
+    applyTags(after); setPick(''); setHint('')
+    if (added) { setSelected(added.id); if (x === undefined) focusPin(added.id) }
+  }
+  // Coordinates come from the RENDERED image box (the pins are positioned in the same box, so they land under the pointer at any size).
+  const onImageClick = (event: MouseEvent<HTMLElement>) => {
+    const r = (event.currentTarget.closest('[data-pin-editor]')?.querySelector('img') ?? event.currentTarget).getBoundingClientRect()
+    const x = clamp(((event.clientX - r.left) / r.width) * 100), y = clamp(((event.clientY - r.top) / r.height) * 100)
+    if (pick) placeTag(x, y)
+    else if (selectedIndex >= 0) { moveTag(selectedIndex, { x, y }); setHint('') }
+    else setHint('Choose a Product in “Product to tag”, or select a hotspot, then click the photo.')
+  }
   const moveTag = (i: number, patch: Partial<WsHotspot>) => set({ tags: s.tags.map((t, j) => (j === i ? { ...t, ...patch, review: false } : t)) })
+  const removeAt = (id: string) => { applyTags(removeTag(tagState(), id)); if (selected === id) setSelected(null) }
   const onTagKey = (i: number, e: KeyboardEvent) => {
     const t = s.tags[i]; const step = e.shiftKey ? 10 : 2
     const d = { ArrowLeft: [-step, 0], ArrowRight: [step, 0], ArrowUp: [0, -step], ArrowDown: [0, step] }[e.key as 'ArrowLeft']
     if (d) { e.preventDefault(); moveTag(i, { x: clamp(t.x + d[0]), y: clamp(t.y + d[1]) }) }
-    if (e.key === 'Delete' || e.key === 'Backspace') { e.preventDefault(); applyTags(removeTag(tagState(), t.id)) }
+    if (e.key === 'Delete' || e.key === 'Backspace') { e.preventDefault(); removeAt(t.id) }
   }
 
   const persist = (status: WsScene['status'], message: string) => {
@@ -238,7 +312,8 @@ function SceneEditor({ sellerId, at, id, onBack }: { sellerId: SellerId; at: Mom
   }
 
   return (
-    <div>
+    <>{create.view}
+    <div hidden={create.open} data-scene-editor={s.id || 'new'}>
       <div className="mb-4 flex flex-wrap items-center justify-between gap-2"><h2 className="font-display text-2xl font-semibold">{id ? 'Edit Scene' : 'Create Scene'} <span className="font-mono text-xs font-normal text-text-muted">{s.id || 'New'}</span></h2><Button variant="tertiary" onClick={() => (dirty ? setLeave(true) : onBack())}>← Back to Scenes</Button></div>
       {leave && <div className="mb-4"><Notice tone="warning" role="alert" title="Leave without saving?"><div className="mt-2 flex gap-2"><Button size="sm" onClick={() => onBack()}>Discard changes</Button><Button size="sm" variant="tertiary" onClick={() => setLeave(false)}>Keep editing</Button></div></Notice></div>}
       {banner && <div className="mb-4"><Notice tone="success" role="status">{banner}</Notice></div>}
@@ -262,30 +337,35 @@ function SceneEditor({ sellerId, at, id, onBack }: { sellerId: SellerId; at: Mom
             <div className="flex flex-wrap items-end gap-2">
               <div className="min-w-56 flex-1"><SelectField label="Product to tag" value={pick} onChange={setPick} placeholder={untagged.length ? 'Choose a Product' : 'No more eligible Products'} options={untagged.map(p => ({ value: p.id, label: `${p.name} (${p.stock} in stock)` }))} disabled={!untagged.length} /></div>
               <Button variant="secondary" disabled={!pick || !s.image} onClick={() => placeTag()}>Place at centre</Button>
+              {create.trigger}
             </div>
+            {create.notice}
             {eligible.length === 0 && <div className="mt-3"><Notice tone="warning">You have no published, in-stock Products to tag. Publish a Product with stock first.</Notice></div>}
             {!s.image && eligible.length > 0 && <p className="mt-2 text-xs text-text-muted">Choose a photo first to place hotspots.</p>}
             {s.image && (
               <div className="mt-3">
-                <div className="relative inline-block max-w-full leading-[0]">
-                  <img src={s.image} alt={s.alt || 'Scene photo'} onClick={onImageClick} className={`block max-h-[420px] min-w-56 max-w-full rounded-xl ${pick ? 'cursor-crosshair ring-2 ring-brand' : ''}`} />
-                  {s.tags.map((t, i) => <button key={t.id} data-tag-id={t.id} data-tag-number={hotspotNumber(s, i)} type="button" aria-label={`Hotspot ${hotspotNumber(s, i)}: ${nameOf(t.product)}. Arrow keys move it, Delete removes it.`} onKeyDown={e => onTagKey(i, e)} className={`absolute flex h-8 w-8 -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-full border-2 border-white text-xs font-bold leading-none shadow-md ${availableIds.has(t.product) ? 'bg-brand text-on-brand' : 'bg-text-muted text-white'}`} style={{ left: `${t.x}%`, top: `${t.y}%` }}>{hotspotNumber(s, i)}</button>)}
+                <div data-pin-editor className="relative inline-block max-w-full leading-[0]">
+                  <img src={s.image} alt={s.alt || 'Scene photo'} onClick={onImageClick} data-scene-photo className={`block max-h-[420px] min-w-56 max-w-full rounded-xl ${pick || selectedIndex >= 0 ? 'cursor-crosshair' : ''} ${pick ? 'ring-2 ring-brand' : ''}`} />
+                  {s.tags.map((t, i) => <button key={t.id} data-tag-id={t.id} data-pin={t.id} data-tag-number={hotspotNumber(s, i)} data-x={t.x} data-y={t.y} type="button" aria-pressed={selected === t.id} aria-label={`Hotspot ${hotspotNumber(s, i)}: ${nameOf(t.product)}${t.review ? ', needs review' : ''}. Select it, then click the photo or use the arrow keys to move it; Delete removes it.`} onClick={e => { if (pick) onImageClick(e); else { setSelected(t.id); setHint('') } }} onKeyDown={e => onTagKey(i, e)} className={`absolute flex h-8 w-8 -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-full border-2 text-xs font-bold leading-none shadow-md ${t.review ? 'border-dashed border-warning bg-surface text-warning' : availableIds.has(t.product) ? 'border-white bg-brand text-on-brand' : 'border-white bg-text-muted text-white'} ${selected === t.id ? 'ring-4 ring-brand/40' : ''}`} style={{ left: `${t.x}%`, top: `${t.y}%` }}>{hotspotNumber(s, i)}</button>)}
                 </div>
-                {pick && <p className="mt-1 text-xs font-semibold text-brand-text" role="status">Click the photo to place “{nameOf(pick)}”.</p>}
+                {pick && <p className="mt-1 text-xs font-semibold text-brand-text" role="status">Click the photo to place “{nameOf(pick)}”, or use Place at centre and the arrow keys.</p>}
+                {!pick && selectedIndex >= 0 && <p className="mt-1 text-xs font-semibold text-brand-text" role="status">Hotspot {hotspotNumber(s, selectedIndex)} selected: click the photo to move it there, or use the arrow keys (Shift for bigger steps).</p>}
+                {!pick && selectedIndex < 0 && hint && <p className="mt-1 text-xs font-semibold text-warning" role="status">{hint}</p>}
               </div>
             )}
             {err('tags') && <p className="mt-2 text-xs text-danger">{err('tags')}</p>}
             {s.tags.length > 0 && (
               <ul className="mt-3 flex flex-col gap-2">{s.tags.map((t, i) => (
-                <li key={t.id} data-tag-id={t.id} className="flex flex-wrap items-center gap-2 rounded-xl border border-border p-2">
+                <li key={t.id} data-tag-id={t.id} className={`flex flex-wrap items-center gap-2 rounded-xl border p-2 ${selected === t.id ? 'border-brand bg-brand-muted' : 'border-border'}`}>
                   <span data-tag-number className="flex h-7 w-7 items-center justify-center rounded-full bg-brand text-xs font-bold text-on-brand">{hotspotNumber(s, i)}</span>
                   <span className="min-w-32 flex-1 text-sm font-semibold">{nameOf(t.product)}{!availableIds.has(t.product) && <span className="ml-2 text-xs font-semibold text-warning">Unavailable now</span>}{t.review && <span className="ml-2 text-xs font-semibold text-warning">Needs review</span>}</span>
+                  <Button variant="tertiary" size="sm" aria-pressed={selected === t.id} aria-label={`Select hotspot ${hotspotNumber(s, i)} to move`} onClick={() => { setSelected(t.id); setPick(''); focusPin(t.id) }}>{selected === t.id ? 'Selected' : 'Select'}</Button>
                   {t.review && <Button variant="tertiary" size="sm" aria-label={`Confirm position of hotspot ${hotspotNumber(s, i)}`} onClick={() => moveTag(i, {})}>Confirm position</Button>}
                   <label className="text-xs">X % <input type="number" min={0} max={100} value={t.x} onChange={e => moveTag(i, { x: clamp(Number(e.target.value)) })} className="ml-1 h-9 w-16 rounded-lg border border-border px-2" aria-label={`Hotspot ${hotspotNumber(s, i)} horizontal position, percent`} /></label>
                   <label className="text-xs">Y % <input type="number" min={0} max={100} value={t.y} onChange={e => moveTag(i, { y: clamp(Number(e.target.value)) })} className="ml-1 h-9 w-16 rounded-lg border border-border px-2" aria-label={`Hotspot ${hotspotNumber(s, i)} vertical position, percent`} /></label>
                   <TagActions n={hotspotNumber(s, i)} options={untagged.map(p => ({ value: p.id, label: `${p.name} (${p.stock} in stock)` }))}
                     onReplace={value => { const r = replaceTagProduct(tagState(), t.id, value, untagged.map(p => p.id)); if (!r.ok) return r.reason; applyTags(r.state); return null }}
-                    onRemove={() => applyTags(removeTag(tagState(), t.id))} />
+                    onRemove={() => removeAt(t.id)} />
                 </li>
               ))}</ul>
             )}
@@ -301,6 +381,7 @@ function SceneEditor({ sellerId, at, id, onBack }: { sellerId: SellerId; at: Mom
         <ScenePreview s={s} state={state} at={at} visibility={visibility} nameOf={nameOf} />
       </div>
     </div>
+    </>
   )
 }
 

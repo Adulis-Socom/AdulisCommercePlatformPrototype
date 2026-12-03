@@ -41,8 +41,9 @@ run({ width: 1440, height: 900 }, async (page, h) => {
   await page.getByRole('button', { name: /Preview/ }).first().click(); await h.settle();
   h.ck('2c preview opens', await page.getByRole('img', { name: /Preview of Journey Dress/ }).count() === 1);
   await page.getByRole('button', { name: 'Close preview' }).click();
+  await page.locator('#pf-origin').click(); await page.locator('#pf-origin').press('Enter'); // ORIGIN-01 (S4): a new Product needs a country or an explicit Unknown origin
   await page.getByRole('button', { name: 'Publish Product' }).click(); await h.settle();
-  h.ck('2d simulated publication', /Published \(simulated\)/.test(await txt(page)));
+  h.ck('2d simulated publication', /· Published/.test(await txt(page))); // UX-FEEDBACK-01 (S2): the top banner became a toast; the editor subtitle shows the state
   await page.getByRole('button', { name: /Back to Products/ }).click(); await h.settle();
   h.ck('3 catalogue lists Journey Dress with 7 available', /Journey Dress/.test(await txt(page)) && /7 available/.test(await txt(page)));
   await h.shot(path.join(OUT, 'journey-catalogue-1440.png'));

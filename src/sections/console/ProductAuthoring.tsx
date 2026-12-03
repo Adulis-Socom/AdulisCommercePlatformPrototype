@@ -109,7 +109,8 @@ function ProductList({ sellerId, at, notice, onOpen }: { sellerId: SellerId; at:
   )
 }
 
-function ProductEditor({ sellerId, at, id, onBack }: { sellerId: SellerId; at: Moment; id: string | null; onBack: (message?: string) => void }) {
+/** SCENE-FIX-02: the Scene editors open this same editor for "Create new Product" (`backLabel` names where Back returns, `onSaved` reports each save). */
+export function ProductEditor({ sellerId, at, id, onBack, backLabel = 'Back to Products', onSaved }: { sellerId: SellerId; at: Moment; id: string | null; onBack: (message?: string) => void; backLabel?: string; onSaved?: (p: WsProduct) => void }) {
   const { state, dispatch, next } = useWorkspace()
   const notSaved = useNotSaved('workspace') // STAB-003: the bar never says "saved" while writes fail
   const initial = useMemo(() => {
@@ -161,6 +162,7 @@ function ProductEditor({ sellerId, at, id, onBack }: { sellerId: SellerId; at: M
     // UX-FEEDBACK-01 (FR-035): confirmed by the shared toast once written, not by a banner inserted far above a Seller who saved from the bottom
     // of the form (that insertion shifted the content in browsers without scroll anchoring and was off screen). The sticky bar still says "All changes saved" (or "Kept in memory only").
     dispatch({ type: 'product', item: saved }, message)
+    onSaved?.(saved)
     setP(saved); baseline.current = comparable(saved); setAttempted(false); setNameError(false)
   }
   const saveDraft = () => {
@@ -190,7 +192,7 @@ function ProductEditor({ sellerId, at, id, onBack }: { sellerId: SellerId; at: M
 
   return (
     <Page wide title={p.seeded ? 'Edit Product' : id ? 'Edit Product' : 'Create Product'} subtitle={`${p.id || 'New Product'} · ${p.status === 'published' ? 'Published' : 'Draft'}${p.seeded ? ' · demonstration Product' : ''}`}
-      actions={<><Button variant="tertiary" onClick={back}>← Back to Products</Button><Button variant="tertiary" onClick={() => setPreview(v => !v)} aria-pressed={preview}>{preview ? 'Close preview' : 'Preview'}</Button></>}>
+      actions={<><Button variant="tertiary" onClick={back}>← {backLabel}</Button><Button variant="tertiary" onClick={() => setPreview(v => !v)} aria-pressed={preview}>{preview ? 'Close preview' : 'Preview'}</Button></>}>
       {confirm === 'discard' && <div className="mb-4"><Notice tone="warning" role="alert" title="Leave without saving?"><div className="mt-2 flex gap-2"><Button size="sm" onClick={() => onBack()}>Discard changes</Button><Button size="sm" variant="tertiary" onClick={() => setConfirm(null)}>Keep editing</Button></div></Notice></div>}
       {confirm === 'delete' && <div className="mb-4"><Notice tone="danger" role="alert" title="Delete this draft?"><p>It disappears from this session. Published Products are never deleted here.</p><div className="mt-2 flex gap-2"><Button size="sm" onClick={() => { dispatch({ type: 'remove', collection: 'products', id: p.id }); onBack('Draft deleted.') }}>Delete draft</Button><Button size="sm" variant="tertiary" onClick={() => setConfirm(null)}>Cancel</Button></div></Notice></div>}
       {errors.length > 0 && (
