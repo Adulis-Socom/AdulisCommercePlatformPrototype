@@ -8,10 +8,10 @@
 // Pure TypeScript (no React): unit-tested in tests/unit/persistence.mjs with a fake Storage.
 import { dismiss, notify } from './toast.ts'
 
-export type StoreId = 'workspace' | 'simulation' | 'creator' | 'attribution' | 'companion' | 'theme' | 'selected-seller'
+export type StoreId = 'workspace' | 'simulation' | 'creator' | 'attribution' | 'companion' | 'theme' | 'selected-seller' | 'auth-background'
 export const STORE_LABEL: Record<StoreId, string> = {
   workspace: 'Seller and Buyer session', simulation: 'Internal simulation', creator: 'Creator session', attribution: 'Creator measurement',
-  companion: 'Companion session', theme: 'Theme choice', 'selected-seller': 'Selected Seller',
+  companion: 'Companion session', theme: 'Theme choice', 'selected-seller': 'Selected Seller', 'auth-background': 'Sign-in background',
 }
 type Store = Pick<Storage, 'getItem' | 'setItem' | 'removeItem'>
 const session = (): Store => globalThis.sessionStorage

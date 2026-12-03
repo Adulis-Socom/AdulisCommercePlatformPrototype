@@ -236,6 +236,15 @@ function ButtonShowcase() {
         </Row>
       </ShowSection>
 
+      {/* DESIGN-003: the lime emphasis action of Adulis Core (dark label on lime); under every other system it renders as the primary. */}
+      <ShowSection title="Emphasis (Adulis Core)">
+        <Row>
+          <Button variant="emphasis">Continue</Button>
+          <Button variant="emphasis" disabled>Disabled</Button>
+        </Row>
+        <p style={{ fontSize: 12, color: 'var(--color-text-muted)', margin: '12px 0 0', lineHeight: 1.5 }}>Adulis Core: primary is neutral (ink in Light, pale in Dark); emphasis is lime with dark ink, used selectively (the sign-in action). Under every other system it renders as the primary.</p>
+      </ShowSection>
+
       <ShowSection title="Icon">
         <Row>
           <Button variant="icon" size="sm"><Icon /></Button>

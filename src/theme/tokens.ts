@@ -5,7 +5,7 @@
  * surfaces they sit on. theme-tokens.css maps the prototype's existing colour tokens onto these.
  */
 
-import type { CandidatePalette, FixedPalette, PaletteRoles, ThemeMode } from './palettes'
+import type { CandidatePalette, CoreRole, ExactPalette, FixedPalette, PaletteRoles, ThemeMode } from './palettes'
 
 type Rgb = [number, number, number]
 
@@ -160,6 +160,93 @@ export function themeTokens(palette: CandidatePalette, mode: ThemeMode): Record<
     // Solid status fills are the lightened colours, so their text is the dark ink.
     tokens['--adulis-on-status'] = ink.preferred
   }
+  return tokens
+}
+
+/** Where each ADU-DS-01 role lands: the --adulis-* token coreTokens writes, and the existing variable the surfaces read through it. */
+export const CORE_ROLE_TOKEN: Record<CoreRole, readonly [string, string]> = {
+  background: ['--adulis-background', '--color-background'], surface: ['--adulis-surface', '--color-surface'],
+  surfaceRaised: ['--adulis-surface-secondary', '--color-surface-raised'], surfaceSelected: ['--adulis-selected', '--color-surface-selected, --color-brand-muted'],
+  text: ['--adulis-text', '--color-text-primary'], textSecondary: ['--adulis-secondary-text', '--color-text-secondary'], textMuted: ['--adulis-muted-text', '--color-text-muted'],
+  primary: ['--adulis-primary', '--color-brand, --color-brand-text, Button primary'], onPrimary: ['--adulis-on-primary', '--color-on-brand'],
+  primaryHover: ['--adulis-primary-hover', '--color-brand-light, --color-brand-dark, Button primary hover'], accent: ['--adulis-accent', 'Button emphasis, story ring'],
+  onAccent: ['--adulis-on-accent', 'Button emphasis label'], accentHover: ['--adulis-emphasis-hover', 'Button emphasis hover'], accentText: ['--adulis-accent-text', '--color-accent-text'],
+  border: ['--adulis-border', '--color-border'], borderStrong: ['--adulis-border-strong', '--color-border-strong'], focus: ['--adulis-focus-ring', ':focus-visible outline'],
+  like: ['--adulis-like', '--color-like'], success: ['--adulis-success', '--color-success'], successBg: ['--adulis-success-soft', '--color-success-bg'],
+  warning: ['--adulis-warning', '--color-warning'], warningBg: ['--adulis-warning-soft', '--color-warning-bg'], danger: ['--adulis-danger', '--color-danger'],
+  dangerBg: ['--adulis-danger-soft', '--color-danger-bg'], info: ['--adulis-info', '--color-info'], infoBg: ['--adulis-info-soft', '--color-info-bg'],
+  courier: ['--adulis-courier', '--color-courier'], courierBg: ['--adulis-courier-soft', '--color-courier-muted'],
+  disabledBg: ['--adulis-disabled-bg', '--color-disabled-bg'], disabledText: ['--adulis-disabled-text', '--color-disabled-text'],
+  chart1: ['--adulis-chart-1', '--color-chart-1'], chart2: ['--adulis-chart-2', '--color-chart-2'], chart3: ['--adulis-chart-3', '--color-chart-3'],
+  chart4: ['--adulis-chart-4', '--color-chart-4'], chart5: ['--adulis-chart-5', '--color-chart-5'], chart6: ['--adulis-chart-6', '--color-chart-6'],
+}
+
+/**
+ * Every --adulis-* token for Adulis Core (DESIGN-003, ADU-DS-01) in `mode`. Each semantic role maps exactly onto the token that carries it; only
+ * what the manual does not specify (overlay, ink, hover tint, previews) comes from themeTokens over the same base roles. Primary is neutral, so the
+ * shared Button's primary is the ink/pale fill and the lime is the separate emphasis fill, with dark ink on it in both modes.
+ */
+export function coreTokens(palette: ExactPalette, mode: ThemeMode): Record<string, string> {
+  const c = palette.exact[mode]
+  const onPrimaryMuted = mix(c.onPrimary, c.primary, 0.82)
+  const tokens: Record<string, string> = {
+    ...themeTokens(palette, mode),
+    '--adulis-primary': c.primary,
+    '--adulis-secondary': c.textSecondary,
+    '--adulis-accent': c.accent,
+    '--adulis-background': c.background,
+    '--adulis-surface': c.surface,
+    '--adulis-text': c.text,
+    '--adulis-border': c.border,
+    '--adulis-primary-hover': c.primaryHover,
+    '--adulis-primary-text': c.primary,
+    '--adulis-primary-strong': c.primaryHover,
+    '--adulis-primary-soft': c.surfaceSelected,
+    '--adulis-selected': c.surfaceSelected,
+    '--adulis-accent-soft': c.surfaceSelected,
+    '--adulis-accent-text': c.accentText,
+    '--adulis-surface-secondary': c.surfaceRaised,
+    '--adulis-secondary-text': c.textSecondary,
+    '--adulis-muted-text': c.textMuted,
+    '--adulis-border-strong': c.borderStrong,
+    '--adulis-focus-ring': c.focus,
+    '--adulis-on-primary': c.onPrimary,
+    '--adulis-on-primary-muted': contrast(onPrimaryMuted, c.primary) >= AA ? onPrimaryMuted : c.onPrimary,
+    '--adulis-on-accent': c.onAccent,
+    '--adulis-operator-bg': c.background,
+    '--adulis-operator-surface': c.surface,
+    '--adulis-operator-raised': c.surfaceRaised,
+    '--adulis-operator-border': c.border,
+    '--adulis-operator-text': c.text,
+    '--adulis-operator-muted': c.textMuted,
+    '--adulis-operator-accent': c.primary,
+    // Lime on the fixed dark bands (Guide header, Courier camera) in either mode: 16:1 on the ink.
+    '--adulis-accent-on-dark': c.accent,
+    '--adulis-cta': c.primary,
+    '--adulis-cta-label': c.onPrimary,
+    '--adulis-cta-hover': c.primaryHover,
+    '--adulis-cta-active': c.primary,
+    '--adulis-emphasis': c.accent,
+    '--adulis-on-emphasis': c.onAccent,
+    '--adulis-emphasis-hover': c.accentHover,
+    '--adulis-like': c.like,
+    '--adulis-danger-fill': c.danger,
+    '--adulis-on-danger-fill': c.onPrimary,
+    '--adulis-danger-hover': mix(c.text, c.danger, 0.12),
+    '--adulis-danger-active': mix(c.text, c.danger, 0.24),
+    '--adulis-on-status': mode === 'light' ? c.surface : c.background,
+    '--adulis-gray': c.borderStrong,
+    '--adulis-disabled-bg': c.disabledBg,
+    '--adulis-disabled-text': c.disabledText,
+  }
+  for (const name of ['success', 'warning', 'danger', 'info', 'courier'] as const) {
+    tokens[`--adulis-${name}`] = c[name]
+    tokens[`--adulis-${name}-soft`] = c[`${name}Bg`]
+  }
+  for (let i = 1; i <= 6; i++) tokens[`--adulis-chart-${i}`] = c[`chart${i}` as CoreRole]
+  // The Guide's fixed categorical colours as text, lifted toward the text colour: 30% in Light (as under CTO: some read 3.5:1 on white), 60% in
+  // Dark (the shared 50% leaves the gray ones at 4.4:1 on the Core Dark surface).
+  tokens['--adulis-dark-lift'] = mode === 'light' ? '30%' : '60%'
   return tokens
 }
 

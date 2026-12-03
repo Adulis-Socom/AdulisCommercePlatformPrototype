@@ -543,6 +543,7 @@ function PhotoSlot({ brief, tone = 'sand', radius = 24, framed = true, style }: 
       role={brief ? 'img' : undefined}
       aria-label={brief ? `Photograph to come: ${brief}` : undefined}
       aria-hidden={brief ? undefined : true}
+      data-light-tint
       style={{
         position: 'relative', width: '100%', borderRadius: radius, overflow: 'hidden',
         background: `linear-gradient(160deg, ${from} 0%, ${to} 100%)`,

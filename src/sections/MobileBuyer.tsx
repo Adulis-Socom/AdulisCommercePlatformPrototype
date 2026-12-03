@@ -1,5 +1,7 @@
 import { Fragment, createContext, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react'
 import { Button } from '../components/ui/Button'
+import { useThemeLab } from '../theme/ThemeProvider'
+import { authBackground } from '../theme/auth-background'
 import { PhoneInput, SearchInput, Select, Textarea, TextInput } from '../components/ui/Input'
 import { BuyerChat } from './buyer-chat'
 import { ToastSlot } from '../ToastHost'
@@ -1682,15 +1684,28 @@ function SignInSheet({ title, onSignIn, onClose }: { title: string; onSignIn: ()
 
 const PHONE_DIGITS = 9
 
-/** The shared ordinary-Account sign-in surface (PRESENTATION-001): the Adulis Maritime Wave background, a transparent top bar and a pinned action. */
+/**
+ * The shared ordinary-Account sign-in surface (PRESENTATION-001): the selected sign-in background (AUTH-STYLE-02; Theme Lab, default Maritime
+ * Wave), a transparent top bar and a pinned action. A light background puts the form on a local light panel (index.css `[data-auth-tone=light]`);
+ * a file that fails to load marks the screen `data-auth-missing`, which keeps the navy fallback readable.
+ */
 function AuthScreen({ onBack, children, footer }: { onBack: () => void; children: ReactNode; footer: ReactNode }) {
+  const background = authBackground(useThemeLab().authBackground)
+  const [missing, setMissing] = useState<string>()
+  useEffect(() => {
+    const probe = new Image()
+    probe.onerror = () => setMissing(background.url)
+    probe.src = background.url
+    return () => { probe.onerror = null }
+  }, [background.url])
   return (
-    <div data-auth-screen className="auth-maritime flex min-h-0 flex-1 flex-col">
+    <div data-auth-screen data-auth-background={background.id} data-auth-tone={background.tone} data-auth-missing={missing === background.url ? '' : undefined} className="auth-maritime flex min-h-0 flex-1 flex-col">
       <div className="flex h-13 flex-shrink-0 items-center gap-3 px-4">
         <IconButton label="Back" onClick={onBack} dark>‹</IconButton>
-        <div className="flex-1 truncate font-display text-lg font-semibold">Sign in</div>
+        {/* The retail pictures carry the ship or the wordmark themselves: the Adulis name is spoken, not repeated on screen. */}
+        <div className="flex-1 truncate font-display text-lg font-semibold"><span className="sr-only">Adulis: </span>Sign in</div>
       </div>
-      <div className="min-h-0 flex-1 overflow-y-auto p-5">{children}</div>
+      <div className="min-h-0 flex-1 overflow-y-auto p-5"><div data-auth-panel className="auth-panel">{children}</div></div>
       <div className="flex-shrink-0 p-4 pb-6">{footer}</div>
     </div>
   )
@@ -1701,7 +1716,7 @@ function SignInPhone({ phone, setPhone, onBack, onContinue }: { phone: string; s
   const [error, setError] = useState<string>()
   const digits = phone.replace(/\D/g, '')
   return (
-    <AuthScreen onBack={onBack} footer={<Button size="lg" onClick={() => (digits.length === PHONE_DIGITS ? onContinue() : setError('Enter a complete phone number.'))} style={{ width: '100%' }}>Continue</Button>}>
+    <AuthScreen onBack={onBack} footer={<Button size="lg" variant="emphasis" onClick={() => (digits.length === PHONE_DIGITS ? onContinue() : setError('Enter a complete phone number.'))} style={{ width: '100%' }}>Continue</Button>}>
       <div>
         <div className="font-display text-2xl font-semibold">Sign in / Create account</div>
         <p className="mt-2 text-sm leading-relaxed text-text-secondary">Enter your phone number. We’ll send a {GUEST_STATE.otpDigits}-digit code to continue.</p>
@@ -1723,7 +1738,7 @@ function SignInCode({ phone, code, setCode, onBack, onVerify }: { phone: string;
   const [error, setError] = useState<string>()
   const digits = GUEST_STATE.otpDigits
   return (
-    <AuthScreen onBack={onBack} footer={<Button size="lg" onClick={() => (code.length === digits ? onVerify() : setError(`Enter all ${digits} digits.`))} style={{ width: '100%' }}>Sign in</Button>}>
+    <AuthScreen onBack={onBack} footer={<Button size="lg" variant="emphasis" onClick={() => (code.length === digits ? onVerify() : setError(`Enter all ${digits} digits.`))} style={{ width: '100%' }}>Sign in</Button>}>
       <div>
         <div className="font-display text-2xl font-semibold">Enter the {digits}-digit code</div>
         <p className="mt-2 text-sm leading-relaxed text-text-secondary">We sent a sign-in code to {phone.trim()}.</p>

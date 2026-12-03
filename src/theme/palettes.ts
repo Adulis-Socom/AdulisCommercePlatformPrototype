@@ -147,7 +147,70 @@ export const CTO: FixedPalette = {
   extras: { danger: '#EF4444', gray: '#7E8494' },
 }
 
-/** Baseline first, then the ten candidates in their proposal order, then CTO. */
-export const PALETTES: readonly Palette[] = [BASELINE, ...CANDIDATES, CTO]
+export const CORE_ID = 'adulis-core'
+
+/** The semantic roles of ADU-DS-01 (docs/references/design/Adulis_Design_Tokens_v1.0.json `modes.*`), one exact hex each. */
+export type CoreRole =
+  | 'background' | 'surface' | 'surfaceRaised' | 'surfaceSelected' | 'text' | 'textSecondary' | 'textMuted'
+  | 'primary' | 'onPrimary' | 'primaryHover' | 'accent' | 'onAccent' | 'accentHover' | 'accentText' | 'border' | 'borderStrong' | 'focus' | 'like'
+  | 'success' | 'successBg' | 'warning' | 'warningBg' | 'danger' | 'dangerBg' | 'info' | 'infoBg' | 'courier' | 'courierBg'
+  | 'disabledBg' | 'disabledText' | 'chart1' | 'chart2' | 'chart3' | 'chart4' | 'chart5' | 'chart6'
+
+/** A system whose every semantic role is specified exactly in both modes (Adulis Core, DESIGN-003). Its seven base roles exist only for the
+ *  Theme Lab swatches and previews; tokens.ts (coreTokens) maps the exact roles, never derives over them. */
+export interface ExactPalette extends CandidatePalette {
+  exact: Record<ThemeMode, Record<CoreRole, string>>
+}
+
+export const isExact = (palette: Palette): palette is ExactPalette => 'exact' in palette
+
+const CORE_EXACT: Record<ThemeMode, Record<CoreRole, string>> = {
+  light: {
+    background: '#F5F5F7', surface: '#FFFFFF', surfaceRaised: '#F4F5F7', surfaceSelected: '#EDF6D5', text: '#111111', textSecondary: '#414754',
+    textMuted: '#596170', primary: '#111111', onPrimary: '#FFFFFF', primaryHover: '#30343B', accent: '#C4FE29', onAccent: '#111111',
+    accentHover: '#AEE91E', accentText: '#456200', border: '#E5E7EB', borderStrong: '#7E8494', focus: '#2856C1', like: '#EF4444',
+    success: '#17683C', successBg: '#E9F6EE', warning: '#805300', warningBg: '#FFF2D7', danger: '#B4232B', dangerBg: '#FDEBEC',
+    info: '#2454B5', infoBg: '#EAF0FF', courier: '#146B72', courierBg: '#E3F4F4', disabledBg: '#E5E7EB', disabledText: '#596170',
+    chart1: '#2856C1', chart2: '#146B72', chart3: '#805300', chart4: '#8447A5', chart5: '#B4232B', chart6: '#456200',
+  },
+  dark: {
+    background: '#111418', surface: '#1B2028', surfaceRaised: '#252B35', surfaceSelected: '#303C21', text: '#F2F5F7', textSecondary: '#CBD2DB',
+    textMuted: '#A9B3C2', primary: '#F2F5F7', onPrimary: '#111418', primaryHover: '#D5DCE5', accent: '#C4FE29', onAccent: '#111111',
+    accentHover: '#D5FF66', accentText: '#C4FE29', border: '#353D49', borderStrong: '#788394', focus: '#9BB9FF', like: '#EF4444',
+    success: '#8CE0AC', successBg: '#17382A', warning: '#FFD18A', warningBg: '#402E17', danger: '#FF9A9F', dangerBg: '#47252B',
+    info: '#A8C2FF', infoBg: '#253657', courier: '#8ADCE0', courierBg: '#193A3E', disabledBg: '#353D49', disabledText: '#A9B3C2',
+    chart1: '#9BB9FF', chart2: '#8ADCE0', chart3: '#FFD18A', chart4: '#D4A7F2', chart5: '#FF9A9F', chart6: '#C4FE29',
+  },
+}
+
+const baseRoles = (c: Record<CoreRole, string>): PaletteRoles =>
+  ({ primary: c.primary, secondary: c.textSecondary, accent: c.accent, background: c.background, surface: c.surface, text: c.text, border: c.border })
+
+/**
+ * Adulis Core (CTO refined; ADU-DS-01 v1.0 proposed): the CTO palette restated by semantic role, in Light and Dark. Primary is neutral (a dark
+ * button in Light, a pale one in Dark); the lime is the emphasis action, always with dark ink, never small text on white.
+ */
+export const ADULIS_CORE: ExactPalette = {
+  id: CORE_ID,
+  name: 'Adulis Core',
+  personality: 'CTO refined · neutral primary · lime emphasis · Light and Dark',
+  light: baseRoles(CORE_EXACT.light),
+  dark: baseRoles(CORE_EXACT.dark),
+  exact: CORE_EXACT,
+}
+
+/** The 27 pairs of the ADU-DS-01 contrast audit (JSON `contrastAudit`, the same pairs in each mode): [foreground, background, minimum ratio]. The
+ *  reference JSON is an uncommitted local file, so the pairs live here; tests/unit/design-core.mjs checks them against it when it is present. */
+export const CORE_AUDIT: readonly (readonly [CoreRole, CoreRole, number])[] = [
+  ['text', 'surface', 4.5], ['textSecondary', 'surface', 4.5], ['textMuted', 'surface', 4.5], ['textMuted', 'surfaceRaised', 4.5], ['textMuted', 'background', 4.5],
+  ['onPrimary', 'primary', 4.5], ['onPrimary', 'primaryHover', 4.5], ['onAccent', 'accent', 4.5], ['onAccent', 'accentHover', 4.5], ['accentText', 'surface', 4.5],
+  ['text', 'surfaceSelected', 4.5], ['borderStrong', 'surface', 3], ['borderStrong', 'surfaceRaised', 3], ['focus', 'surface', 3], ['focus', 'background', 3],
+  ['success', 'successBg', 4.5], ['warning', 'warningBg', 4.5], ['danger', 'dangerBg', 4.5], ['info', 'infoBg', 4.5], ['courier', 'courierBg', 4.5],
+  ['disabledText', 'disabledBg', 4.5], ['chart1', 'surface', 3], ['chart2', 'surface', 3], ['chart3', 'surface', 3], ['chart4', 'surface', 3], ['chart5', 'surface', 3],
+  ['chart6', 'surface', 3],
+]
+
+/** Baseline first, then the ten candidates in their proposal order, then CTO, then Adulis Core. */
+export const PALETTES: readonly Palette[] = [BASELINE, ...CANDIDATES, CTO, ADULIS_CORE]
 
 export const paletteById = (id: string): Palette | undefined => PALETTES.find(palette => palette.id === id)

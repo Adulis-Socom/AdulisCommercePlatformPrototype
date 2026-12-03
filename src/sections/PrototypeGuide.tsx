@@ -26,7 +26,11 @@ const CANONICAL_FLOWS = Object.keys(CANONICAL_FLOW_STAGES)
 // The Guide's categorical colours (actors, objects, flows, roles). The brand and ink entries follow Theme Lab; as text in
 // Dark mode every one is lifted toward the text colour so it reads (unchanged in Light: the lift is 0%).
 const categoryText = (color: string) => (color === 'var(--color-brand)' ? 'var(--color-brand-text)' : color === 'var(--color-ink)' ? 'var(--color-text-primary)' : `color-mix(in srgb, ${color}, var(--color-text-primary) var(--adulis-dark-lift))`)
-const onCategory = (color: string) => (color === 'var(--color-brand)' ? 'var(--color-on-brand)' : '#fff')
+// A token fill (info, success…) takes the token's own ink, which Dark mode turns dark where the fill turns light (DESIGN-003: "View as Creator" read
+// white on light blue); the fixed hex fills and the ink keep white. Under Baseline and CTO --color-on-status is white, so nothing changes there.
+const onCategory = (color: string) => (color === 'var(--color-brand)' ? 'var(--color-on-brand)' : color !== 'var(--color-ink)' && color.startsWith('var(--color-') ? 'var(--color-on-status)' : '#fff')
+/** A fixed light tint (a hex card header or banner) stays light in Dark mode: it is marked so index.css keeps the Light text colours inside it. */
+const tintMark = (bg: string) => (bg.startsWith('#') ? { 'data-light-tint': '' } : {})
 
 /* ═══════════════════════════════════════════════
    00 — PROTOTYPE GUIDE
@@ -301,6 +305,7 @@ function EcosystemMap() {
           <div
             key={s.id}
             className="rounded-xl p-5 border cursor-pointer transition-all"
+            {...(hovered === s.id ? tintMark(s.bg) : {})}
             style={{
               background: hovered === s.id ? s.bg : 'var(--color-surface)',
               borderColor: hovered === s.id ? s.color : 'var(--color-border)',
@@ -583,7 +588,7 @@ function CanonicalObjects() {
             >
               <button
                 className="w-full flex items-start gap-4 p-5 text-left transition-colors"
-                style={{ background: isExpanded ? obj.bg : 'transparent' }}
+                {...(isExpanded ? tintMark(obj.bg) : {})} style={{ background: isExpanded ? obj.bg : 'transparent' }}
                 onClick={() => setExpanded(isExpanded ? null : obj.name)}
               >
                 <span className="flex-shrink-0 text-xl mt-0.5">{obj.icon}</span>
@@ -1039,7 +1044,7 @@ function RoleLauncher({ onNavigate }: RoleLauncherProps) {
       {/* Warning banner */}
       <div
         className="flex items-start gap-3 rounded-xl p-4 mb-6 border"
-        style={{ background: '#FFF9E6', borderColor: '#E8C84A' }}
+        data-light-tint style={{ background: '#FFF9E6', borderColor: '#E8C84A' }}
       >
         <span className="text-lg flex-shrink-0">⚠️</span>
         <div>
@@ -1133,7 +1138,7 @@ function LauncherCard({ entry, onNavigate }: { entry: typeof ROLE_ENTRIES[0]; on
       }}
     >
       {/* Card header */}
-      <div className="p-5 pb-4" style={{ background: entry.bg }}>
+      <div className="p-5 pb-4" {...tintMark(entry.bg)} style={{ background: entry.bg }}>
         <div className="text-3xl mb-3">{entry.icon}</div>
         <div className="font-semibold text-base" style={{ color: entry.dark, fontFamily: 'var(--font-display)' }}>
           {entry.role}

@@ -5,9 +5,10 @@
  */
 
 import { createContext, useContext, useEffect, useLayoutEffect, useState, type ReactNode } from 'react'
-import { BASELINE_ID, isCandidate, isFixed, paletteById, type ThemeMode } from './palettes'
-import { ctoTokens, themeTokens } from './tokens'
-import { writeStored } from '../persistence'
+import { BASELINE_ID, isCandidate, isExact, isFixed, paletteById, type ThemeMode } from './palettes'
+import { coreTokens, ctoTokens, themeTokens } from './tokens'
+import { readStored, writeStored } from '../persistence'
+import { AUTH_BACKGROUND_KEY, DEFAULT_AUTH_BACKGROUND, parseAuthBackground, type AuthBackgroundId } from './auth-background'
 
 export type ModeChoice = ThemeMode | 'system'
 
@@ -37,13 +38,20 @@ export function readStoredChoice(): ThemeChoice {
 // STAB-003: a failed write is reported through the shared persistence helper (the choice lasts for this page only).
 const storeChoice = (choice: ThemeChoice) => writeStored('theme', STORAGE_KEY, choice, () => localStorage)
 
+/** AUTH-STYLE-02: the sign-in background, stored on its own key (independent of the palette and of any Account). */
+export function readAuthBackground(): AuthBackgroundId {
+  const stored = readStored(AUTH_BACKGROUND_KEY, () => localStorage)
+  return stored.status === 'ok' ? parseAuthBackground((stored.value as { id?: unknown } | null)?.id) : DEFAULT_AUTH_BACKGROUND
+}
+
 const systemMode = (): ThemeMode => (window.matchMedia?.(DARK_QUERY).matches ? 'dark' : 'light')
 
 export const resolveMode = (mode: ModeChoice, system: ThemeMode = systemMode()): ThemeMode => (mode === 'system' ? system : mode)
 
 /**
  * Marks <html> with the choice and writes its tokens. Baseline writes none, in any mode: it has no approved dark
- * design, so index.css applies unchanged and <html> is marked Light. CTO (a fixed, Light-only system) writes its own.
+ * design, so index.css applies unchanged and <html> is marked Light. CTO (a fixed, Light-only system) writes its own, and Adulis Core
+ * (exact roles, Light and Dark) its exact mapping.
  */
 export function applyTheme(paletteId: string, mode: ThemeMode) {
   const palette = paletteById(paletteId) ?? paletteById(BASELINE_ID)!
@@ -52,7 +60,7 @@ export function applyTheme(paletteId: string, mode: ThemeMode) {
   for (let i = 0; i < root.style.length; i++) if (root.style[i].startsWith('--adulis-')) previous.push(root.style[i])
   for (const name of previous) root.style.removeProperty(name)
   const effective = isCandidate(palette) ? mode : 'light'
-  const tokens = isCandidate(palette) ? themeTokens(palette, effective) : isFixed(palette) ? ctoTokens(palette) : {}
+  const tokens = isExact(palette) ? coreTokens(palette, effective) : isCandidate(palette) ? themeTokens(palette, effective) : isFixed(palette) ? ctoTokens(palette) : {}
   for (const [name, value] of Object.entries(tokens)) root.style.setProperty(name, value)
   root.dataset.adulisTheme = palette.id
   root.dataset.adulisMode = effective
@@ -63,6 +71,8 @@ interface ThemeLabState {
   /** The mode in effect: the chosen one, or the device's for System; always Light for Baseline. */
   mode: ThemeMode
   choose: (change: Partial<ThemeChoice>) => void
+  authBackground: AuthBackgroundId
+  chooseAuthBackground: (id: AuthBackgroundId) => void
 }
 
 const ThemeLabContext = createContext<ThemeLabState | null>(null)
@@ -70,6 +80,7 @@ const ThemeLabContext = createContext<ThemeLabState | null>(null)
 export function ThemeProvider({ children }: { children: ReactNode }) {
   const [choice, setChoice] = useState(readStoredChoice)
   const [system, setSystem] = useState(systemMode)
+  const [authBackground, setAuthBackground] = useState(readAuthBackground)
   const candidate = isCandidate(paletteById(choice.palette) ?? paletteById(BASELINE_ID)!)
   // The chosen mode is kept while Baseline is showing, and applies again on moving to a candidate.
   const mode = candidate ? resolveMode(choice.mode, system) : 'light'
@@ -91,8 +102,14 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
     storeChoice(next)
   }
 
-  // App is passed in as `children`, so a theme change re-renders only Theme Lab itself, never the surfaces.
-  return <ThemeLabContext.Provider value={{ choice, mode, choose }}>{children}</ThemeLabContext.Provider>
+  const chooseAuthBackground = (id: AuthBackgroundId) => {
+    setAuthBackground(id)
+    writeStored('auth-background', AUTH_BACKGROUND_KEY, { id }, () => localStorage)
+  }
+
+  // App is passed in as `children`, so a theme change re-renders only Theme Lab itself (and the sign-in screen, which reads the
+  // background), never the surfaces.
+  return <ThemeLabContext.Provider value={{ choice, mode, choose, authBackground, chooseAuthBackground }}>{children}</ThemeLabContext.Provider>
 }
 
 export function useThemeLab(): ThemeLabState {

@@ -7,6 +7,7 @@
 import { useEffect, useId, useRef, useState, type KeyboardEvent } from 'react'
 import { BASELINE_ID, PALETTES, isCandidate, isFixed, paletteById, rolesIn, type Palette, type ThemeMode } from './palettes'
 import { DEFAULT_CHOICE, useThemeLab, type ModeChoice } from './ThemeProvider'
+import { AUTH_BACKGROUNDS, DEFAULT_AUTH_BACKGROUND, authBackground } from './auth-background'
 
 const MODES: { value: ModeChoice; label: string }[] = [
   { value: 'light', label: 'Light' },
@@ -27,7 +28,7 @@ function Swatches({ palette, mode }: { palette: Palette; mode: ThemeMode }) {
 }
 
 export function ThemeLab() {
-  const { choice, mode, choose } = useThemeLab()
+  const { choice, mode, choose, authBackground: signIn, chooseAuthBackground } = useThemeLab()
   const [open, setOpen] = useState(false)
   const id = useId()
   const trigger = useRef<HTMLButtonElement>(null)
@@ -134,6 +135,27 @@ export function ThemeLab() {
           <button type="button" onClick={() => choose(DEFAULT_CHOICE)} disabled={palette.id === BASELINE_ID} className="theme-lab-reset">
             Reset to Baseline
           </button>
+
+          {/* AUTH-STYLE-02: the shared sign-in's background, independent of the colour system and of any Account (usable while signed out). */}
+          <fieldset className="mt-5" data-auth-background-setting>
+            <legend className="theme-lab-legend">Sign-in background</legend>
+            <div className="theme-lab-auth">
+              {AUTH_BACKGROUNDS.map(option => (
+                <label key={option.id} className="theme-lab-auth-option" data-auth-choice={option.id} data-selected={option.id === signIn ? '' : undefined}>
+                  <span aria-hidden="true" className="theme-lab-auth-thumb" style={{ backgroundImage: `url('${option.url}')` }} />
+                  <span className="flex items-start gap-1.5">
+                    <input type="radio" name={`${id}-auth`} value={option.id} checked={option.id === signIn} onChange={() => chooseAuthBackground(option.id)} />
+                    <span className="min-w-0">{option.name}</span>
+                  </span>
+                  {option.id === signIn && <span className="theme-lab-auth-selected">✓ Selected</span>}
+                </label>
+              ))}
+            </div>
+            <button type="button" onClick={() => chooseAuthBackground(DEFAULT_AUTH_BACKGROUND)} disabled={signIn === DEFAULT_AUTH_BACKGROUND} className="theme-lab-reset" style={{ marginTop: 8 }}>
+              Reset to {authBackground(DEFAULT_AUTH_BACKGROUND).name}
+            </button>
+            <p className="mt-2 text-[11px] leading-relaxed text-text-muted">Shown on the shared Buyer, Companion, Courier and Creator sign-in. Kept in this browser; a missing file shows the brand navy.</p>
+          </fieldset>
           <p className="mt-3 text-[11px] leading-relaxed text-text-muted">
             Candidates for comparison only. Status colours keep their meaning, and photography is never recoloured.
           </p>

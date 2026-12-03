@@ -72,6 +72,23 @@
   --adulis-danger-fill: var(--color-danger);
   --adulis-on-danger-fill: var(--color-on-status);
   --adulis-gray: var(--color-text-muted);
+  /* DESIGN-003: roles ADU-DS-01 names that the earlier systems never set. Under every other system they name what those systems already
+     paint (the emphasis fill is the call to action, the destructive hover/pressed fills the approved #D94040/#A02020, the chart series the
+     functional colours the Insights charts drew with), so nothing changes there; Adulis Core writes its exact values. */
+  --adulis-emphasis: var(--adulis-cta);
+  --adulis-on-emphasis: var(--adulis-cta-label);
+  --adulis-emphasis-hover: var(--adulis-cta-hover);
+  --adulis-danger-hover: #D94040;
+  --adulis-danger-active: #A02020;
+  --adulis-accent-text: var(--color-brand-text);
+  --adulis-disabled-bg: var(--color-border);
+  --adulis-disabled-text: var(--color-text-muted);
+  --adulis-chart-1: var(--color-info);
+  --adulis-chart-2: var(--color-courier);
+  --adulis-chart-3: var(--color-warning);
+  --adulis-chart-4: var(--color-brand-text);
+  --adulis-chart-5: var(--color-danger);
+  --adulis-chart-6: var(--color-success);
 }
 
 /* Every candidate system, in either mode. */
@@ -122,8 +139,10 @@
   --adulis-tint-mint: var(--adulis-primary-soft);
 }
 
-/* CTO (Light only): the functional colours take the forms derived in tokens.ts (ctoTokens), AA on its surfaces and soft tints. */
-:root[data-adulis-theme='cto'] {
+/* CTO (Light only) and Adulis Core (both modes): the functional colours take the forms in tokens.ts (ctoTokens: derived to AA on its surfaces
+   and soft tints; coreTokens: the exact ADU-DS-01 status and status-background values). */
+:root[data-adulis-theme='cto'],
+:root[data-adulis-theme='adulis-core'] {
   --color-success: var(--adulis-success);
   --color-success-bg: var(--adulis-success-soft);
   --color-warning: var(--adulis-warning);

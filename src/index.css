@@ -35,6 +35,19 @@
   /* The like heart: the brand text colour, #EF4444 in CTO. */
   --color-like:              var(--adulis-like);
 
+  /* DESIGN-003 (ADU-DS-01): selected surface, lime-family text, disabled fill/text and the six categorical chart series. Under every system but
+     Adulis Core they name colours that system already paints (theme-tokens.css), so the approved rendering does not change. */
+  --color-surface-selected:  var(--adulis-selected);
+  --color-accent-text:       var(--adulis-accent-text);
+  --color-disabled-bg:       var(--adulis-disabled-bg);
+  --color-disabled-text:     var(--adulis-disabled-text);
+  --color-chart-1:           var(--adulis-chart-1);
+  --color-chart-2:           var(--adulis-chart-2);
+  --color-chart-3:           var(--adulis-chart-3);
+  --color-chart-4:           var(--adulis-chart-4);
+  --color-chart-5:           var(--adulis-chart-5);
+  --color-chart-6:           var(--adulis-chart-6);
+
   --color-border:            #E8E0D8;
   --color-border-strong:     #C8BDB5;
 
@@ -434,6 +447,51 @@ textarea {
 
 .theme-lab-legend {
   margin-bottom: 4px;
+}
+
+/* AUTH-STYLE-02: the sign-in background choices, three portrait previews (navy when a file is missing). */
+.theme-lab-auth {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.theme-lab-auth-option {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 6px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  color: var(--color-text-primary);
+  font-size: 12px;
+  line-height: 1.3;
+  cursor: pointer;
+}
+
+.theme-lab-auth-option[data-selected] {
+  border-color: var(--color-text-primary);
+  box-shadow: inset 0 0 0 1px var(--color-text-primary);
+}
+
+.theme-lab-auth-option:has(input:focus-visible) {
+  outline: 3px solid var(--adulis-focus-ring);
+  outline-offset: 2px;
+}
+
+.theme-lab-auth-thumb {
+  display: block;
+  aspect-ratio: 941 / 1672;
+  border-radius: var(--radius-sm);
+  background-color: #193449;
+  background-size: cover;
+  background-position: center;
+}
+
+.theme-lab-auth-selected {
+  color: var(--color-text-secondary);
+  font-size: 11px;
+  font-weight: 600;
 }
 
 /* Palette names wrap rather than truncate, so every name stays readable at any width. */
@@ -1404,9 +1462,9 @@ textarea {
    (container queries), not the window's: one column, two from 520 px, four from 900 px; the hero metric spans two columns and two rows. Own class
    names (no grid-cols-[...]) so the console's narrow-panel stacking rule above does not reflow them. */
 .ins-root {
-  --ins-discovery: var(--color-info);
-  --ins-interest: var(--color-brand-text);
-  --ins-response: var(--color-courier);
+  --ins-discovery: var(--color-chart-1);
+  --ins-interest: var(--color-chart-4);
+  --ins-response: var(--color-chart-2);
   --ins-neutral: var(--color-text-muted);
 }
 
@@ -1458,10 +1516,25 @@ textarea {
   [data-print-report] tr { page-break-inside: avoid; }
 }
 
-/* PRESENTATION-001: the shared ordinary-Account sign-in (Buyer, Companion, Courier and Creator all sign in here). The founder-supplied Adulis Maritime Wave
-   photograph is the full-bleed background; it is a local, gitignored asset, so the dark maritime blue below is the fallback when it is absent. The scope
-   restates the neutral tokens as light-on-dark so the shared inputs, labels and error text stay readable; brand/accent tokens are untouched, so the
-   selected theme still colours the primary action. */
+/* DESIGN-003: fixed light tints (the Prototype Guide's hex card headers and role-launcher banner, PrototypeGuide.tsx tintMark; the Website's
+   photograph placeholders, PhotoSlot) stay light under
+   Adulis Core Dark, so the text inside keeps Adulis Core Light's colours (dark ink, the Light lift of the categorical colours) instead of the
+   Dark ones, which read about 1.5:1 on them. Other systems are left as they are. */
+:root[data-adulis-theme='adulis-core'][data-adulis-mode='dark'] [data-light-tint] {
+  --color-text-primary: #111111;
+  --color-text-secondary: #414754;
+  --color-text-muted: #596170;
+  --color-brand-dark: #30343b;
+  --adulis-dark-lift: 30%;
+  color: #111111;
+}
+
+/* PRESENTATION-001 / AUTH-STYLE-02 (FR-048; ADU-DS-01 p.8): the shared ordinary-Account sign-in (Buyer, Companion, Courier and Creator all sign in here).
+   The background is chosen in Theme Lab (AuthScreen sets data-auth-background and data-auth-tone): the founder-supplied pictures are local, gitignored
+   assets, full-bleed, cover (never stretched or tiled), centred; the brand navy #193449 is the fallback when a file is absent.
+   Maritime Wave (dark): the scope restates the neutral tokens as light-on-dark so the shared inputs, labels and error text stay readable.
+   Ship Icon Retail and Premium Lifestyle (light): the picture is left untinted and the form sits on a local light panel with dark text, below the
+   embedded ship / wordmark; nothing else covers the picture. Brand/accent tokens are untouched, so the selected theme still colours the action. */
 .auth-maritime {
   --color-surface: rgba(8, 22, 44, 0.55);
   --color-surface-raised: rgba(255, 255, 255, 0.12);
@@ -1472,8 +1545,9 @@ textarea {
   --color-border-strong: rgba(255, 255, 255, 0.6);
   --color-danger: #ffb4ac;
   --color-info: #9dc0ff;
+  --adulis-focus-ring: #9bb9ff;
   color: #ffffff;
-  background-color: #1e3752;
+  background-color: #193449;
   background-image:
     linear-gradient(to bottom, rgba(10, 25, 48, 0.32), rgba(10, 25, 48, 0.08) 45%, rgba(10, 25, 48, 0.3)),
     url('/assets/branding/auth/adulis-maritime-wave-background.png');
@@ -1486,9 +1560,59 @@ textarea {
   color: rgba(255, 255, 255, 0.55);
 }
 
+.auth-maritime[data-auth-tone='light'] {
+  background-image: url('/assets/branding/auth/adulis-ship-icon-retail.png');
+  background-size: cover;
+  background-position: center;
+}
+
+.auth-maritime[data-auth-background='lifestyle'] {
+  background-image: url('/assets/branding/auth/adulis-premium-lifestyle.png');
+}
+
+/* The panel: dark text on a light, nearly opaque local surface (contrast-tested in tests/auth-background.test.mjs against the composited panel
+   colour). It is centred in the space between the top bar and the action, under the embedded mark, and scrolls on a short viewport. */
+.auth-maritime[data-auth-tone='light'] > div:nth-child(2) {
+  display: flex;
+  flex-direction: column;
+}
+
+.auth-maritime[data-auth-tone='light'] .auth-panel {
+  --color-surface: #ffffff;
+  --color-surface-raised: #f4f5f7;
+  --color-text-primary: #111111;
+  --color-text-secondary: #414754;
+  --color-text-muted: #596170;
+  --color-border: #7e8494;
+  --color-border-strong: #596170;
+  --color-danger: #b4232b;
+  --color-info: #2454b5;
+  --adulis-focus-ring: #2856c1;
+  margin-block: auto;
+  padding: 20px;
+  border-radius: 24px;
+  background: rgba(255, 255, 255, 0.92);
+  box-shadow: 0 8px 24px rgba(25, 52, 73, 0.18);
+  color: #111111;
+}
+
+.auth-maritime[data-auth-tone='light'] .auth-panel ::placeholder {
+  color: #596170;
+}
+
+/* The top bar over the light wall: navy title and a light back button. With the file missing the navy fallback shows, so it stays light. */
+.auth-maritime[data-auth-tone='light']:not([data-auth-missing]) > div:first-child {
+  color: #193449;
+}
+
+.auth-maritime[data-auth-tone='light']:not([data-auth-missing]) > div:first-child button {
+  background: rgba(255, 255, 255, 0.86);
+  color: #193449;
+}
+
 /* The status bar floats over the sign-in background (no white strip above it); the screen reserves its height. */
 .phone-frame:has([data-auth-screen]) {
-  background: #1e3752;
+  background: #193449;
 }
 
 .phone-frame:has([data-auth-screen]) > div:first-child {
@@ -1500,6 +1624,10 @@ textarea {
 
 .phone-frame:has([data-auth-screen]) > div:first-child * {
   color: #ffffff !important;
+}
+
+.phone-frame:has([data-auth-screen][data-auth-tone='light']:not([data-auth-missing])) > div:first-child * {
+  color: #193449 !important;
 }
 
 .phone-frame:has([data-auth-screen]) [data-auth-screen] {

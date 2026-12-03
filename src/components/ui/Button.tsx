@@ -1,6 +1,6 @@
 import { type ButtonHTMLAttributes, type ReactNode } from 'react'
 
-export type ButtonVariant = 'primary' | 'secondary' | 'tertiary' | 'text' | 'destructive' | 'icon'
+export type ButtonVariant = 'primary' | 'emphasis' | 'secondary' | 'tertiary' | 'text' | 'destructive' | 'icon'
 export type ButtonSize = 'sm' | 'md' | 'lg'
 
 interface ButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
@@ -23,8 +23,18 @@ const STYLES: Record<ButtonVariant, {
     border: 'transparent',
     hoverBg: 'var(--adulis-cta-hover)',
     activeBg: 'var(--adulis-cta-active)',
-    disabledBg: 'var(--color-border)',
-    disabledColor: 'var(--color-text-muted)',
+    disabledBg: 'var(--color-disabled-bg)',
+    disabledColor: 'var(--color-disabled-text)',
+  },
+  // DESIGN-003: the lime emphasis action of Adulis Core (dark ink on lime); under every other system it is the primary call to action.
+  emphasis: {
+    bg: 'var(--adulis-emphasis)',
+    color: 'var(--adulis-on-emphasis)',
+    border: 'transparent',
+    hoverBg: 'var(--adulis-emphasis-hover)',
+    activeBg: 'var(--adulis-emphasis-hover)',
+    disabledBg: 'var(--color-disabled-bg)',
+    disabledColor: 'var(--color-disabled-text)',
   },
   secondary: {
     bg: 'transparent',
@@ -57,10 +67,10 @@ const STYLES: Record<ButtonVariant, {
     bg: 'var(--adulis-danger-fill)',
     color: 'var(--adulis-on-danger-fill)',
     border: 'transparent',
-    hoverBg: '#D94040',
-    activeBg: '#A02020',
-    disabledBg: 'var(--color-border)',
-    disabledColor: 'var(--color-text-muted)',
+    hoverBg: 'var(--adulis-danger-hover)',
+    activeBg: 'var(--adulis-danger-active)',
+    disabledBg: 'var(--color-disabled-bg)',
+    disabledColor: 'var(--color-disabled-text)',
   },
   icon: {
     bg: 'var(--color-surface-raised)',

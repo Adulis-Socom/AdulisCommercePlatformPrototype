@@ -3,10 +3,13 @@
    Adulis Design System Reference Board
 ═══════════════════════════════════════════════ */
 
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { ORDERS, PRODUCTS, REFERENCE_SAMPLES, SELLERS, SURFACE_DEFAULTS, formatClock12, formatEtb, orderStateAt, orderTotals, stateTime } from '../demo-data'
 import { isLegacy } from '../marketplace/registry'
 import { OPERATIONS } from '../marketplace/import'
+import { useThemeLab } from '../theme/ThemeProvider'
+import { ADULIS_CORE, CORE_AUDIT, paletteById, type CoreRole } from '../theme/palettes'
+import { CORE_ROLE_TOKEN, contrast } from '../theme/tokens'
 
 export default function Foundations() {
   return (
@@ -14,6 +17,7 @@ export default function Foundations() {
       <FoundationsHeader />
       <div className="max-w-6xl mx-auto px-8 pb-24 space-y-20">
         <ColorTokens />
+        <CoreSystem />
         <TypographyScale />
         <SpacingSystem />
         <RadiusTokens />
@@ -71,67 +75,105 @@ function SectionHeading({ label, title, desc }: { label: string; title: string; 
    COLOR TOKENS
 ═══════════════════════════════════════════════ */
 
-const COLOR_GROUPS = [
+// DESIGN-003: every row shows the value in effect now (the Theme Lab system and mode), read from the document, never a stale copy.
+const COLOR_GROUPS: { group: string; dark?: boolean; tokens: { var: string; label: string; usage: string }[] }[] = [
   {
-    group: 'Brand',
+    group: 'Brand / Primary',
     tokens: [
-      { name: 'brand',        var: '--color-brand',        hex: '#C2622D', label: 'Brand / Accent',  usage: 'Primary CTAs, active states, key highlights' },
-      { name: 'brand-light',  var: '--color-brand-light',  hex: '#D97B45', label: 'Brand Light',     usage: 'Hover states, lighter accent contexts' },
-      { name: 'brand-muted',  var: '--color-brand-muted',  hex: '#F0DDD1', label: 'Brand Muted',     usage: 'Tinted backgrounds, active nav, soft chips' },
-      { name: 'brand-dark',   var: '--color-brand-dark',   hex: '#943F1A', label: 'Brand Dark',      usage: 'Pressed states, text on brand-muted surfaces' },
+      { var: '--color-brand',        label: 'Brand / Primary',  usage: 'Primary actions, active states. Neutral ink (Light) / pale (Dark) under Adulis Core' },
+      { var: '--color-brand-light',  label: 'Brand Light',      usage: 'Hover states, lighter accent contexts' },
+      { var: '--color-brand-muted',  label: 'Brand Muted',      usage: 'Tinted backgrounds, active nav, soft chips' },
+      { var: '--color-brand-dark',   label: 'Brand Dark',       usage: 'Pressed states, text on brand-muted surfaces' },
+      { var: '--color-on-brand',     label: 'On Brand',         usage: 'Text and icons on a brand fill' },
     ],
   },
   {
     group: 'Background & Surface',
     tokens: [
-      { name: 'background',     var: '--color-background',     hex: '#FAF8F5', label: 'Background',      usage: 'Page canvas — warm cream base' },
-      { name: 'surface',        var: '--color-surface',        hex: '#FFFFFF', label: 'Surface',         usage: 'Cards, panels, inputs' },
-      { name: 'surface-raised', var: '--color-surface-raised', hex: '#F5F2ED', label: 'Surface Raised',  usage: 'Sidebar fills, hover backgrounds, code blocks' },
+      { var: '--color-background',       label: 'Background',       usage: 'Page canvas' },
+      { var: '--color-surface',          label: 'Surface',          usage: 'Cards, panels, inputs' },
+      { var: '--color-surface-raised',   label: 'Surface Raised',   usage: 'Sidebar fills, hover backgrounds, code blocks' },
+      { var: '--color-surface-selected', label: 'Surface Selected', usage: 'Selected rows and options (ADU-DS-01 surfaceSelected)' },
     ],
   },
   {
     group: 'Text',
     tokens: [
-      { name: 'text-primary',   var: '--color-text-primary',   hex: '#1A1512', label: 'Text Primary',   usage: 'Headlines, labels, primary content' },
-      { name: 'text-secondary', var: '--color-text-secondary', hex: '#5C4F45', label: 'Text Secondary', usage: 'Body copy, secondary labels' },
-      { name: 'text-muted',     var: '--color-text-muted',     hex: '#9C8E85', label: 'Text Muted',     usage: 'Placeholders, metadata, timestamps' },
-      { name: 'text-inverse',   var: '--color-text-inverse',   hex: '#FAF8F5', label: 'Text Inverse',   usage: 'Text on dark/colored surfaces' },
+      { var: '--color-text-primary',   label: 'Text Primary',   usage: 'Headlines, labels, primary content' },
+      { var: '--color-text-secondary', label: 'Text Secondary', usage: 'Body copy, secondary labels' },
+      { var: '--color-text-muted',     label: 'Text Muted',     usage: 'Placeholders, metadata, timestamps (AA on the surfaces)' },
+      { var: '--color-text-inverse',   label: 'Text Inverse',   usage: 'Text on dark/colored surfaces' },
+      { var: '--color-accent-text',    label: 'Accent Text',    usage: 'Lime-family text: olive on Light, lime on Dark (ADU-DS-01 accentText)' },
     ],
   },
   {
-    group: 'Border',
+    group: 'Border & Focus',
     tokens: [
-      { name: 'border',        var: '--color-border',        hex: '#E8E0D8', label: 'Border',        usage: 'Default dividers, card outlines' },
-      { name: 'border-strong', var: '--color-border-strong', hex: '#C8BDB5', label: 'Border Strong', usage: 'Emphasized separators, inputs on focus' },
+      { var: '--color-border',        label: 'Border',        usage: 'Decorative dividers, card outlines' },
+      { var: '--color-border-strong', label: 'Border Strong', usage: 'Input and control boundaries (3:1)' },
+      { var: '--adulis-focus-ring',   label: 'Focus Ring',    usage: 'Keyboard focus outline, 3 px + 2 px offset' },
+    ],
+  },
+  {
+    group: 'Actions',
+    tokens: [
+      { var: '--adulis-cta',         label: 'Button Primary',  usage: 'Shared Button primary fill' },
+      { var: '--adulis-emphasis',    label: 'Button Emphasis', usage: 'Lime emphasis fill under Adulis Core (dark label); the primary elsewhere' },
+      { var: '--adulis-danger-fill', label: 'Destructive',     usage: 'Shared Button destructive fill' },
+      { var: '--color-like',         label: 'Like',            usage: 'Like heart fill' },
+      { var: '--color-disabled-bg',  label: 'Disabled BG',     usage: 'Disabled control fill' },
+      { var: '--color-disabled-text', label: 'Disabled Text',  usage: 'Disabled control label' },
     ],
   },
   {
     group: 'Semantic',
     tokens: [
-      { name: 'success',    var: '--color-success',    hex: '#2D7A4F', label: 'Success',    usage: 'Paid, Verified, Completed, Established' },
-      { name: 'success-bg', var: '--color-success-bg', hex: '#EAF5EE', label: 'Success BG', usage: 'Success badge backgrounds' },
-      { name: 'warning',    var: '--color-warning',    hex: '#B87C20', label: 'Warning',    usage: 'Low stock, pending, New trust level' },
-      { name: 'warning-bg', var: '--color-warning-bg', hex: '#FDF3E1', label: 'Warning BG', usage: 'Warning badge backgrounds' },
-      { name: 'danger',     var: '--color-danger',     hex: '#C2372D', label: 'Danger',     usage: 'Claim, error, restricted, destructive' },
-      { name: 'danger-bg',  var: '--color-danger-bg',  hex: '#FDECEA', label: 'Danger BG',  usage: 'Error badge backgrounds' },
-      { name: 'info',       var: '--color-info',       hex: '#2D5CC2', label: 'Information', usage: 'Informational states, processing' },
-      { name: 'info-bg',    var: '--color-info-bg',    hex: '#EBF0FC', label: 'Info BG',    usage: 'Info badge backgrounds' },
+      { var: '--color-success',    label: 'Success',    usage: 'Saved, Verified, Completed, Established' },
+      { var: '--color-success-bg', label: 'Success BG', usage: 'Success badge backgrounds' },
+      { var: '--color-warning',    label: 'Warning',    usage: 'Low stock, pending, New trust level' },
+      { var: '--color-warning-bg', label: 'Warning BG', usage: 'Warning badge backgrounds' },
+      { var: '--color-danger',     label: 'Danger',     usage: 'Refusal, error, restricted, destructive' },
+      { var: '--color-danger-bg',  label: 'Danger BG',  usage: 'Error badge backgrounds' },
+      { var: '--color-info',       label: 'Information', usage: 'Informational states, processing' },
+      { var: '--color-info-bg',    label: 'Info BG',    usage: 'Info badge backgrounds' },
+      { var: '--color-courier',    label: 'Courier',    usage: 'Logistics context, Courier availability' },
+      { var: '--color-courier-muted', label: 'Courier BG', usage: 'Courier badge backgrounds' },
     ],
   },
   {
-    group: 'Operator Console (Dark)',
+    group: 'Data Visualisation',
+    tokens: [1, 2, 3, 4, 5, 6].map(i => ({ var: `--color-chart-${i}`, label: `Chart ${i}`, usage: 'Categorical series, in this order; label every series' })),
+  },
+  {
+    group: 'Operator Console',
     dark: true,
     tokens: [
-      { name: 'operator-bg',      var: '--color-operator-bg',      hex: '#111418', label: 'Operator BG',      usage: 'Operator Console page canvas' },
-      { name: 'operator-surface', var: '--color-operator-surface', hex: '#1C2028', label: 'Operator Surface', usage: 'Cards, panels in Operator Console' },
-      { name: 'operator-raised',  var: '--color-operator-raised',  hex: '#252B35', label: 'Operator Raised',  usage: 'Hover, nested surfaces' },
-      { name: 'operator-border',  var: '--color-operator-border',  hex: '#2E3540', label: 'Operator Border',  usage: 'Dividers in dark surfaces' },
-      { name: 'operator-text',    var: '--color-operator-text',    hex: '#E8EAF0', label: 'Operator Text',    usage: 'Primary text in Operator Console' },
-      { name: 'operator-muted',   var: '--color-operator-muted',   hex: '#7A8499', label: 'Operator Muted',   usage: 'Secondary text, labels' },
-      { name: 'operator-accent',  var: '--color-operator-accent',  hex: '#E8874A', label: 'Operator Accent',  usage: 'Active highlights in dark context' },
+      { var: '--color-operator-bg',      label: 'Operator BG',      usage: 'Operator Console page canvas' },
+      { var: '--color-operator-surface', label: 'Operator Surface', usage: 'Cards, panels in Operator Console' },
+      { var: '--color-operator-raised',  label: 'Operator Raised',  usage: 'Hover, nested surfaces' },
+      { var: '--color-operator-border',  label: 'Operator Border',  usage: 'Dividers in Operator surfaces' },
+      { var: '--color-operator-text',    label: 'Operator Text',    usage: 'Primary text in Operator Console' },
+      { var: '--color-operator-muted',   label: 'Operator Muted',   usage: 'Secondary text, labels' },
+      { var: '--color-operator-accent',  label: 'Operator Accent',  usage: 'Active highlights' },
     ],
   },
 ]
+
+/** The values in effect now: read after ThemeProvider has written the chosen system (its layout effect runs before this passive one). */
+function useLiveTokens(names: string[]): Record<string, string> {
+  const { choice, mode } = useThemeLab()
+  const [values, setValues] = useState<Record<string, string>>({})
+  const key = names.join()
+  useEffect(() => {
+    const cs = getComputedStyle(document.documentElement)
+    setValues(Object.fromEntries(key.split(',').map(n => [n, cs.getPropertyValue(n).trim()])))
+  }, [choice.palette, mode, key])
+  return values
+}
+
+const shown = (value: string | undefined) => (value ? (/^#[0-9a-f]{6}$/i.test(value) ? value.toUpperCase() : value) : '…')
+const isHex = (value: string | undefined): value is string => !!value && /^#[0-9a-f]{6}$/i.test(value)
+const level = (ratio: number) => (ratio >= 7 ? 'AAA' : ratio >= 4.5 ? 'AA' : ratio >= 3 ? 'AA Large' : 'Fail')
 
 const TRUST_COLORS = [
   { level: 'NEW',         color: '#B87C20', bg: '#FDF3E1', desc: 'Recently admitted. Reduced fulfilment permissions.' },
@@ -142,6 +184,7 @@ const TRUST_COLORS = [
 
 function ColorTokens() {
   const [copied, setCopied] = useState<string | null>(null)
+  const live = useLiveTokens(COLOR_GROUPS.flatMap(group => group.tokens.map(token => token.var)))
 
   function copy(text: string, key: string) {
     navigator.clipboard?.writeText(text).catch(() => {})
@@ -154,7 +197,7 @@ function ColorTokens() {
       <SectionHeading
         label="COLORS"
         title="Color Tokens"
-        desc="Semantic tokens only. Never reference raw hex values in product screens — always use CSS custom properties."
+        desc="Semantic tokens only. Never reference raw hex values in product screens — always use CSS custom properties. Values shown are the ones in effect for the Theme Lab system and mode now."
       />
 
       <div className="space-y-8">
@@ -168,17 +211,18 @@ function ColorTokens() {
             </div>
             <div
               className="rounded-xl border overflow-hidden"
-              style={{ borderColor: 'var(--color-border)', background: group.dark ? '#0D1117' : 'var(--color-surface)' }}
+              style={{ borderColor: 'var(--color-border)', background: group.dark ? 'var(--color-operator-bg)' : 'var(--color-surface)' }}
             >
               {group.tokens.map((token, i) => {
                 const isDark = group.dark
                 const isCopied = copied === token.var
+                const value = shown(live[token.var])
                 return (
                   <div
                     key={token.var}
                     className="flex items-center gap-4 px-5 py-3 border-b last:border-b-0 transition-colors"
                     style={{
-                      borderColor: isDark ? '#1E2530' : 'var(--color-border)',
+                      borderColor: isDark ? 'var(--color-operator-border)' : 'var(--color-border)',
                       background: 'transparent',
                     }}
                   >
@@ -188,23 +232,24 @@ function ColorTokens() {
                       style={{
                         width: 40,
                         height: 40,
-                        background: token.hex,
-                        borderColor: isDark ? '#2E3540' : 'var(--color-border)',
+                        background: `var(${token.var})`,
+                        borderColor: isDark ? 'var(--color-operator-border)' : 'var(--color-border)',
                       }}
-                      onClick={() => copy(token.hex, token.var)}
-                      title="Copy hex"
+                      onClick={() => copy(value, token.var)}
+                      title="Copy value"
+                      aria-label={`Copy ${token.label} value`}
                     />
                     {/* Token name */}
                     <div className="flex-shrink-0" style={{ minWidth: 220 }}>
                       <div
                         className="text-xs font-medium"
-                        style={{ fontFamily: 'var(--font-mono)', color: isDark ? '#7A8499' : 'var(--color-text-muted)' }}
+                        style={{ fontFamily: 'var(--font-mono)', color: isDark ? 'var(--color-operator-muted)' : 'var(--color-text-muted)' }}
                       >
                         var({token.var})
                       </div>
                       <div
                         className="text-sm font-semibold mt-0.5"
-                        style={{ color: isDark ? '#E8EAF0' : 'var(--color-text-primary)' }}
+                        style={{ color: isDark ? 'var(--color-operator-text)' : 'var(--color-text-primary)' }}
                       >
                         {token.label}
                       </div>
@@ -214,16 +259,18 @@ function ColorTokens() {
                       className="flex-shrink-0 text-xs rounded px-2 py-1 transition-colors font-mono"
                       style={{
                         fontFamily: 'var(--font-mono)',
-                        background: isCopied ? 'var(--color-success-bg)' : (isDark ? '#1C2028' : 'var(--color-surface-raised)'),
-                        color: isCopied ? 'var(--color-success)' : (isDark ? '#7A8499' : 'var(--color-text-muted)'),
-                        border: `1px solid ${isDark ? '#2E3540' : 'var(--color-border)'}`,
+                        background: isCopied ? 'var(--color-success-bg)' : (isDark ? 'var(--color-operator-surface)' : 'var(--color-surface-raised)'),
+                        color: isCopied ? 'var(--color-success)' : (isDark ? 'var(--color-operator-muted)' : 'var(--color-text-muted)'),
+                        border: `1px solid ${isDark ? 'var(--color-operator-border)' : 'var(--color-border)'}`,
+                        maxWidth: 220,
+                        overflowWrap: 'anywhere',
                       }}
-                      onClick={() => copy(token.hex, token.var)}
+                      onClick={() => copy(value, token.var)}
                     >
-                      {isCopied ? '✓ copied' : token.hex}
+                      {isCopied ? '✓ copied' : value}
                     </button>
                     {/* Usage */}
-                    <div className="flex-1 text-sm" style={{ color: isDark ? '#7A8499' : 'var(--color-text-muted)' }}>
+                    <div className="flex-1 text-sm" style={{ color: isDark ? 'var(--color-operator-muted)' : 'var(--color-text-muted)' }}>
                       {token.usage}
                     </div>
                   </div>
@@ -273,6 +320,77 @@ function ColorTokens() {
               Valid levels: <code style={{ fontFamily: 'var(--font-mono)' }}>NEW · REBUILDING · ESTABLISHED · TRUSTED</code>
             </div>
           </div>
+        </div>
+      </div>
+    </section>
+  )
+}
+
+/* ═══════════════════════════════════════════════
+   ADULIS CORE (DESIGN-003, ADU-DS-01 v1.0 proposed)
+═══════════════════════════════════════════════ */
+
+const CORE_CONTRACT = [
+  ['Type', 'Fraunces 600 display 36/44, screen 28/36, section 22/28; Outfit card 18/24, body 16/24, button 14/20, caption 12/16, metric 700 32/40 tabular; DM Mono IDs 12/18 (families unchanged)'],
+  ['Spacing', '4 px scale: 4, 8, 12, 16, 20, 24, 32, 40, 48, 64, 80, 96; mobile padding 16, cards 12-16, desktop 24-32'],
+  ['Radius', 'badge 4 (--radius-sm), field/button 8 (--radius-md), card 12 (--radius-lg), sheet 24 (--radius-2xl), pill (--radius-full)'],
+  ['Motion', '120 ms micro, 180 ms toast/menu, 240 ms sheet; ease-out in, ease-in out; reduced motion removes transforms'],
+  ['Targets', '44 x 44 px mobile, 40 px desktop; 2-3 px focus ring with offset, visible in both modes'],
+  ['Toast', 'one shared host; 3 s success/info, errors persist; max 3 stacked (UX-FEEDBACK-01)'],
+] as const
+
+/** The Adulis Core roles, both modes, where each lands, and the ADU-DS-01 contrast audit computed from these exact values. */
+function CoreSystem() {
+  const { choice } = useThemeLab()
+  const audit = (['light', 'dark'] as const).flatMap(mode => CORE_AUDIT.map(([fg, bg, min]) => ({ mode, fg, bg, min, ratio: contrast(ADULIS_CORE.exact[mode][fg], ADULIS_CORE.exact[mode][bg]) })))
+  const passed = audit.filter(a => a.ratio >= a.min).length
+  const swatch = (color: string) => <span aria-hidden="true" className="inline-block rounded align-middle" style={{ width: 16, height: 16, background: color, border: '1px solid var(--color-border-strong)', marginRight: 6 }} />
+  return (
+    <section data-core-system>
+      <SectionHeading
+        label="ADULIS CORE · ADU-DS-01 v1.0 PROPOSED"
+        title="Adulis Core (CTO refined)"
+        desc={`A selectable Theme Lab system in Light and Dark (System follows the device). Every semantic role below is the exact value of the design tokens JSON, mapped onto the existing variables; Baseline, CTO and the other systems are unchanged. ${choice.palette === ADULIS_CORE.id ? 'Adulis Core is the system in effect.' : `In effect now: ${paletteById(choice.palette)?.name ?? 'Baseline'}.`}`}
+      />
+      <div className="rounded-xl border overflow-x-auto" style={{ borderColor: 'var(--color-border)', background: 'var(--color-surface)' }}>
+        <table className="w-full text-sm" style={{ borderCollapse: 'collapse', minWidth: 560 }}>
+          <thead>
+            <tr style={{ background: 'var(--color-surface-raised)', color: 'var(--color-text-muted)', fontFamily: 'var(--font-mono)', fontSize: 11 }}>
+              <th className="px-4 py-2 text-left font-semibold">Role</th><th className="px-4 py-2 text-left font-semibold">Light</th><th className="px-4 py-2 text-left font-semibold">Dark</th><th className="px-4 py-2 text-left font-semibold">Implemented on</th>
+            </tr>
+          </thead>
+          <tbody>
+            {(Object.keys(ADULIS_CORE.exact.light) as CoreRole[]).map(role => (
+              <tr key={role} style={{ borderTop: '1px solid var(--color-border)' }}>
+                <td className="px-4 py-1.5 font-semibold" style={{ color: 'var(--color-text-primary)' }}>{role}</td>
+                <td className="px-4 py-1.5 whitespace-nowrap" style={{ fontFamily: 'var(--font-mono)', color: 'var(--color-text-secondary)' }}>{swatch(ADULIS_CORE.exact.light[role])}{ADULIS_CORE.exact.light[role]}</td>
+                <td className="px-4 py-1.5 whitespace-nowrap" style={{ fontFamily: 'var(--font-mono)', color: 'var(--color-text-secondary)' }}>{swatch(ADULIS_CORE.exact.dark[role])}{ADULIS_CORE.exact.dark[role]}</td>
+                <td className="px-4 py-1.5" style={{ fontFamily: 'var(--font-mono)', fontSize: 12, color: 'var(--color-text-muted)' }}>{CORE_ROLE_TOKEN[role][1]}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+      <div className="mt-6 grid gap-4" style={{ gridTemplateColumns: 'repeat(auto-fit, minmax(300px, 1fr))' }}>
+        <div className="rounded-xl border p-5" style={{ borderColor: 'var(--color-border)', background: 'var(--color-surface)' }} data-core-audit>
+          <div className="text-xs font-semibold uppercase tracking-widest mb-2" style={{ color: 'var(--color-text-muted)', fontFamily: 'var(--font-mono)' }}>Contrast audit</div>
+          <p className="text-sm" style={{ color: 'var(--color-text-primary)', margin: 0 }}><strong>{passed}/{audit.length}</strong> specified pairs meet their minimum (WCAG 2.x relative luminance; 4.5:1 text, 3:1 graphics and large text).</p>
+          <ul className="mt-3 space-y-1 text-xs" style={{ color: 'var(--color-text-secondary)', fontFamily: 'var(--font-mono)', margin: 0, paddingLeft: 0, listStyle: 'none' }}>
+            {CORE_AUDIT.map(([fg, bg, min]) => {
+              const [l, d] = (['light', 'dark'] as const).map(mode => contrast(ADULIS_CORE.exact[mode][fg], ADULIS_CORE.exact[mode][bg]))
+              return <li key={`${fg}/${bg}`}>{fg} / {bg}: {l.toFixed(2)} · {d.toFixed(2)} (min {min})</li>
+            })}
+          </ul>
+          <p className="mt-3 text-xs" style={{ color: 'var(--color-text-muted)', margin: '12px 0 0' }}>A passing token audit is not a claim of WCAG compliance of the running app: photo overlays, transparency and focus states are checked at runtime.</p>
+        </div>
+        <div className="rounded-xl border p-5" style={{ borderColor: 'var(--color-border)', background: 'var(--color-surface)' }}>
+          <div className="text-xs font-semibold uppercase tracking-widest mb-2" style={{ color: 'var(--color-text-muted)', fontFamily: 'var(--font-mono)' }}>Contract</div>
+          <dl className="space-y-2 text-sm" style={{ margin: 0 }}>
+            {CORE_CONTRACT.map(([term, text]) => (
+              <div key={term}><dt className="font-semibold" style={{ color: 'var(--color-text-primary)' }}>{term}</dt><dd style={{ margin: 0, color: 'var(--color-text-secondary)' }}>{text}</dd></div>
+            ))}
+          </dl>
+          <p className="mt-3 text-xs" style={{ color: 'var(--color-text-muted)', margin: '12px 0 0' }}>Rules: primary is neutral; lime is the emphasis action with dark ink, never small text on white; the raw CTO gray #7E8494 is only the strong border and the raw red #EF4444 only the Like fill; status uses a label as well as colour.</p>
         </div>
       </div>
     </section>
@@ -787,7 +905,7 @@ function LayoutGrid() {
       gutter: '24px',
       margin: '32px',
       context: 'Seller Console responsive / Operator dense view',
-      color: '#2D5CC2',
+      color: 'var(--color-info)',
     },
     {
       label: 'Desktop',
@@ -796,7 +914,7 @@ function LayoutGrid() {
       gutter: '24px',
       margin: '80px',
       context: 'Company Website, Seller Console, Operator Console',
-      color: '#1A1512',
+      color: 'var(--color-text-primary)',
     },
   ]
 
@@ -1032,16 +1150,24 @@ function IconSystem() {
 ═══════════════════════════════════════════════ */
 
 function AccessibilityChecks() {
-  const contrastChecks = [
-    { pair: 'text-primary on background',    fg: '#1A1512', bg: '#FAF8F5', ratio: '16.4:1', pass: 'AAA' },
-    { pair: 'text-secondary on background',  fg: '#5C4F45', bg: '#FAF8F5', ratio: '7.1:1',  pass: 'AAA' },
-    { pair: 'text-muted on background',      fg: '#9C8E85', bg: '#FAF8F5', ratio: '3.5:1',  pass: 'AA Large' },
-    { pair: 'text-inverse on brand',         fg: '#FAF8F5', bg: '#C2622D', ratio: '4.7:1',  pass: 'AA' },
-    { pair: 'text on success-bg',            fg: '#2D7A4F', bg: '#EAF5EE', ratio: '5.2:1',  pass: 'AA' },
-    { pair: 'text on warning-bg',            fg: '#B87C20', bg: '#FDF3E1', ratio: '3.9:1',  pass: 'AA Large' },
-    { pair: 'text on danger-bg',             fg: '#C2372D', bg: '#FDECEA', ratio: '4.8:1',  pass: 'AA' },
-    { pair: 'operator-text on operator-bg',  fg: '#E8EAF0', bg: '#111418', ratio: '13.8:1', pass: 'AAA' },
+  // DESIGN-003: computed now from the values in effect (Theme Lab system and mode), not a stale table.
+  const pairs: [string, string, string][] = [
+    ['text-primary on background', '--color-text-primary', '--color-background'],
+    ['text-secondary on surface', '--color-text-secondary', '--color-surface'],
+    ['text-muted on surface', '--color-text-muted', '--color-surface'],
+    ['text-muted on surface-raised', '--color-text-muted', '--color-surface-raised'],
+    ['on-brand on brand', '--color-on-brand', '--color-brand'],
+    ['success on success-bg', '--color-success', '--color-success-bg'],
+    ['warning on warning-bg', '--color-warning', '--color-warning-bg'],
+    ['danger on danger-bg', '--color-danger', '--color-danger-bg'],
+    ['info on info-bg', '--color-info', '--color-info-bg'],
+    ['operator-text on operator-bg', '--color-operator-text', '--color-operator-bg'],
   ]
+  const live = useLiveTokens(pairs.flatMap(([, fg, bg]) => [fg, bg]))
+  const contrastChecks = pairs.map(([pair, fg, bg]) => {
+    const ratio = isHex(live[fg]) && isHex(live[bg]) ? contrast(live[fg], live[bg]) : null
+    return { pair, fg: `var(${fg})`, bg: `var(${bg})`, ratio: ratio === null ? '—' : `${ratio.toFixed(1)}:1`, pass: ratio === null ? '—' : level(ratio) }
+  })
 
   const principles = [
     { icon: '🎯', title: 'Touch Targets — 44×44px minimum', desc: 'Every interactive element on mobile surfaces must meet 44×44px minimum. Visually compact elements must have an invisible padding area to meet this requirement.' },
@@ -1057,7 +1183,7 @@ function AccessibilityChecks() {
       <SectionHeading
         label="ACCESSIBILITY"
         title="Accessibility Baseline"
-        desc="WCAG 2.1 AA minimum across all surfaces. AAA where possible. Every design decision includes an accessible mode."
+        desc="WCAG 2.2 AA target across all surfaces (ADU-DS-01 p.14). AAA where possible. Every design decision includes an accessible mode."
       />
 
       {/* Contrast table */}
@@ -1085,7 +1211,7 @@ function AccessibilityChecks() {
                 height: 32,
                 background: check.bg,
                 color: check.fg,
-                border: `1px solid ${check.fg}20`,
+                border: '1px solid var(--color-border)',
                 fontFamily: 'var(--font-mono)',
               }}
             >
@@ -1101,8 +1227,8 @@ function AccessibilityChecks() {
             <span
               className="flex-shrink-0 px-2.5 py-1 rounded-full text-xs font-semibold"
               style={{
-                background: check.pass.startsWith('AAA') ? 'var(--color-success-bg)' : 'var(--color-info-bg)',
-                color: check.pass.startsWith('AAA') ? 'var(--color-success)' : 'var(--color-info)',
+                background: check.pass.startsWith('AAA') ? 'var(--color-success-bg)' : check.pass === 'Fail' ? 'var(--color-danger-bg)' : 'var(--color-info-bg)',
+                color: check.pass.startsWith('AAA') ? 'var(--color-success)' : check.pass === 'Fail' ? 'var(--color-danger)' : 'var(--color-info)',
                 fontFamily: 'var(--font-mono)',
                 minWidth: 80,
                 textAlign: 'center',
