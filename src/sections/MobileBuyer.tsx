@@ -1,7 +1,7 @@
 import { Fragment, createContext, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react'
 import { Button } from '../components/ui/Button'
 import { useThemeLab } from '../theme/ThemeProvider'
-import { authBackground } from '../theme/auth-background'
+import { AUTH_BACKGROUNDS, DEFAULT_AUTH_BACKGROUND, authBackground } from '../theme/auth-background'
 import { PhoneInput, SearchInput, Select, Textarea, TextInput } from '../components/ui/Input'
 import { BuyerChat } from './buyer-chat'
 import { ToastSlot } from '../ToastHost'
@@ -1568,25 +1568,101 @@ function BuyerApp({ demoTarget, buyerId, resume, onSwitchAccount, onCreatorMode,
   )
 }
 
+/**
+ * The initial welcome screen. AUTH-FIX-03 (FR-048): it shows the SAME background as the sign-in screens (the one preference chosen in Theme Lab or the
+ * direct selector, src/theme/auth-background.ts), not a fixed photograph. The pictures already carry the ship or the wordmark, so no Adulis mark is drawn
+ * over them. A dark picture keeps light text on a navy gradient; a light picture puts the text on the same local light panel as the sign-in form.
+ */
 function AppStart({ onExplore, onSignIn }: { onExplore: () => void; onSignIn: () => void }) {
+  const { background, missing } = useAuthBackdrop()
+  const light = background.tone === 'light'
   return (
-    <div className="relative flex flex-1 flex-col overflow-hidden">
-      <img src={PHOTOS.group} alt="Ethiopian makers wearing traditional dress" className="absolute inset-0 h-full w-full object-cover" />
-      <div className="absolute inset-0 bg-gradient-to-b from-black/10 via-black/20 to-black/90" />
-      <div className="relative mt-auto p-7 pb-9 text-white">
-        <div className="mb-5 flex h-11 w-11 items-center justify-center rounded-xl bg-brand font-display text-xl font-bold">A</div>
-        <div className="font-display text-4xl font-semibold leading-tight">Find what moves you.</div>
-        <p className="mt-3 text-sm leading-relaxed text-white/80">
-          Discover Ethiopian products through the people, craft and stories behind them.
-        </p>
-        {/* On the dark photo the keyboard focus outline uses the light inverse colour, so it stays visible (§57). */}
-        <div className="mt-7 flex flex-col gap-2.5">
-          <Button size="lg" onClick={onExplore} style={{ width: '100%', outlineColor: 'var(--color-text-inverse)' }}>Explore as guest</Button>
-          <Button size="lg" variant="tertiary" onClick={onSignIn} style={{ width: '100%', background: 'rgba(255,255,255,.14)', color: 'white', borderColor: 'rgba(255,255,255,.35)', outlineColor: 'var(--color-text-inverse)' }}>Sign in</Button>
+    <div data-auth-screen data-welcome-screen data-auth-background={background.id} data-auth-tone={background.tone} data-auth-missing={missing ? '' : undefined} className="auth-maritime relative flex min-h-0 flex-1 flex-col overflow-hidden">
+      <div className="flex h-13 flex-shrink-0 items-center justify-end px-4"><AuthBackgroundPicker /></div>
+      <div className="min-h-0 flex-1" aria-hidden="true" />
+      <div key={background.tone} className="flex-shrink-0 p-4 pb-6" style={light ? undefined : { paddingTop: 56, backgroundImage: 'linear-gradient(to top, rgba(10,25,48,.85) 60%, rgba(10,25,48,0))' }}>
+        <div data-auth-panel className={light ? 'auth-panel' : undefined}>
+          <MissingBackgroundNote missing={missing} />
+          <h1 className="font-display text-4xl font-semibold leading-tight">Find what moves you.</h1>
+          <p className="mt-3 text-sm leading-relaxed" style={{ color: 'var(--color-text-secondary)' }}>
+            Discover products, explore inspiring scenes and connect with the businesses behind them.
+          </p>
+          <div className="mt-6 flex flex-col gap-2.5">
+            <Button size="lg" onClick={onExplore} style={{ width: '100%' }}>Explore as guest</Button>
+            <Button key={background.tone} size="lg" variant="tertiary" onClick={onSignIn} style={{ width: '100%', ...(light ? {} : { background: 'rgba(255,255,255,.14)', color: 'white', borderColor: 'rgba(255,255,255,.35)' }) }}>Sign in</Button>
+          </div>
+          <p className="mt-4 text-center text-xs" style={{ color: 'var(--color-text-muted)' }}>No account needed to browse</p>
         </div>
-        <p className="mt-4 text-center text-xs text-white/60">No account needed to browse</p>
       </div>
     </div>
+  )
+}
+
+/** The selected sign-in / welcome background and whether its file failed to load (shared by AppStart and AuthScreen). */
+function useAuthBackdrop() {
+  const background = authBackground(useThemeLab().authBackground)
+  const [missing, setMissing] = useState<string>()
+  useEffect(() => {
+    const probe = new Image()
+    probe.onerror = () => setMissing(background.url)
+    probe.src = background.url
+    return () => { probe.onerror = null }
+  }, [background.url])
+  return { background, missing: missing === background.url }
+}
+
+/** Prototype-only diagnostic: the file is missing, the brand navy is shown instead. */
+function MissingBackgroundNote({ missing }: { missing: boolean }) {
+  return missing ? <p role="status" data-auth-missing-note className="mb-3 rounded-md px-2 py-1 text-[11px] leading-snug" style={{ background: 'rgba(255,255,255,.9)', color: '#7a1f1f' }}>Prototype only: the selected background file could not be loaded, so the brand navy is shown.</p> : null
+}
+
+/**
+ * AUTH-FIX-03: a small prototype testing control (top right of the welcome and sign-in screens) that opens the same three choices as Theme Lab.
+ * It reads and writes the one preference through chooseAuthBackground; there is no second registry. Never shown in the public browser Buyer.
+ */
+function AuthBackgroundPicker() {
+  const pub = useContext(PublicView)
+  const { authBackground: selected, chooseAuthBackground } = useThemeLab()
+  const [open, setOpen] = useState(false)
+  const trigger = useRef<HTMLButtonElement>(null)
+  const close = useRef<HTMLButtonElement>(null)
+  const dismiss = () => { setOpen(false); trigger.current?.focus() }
+  useEffect(() => {
+    if (!open) return
+    close.current?.focus()
+    // Document level: the focused control (e.g. a Reset that just became disabled) may no longer be inside the sheet.
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') { setOpen(false); trigger.current?.focus() } }
+    document.addEventListener('keydown', onKey)
+    return () => document.removeEventListener('keydown', onKey)
+  }, [open])
+  if (pub) return null
+  return (
+    <>
+      <button ref={trigger} type="button" data-auth-picker-button aria-label="Sign-in background (prototype testing)" aria-expanded={open} onClick={() => setOpen(true)} className="auth-picker-button flex h-11 w-11 flex-shrink-0 items-center justify-center rounded-full text-base"><span aria-hidden="true">▣</span></button>
+      {open && (
+        <div className="absolute inset-0 z-30 flex flex-col justify-end" style={{ background: 'rgba(10,25,48,.45)', color: '#111111' }}>
+          <div role="dialog" aria-label="Sign-in background" data-auth-picker className="rounded-t-3xl bg-white p-4 pb-6" style={{ ['--adulis-focus-ring' as string]: '#2856c1' }}>
+            <div className="flex items-center justify-between gap-2">
+              <div className="font-display text-base font-semibold">Sign-in background <span className="text-[11px] font-normal" style={{ color: '#596170' }}>· prototype testing</span></div>
+              <button ref={close} type="button" onClick={dismiss} className="h-11 rounded-md px-3 text-sm font-semibold" style={{ border: '1px solid #7e8494' }}>Close</button>
+            </div>
+            <div className="mt-3 grid grid-cols-3 gap-2">
+              {AUTH_BACKGROUNDS.map(option => (
+                <label key={option.id} data-auth-picker-choice={option.id} data-selected={option.id === selected ? '' : undefined} className="flex cursor-pointer flex-col gap-1.5 rounded-lg p-1.5 text-xs leading-tight" style={{ border: option.id === selected ? '2px solid #111111' : '1px solid #7e8494' }}>
+                  <img src={option.url} alt={option.name + ' preview'} className="block w-full rounded-md object-cover" style={{ aspectRatio: '941 / 1672', background: '#193449' }} />
+                  <span className="flex items-start gap-1">
+                    <input type="radio" name="auth-picker" value={option.id} checked={option.id === selected} onChange={() => chooseAuthBackground(option.id)} />
+                    <span className="min-w-0">{option.name}</span>
+                  </span>
+                  {option.id === selected && <span className="font-semibold">✓ Selected</span>}
+                </label>
+              ))}
+            </div>
+            <button type="button" onClick={() => chooseAuthBackground(DEFAULT_AUTH_BACKGROUND)} disabled={selected === DEFAULT_AUTH_BACKGROUND} className="mt-3 h-11 w-full rounded-md text-sm font-semibold disabled:opacity-50" style={{ border: '1px solid #7e8494' }}>Reset to {authBackground(DEFAULT_AUTH_BACKGROUND).name}</button>
+          </div>
+        </div>
+      )}
+    </>
   )
 }
 
@@ -1695,22 +1771,16 @@ const PHONE_DIGITS = 9
  * a file that fails to load marks the screen `data-auth-missing`, which keeps the navy fallback readable.
  */
 function AuthScreen({ onBack, children, footer }: { onBack: () => void; children: ReactNode; footer: ReactNode }) {
-  const background = authBackground(useThemeLab().authBackground)
-  const [missing, setMissing] = useState<string>()
-  useEffect(() => {
-    const probe = new Image()
-    probe.onerror = () => setMissing(background.url)
-    probe.src = background.url
-    return () => { probe.onerror = null }
-  }, [background.url])
+  const { background, missing } = useAuthBackdrop()
   return (
-    <div data-auth-screen data-auth-background={background.id} data-auth-tone={background.tone} data-auth-missing={missing === background.url ? '' : undefined} className="auth-maritime flex min-h-0 flex-1 flex-col">
+    <div data-auth-screen data-auth-background={background.id} data-auth-tone={background.tone} data-auth-missing={missing ? '' : undefined} className="auth-maritime relative flex min-h-0 flex-1 flex-col">
       <div className="flex h-13 flex-shrink-0 items-center gap-3 px-4">
         <IconButton label="Back" onClick={onBack} dark>‹</IconButton>
         {/* The retail pictures carry the ship or the wordmark themselves: the Adulis name is spoken, not repeated on screen. */}
         <div className="flex-1 truncate font-display text-lg font-semibold"><span className="sr-only">Adulis: </span>Sign in</div>
+        <AuthBackgroundPicker />
       </div>
-      <div className="min-h-0 flex-1 overflow-y-auto p-5"><div data-auth-panel className="auth-panel">{children}</div></div>
+      <div className="min-h-0 flex-1 overflow-y-auto p-5"><div data-auth-panel className="auth-panel"><MissingBackgroundNote missing={missing} />{children}</div></div>
       <div className="flex-shrink-0 p-4 pb-6">{footer}</div>
     </div>
   )

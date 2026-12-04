@@ -1,6 +1,7 @@
 {
   "asset01.test.mjs": { "runs": 4, "dataset": "marketplace" },
   "auth-background.test.mjs": { "runs": 8, "dataset": "marketplace" },
+  "auth-fix03.test.mjs": { "runs": 7, "dataset": "marketplace" },
   "asset03.test.mjs": { "runs": 7, "dataset": "marketplace" },
   "creator-identity01.test.mjs": { "runs": 3, "dataset": "marketplace" },
   "creator-mobile01.test.mjs": { "runs": 3, "dataset": "marketplace" },

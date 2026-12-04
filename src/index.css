@@ -1745,3 +1745,16 @@ textarea {
     animation: none;
   }
 }
+
+/* AUTH-FIX-03: the prototype background selector on the welcome and sign-in screens. Light glass on the dark picture; navy on the light pictures. */
+.auth-picker-button {
+  background: rgba(255, 255, 255, 0.16);
+  color: #ffffff;
+  border: 1px solid rgba(255, 255, 255, 0.5);
+}
+
+.auth-maritime[data-auth-tone='light']:not([data-auth-missing]) .auth-picker-button {
+  background: rgba(255, 255, 255, 0.9);
+  color: #193449;
+  border: 1px solid #193449;
+}
