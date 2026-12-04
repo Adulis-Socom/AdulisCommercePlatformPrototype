@@ -36,6 +36,8 @@ export const CANCEL_REASON = 'SIMULATED_BUYER_REQUEST'
 /** A credential lives this many SIMULATED minutes (advanced only by the explicit "Advance simulated time" control). */
 export const CRED_TTL_MIN = 10
 export const CREDENTIAL_LABEL = 'DEMO_ONLY_NON_REUSABLE'
+/** COMP-OPS-01: why a sibling offer closed when another Courier accepted first. */
+export const ASSIGNED_ELSEWHERE = 'Assigned elsewhere: another Courier accepted first'
 
 /** The transitions present in the dataset, per fulfilment mode (START is the Order's creation as PAID). */
 export const TRANSITIONS: Record<Mode, Partial<Record<Status, readonly Status[]>>> = {
@@ -56,9 +58,11 @@ export interface SimOrder {
 }
 export interface SimLine { id: string; productId: string; variantId: string | null; variantLabel: string | null; name: string; quantity: number; unit: number; line: number; received: boolean }
 export interface SimEvent { orderId: string; index: number; state: Status; at: string; actor: string }
-export interface SimHandoff { id: string; orderId: string; stage: Stage; presenterId: string; scannerId: string; method: string; verifiedAt: string; result: string; credential: string }
-export interface SimOffer { id: string; orderId: string; sellerId: string; courierId: string; relationshipId: string; offeredAt: string; status: OfferStatus; resolvedAt: string | null; /** COURIER-FIX-01: why a WITHDRAWN offer was withdrawn. */ reason?: string }
-export interface SimCredential { token: string; orderId: string; stage: Stage; issue: number; presenterId: string; issuedAt: number; expiresAt: number; used: boolean }
+/** HANDOFF-LINES-01: one Order line and the exact quantity a Handoff moves. */
+export interface HandoffItem { lineId: string; quantity: number }
+export interface SimHandoff { id: string; orderId: string; stage: Stage; presenterId: string; scannerId: string; method: string; verifiedAt: string; result: string; credential: string; /** HANDOFF-LINES-01: the lines and quantities this Handoff moved. Absent on supplied (historical) evidence, which moved the whole Order. */ items?: HandoffItem[] }
+export interface SimOffer { id: string; orderId: string; sellerId: string; courierId: string; relationshipId: string; offeredAt: string; status: OfferStatus; resolvedAt: string | null; /** COURIER-FIX-01: why a WITHDRAWN offer was withdrawn; COMP-OPS-01: why an EXPIRED one closed (assigned elsewhere). */ reason?: string; /** COMP-OPS-01: the "Offer to all" fan-out this offer belongs to. */ batch?: string }
+export interface SimCredential { token: string; orderId: string; stage: Stage; issue: number; presenterId: string; issuedAt: number; expiresAt: number; used: boolean; /** HANDOFF-LINES-01: the lines and quantities the presenter selected; the scan records exactly these. */ items: HandoffItem[] }
 /** One entry of a relationship's history: a supplied relationship_event, or a session action. */
 export interface RelEvent { status: string; at: string; note: string; session: boolean }
 export interface SimState {
@@ -224,21 +228,92 @@ export function courierEligibility(w: World, s: SimState, orderId: string, couri
   return yes
 }
 
+/**
+ * COMP-OPS-01: who "Offer to all" would reach now. `eligible` = every Courier courierEligibility() accepts (approved pool member, VERIFIED, AVAILABLE, Seller
+ * with Courier Delivery, coverage, Order ready and unassigned); `recipients` = those without a pending offer for this Order (one outstanding offer per
+ * Order and Courier). `denied` is the first refusal that applies to the whole fan-out (party, staff permission, Courier Delivery, Order state).
+ */
+export interface OfferAllPlan { denied: Verdict | null; verdicts: { courierId: string; verdict: Verdict; pending: boolean }[]; eligible: string[]; recipients: string[] }
+const ORDER_LEVEL = ['NO_ORDER', 'NOT_COURIER_MODE', 'ALREADY_ASSIGNED', 'NOT_READY']
+export function offerAllPlan(w: World, s: SimState, orderId: string, actor: Party, memberId: string): OfferAllPlan {
+  const o = s.orders[orderId]
+  const verdicts = Object.keys(w.couriers).map(courierId => ({ courierId, verdict: courierEligibility(w, s, orderId, courierId), pending: pendingOffers(s, orderId).some(p => p.courierId === courierId) }))
+  const eligible = verdicts.filter(v => v.verdict.ok).map(v => v.courierId), recipients = verdicts.filter(v => v.verdict.ok && !v.pending).map(v => v.courierId)
+  const plan = (denied: Verdict | null): OfferAllPlan => ({ denied, verdicts, eligible, recipients })
+  if (!o) return plan(no('NO_ORDER', 'Unknown Order'))
+  if (!isParty(actor, 'SELLER', o.sellerId)) return plan(no('WRONG_PARTY', 'Only the Order\'s Seller can offer it to Couriers'))
+  const m = w.members[memberId], seller = w.sellers[o.sellerId]
+  if (!m) return plan(no('NO_MEMBER', 'Choose a team member to act as'))
+  // seller.orders:courier_request is not Console-only, so the decision is the same on both Seller surfaces.
+  const d = decide({ id: m.id, sellerId: m.sellerId, roles: m.roles, status: m.status as never }, 'seller.orders:courier_request', { sellerId: o.sellerId, lifecycle: seller.lifecycle as Lifecycle, surface: 'COMPANION', mode: 'INTERNAL_SIMULATION' })
+  if (!d.allowed) return plan(no(`DENIED_${d.code.toUpperCase()}`, d.message))
+  const el = courierDelivery(seller, s)
+  if (!el.eligible) return plan(no(el.code, el.reason))
+  const orderLevel = verdicts.find(v => ORDER_LEVEL.includes(v.verdict.code))
+  if (orderLevel) return plan(orderLevel.verdict)
+  if (!eligible.length) return plan(no('NO_ELIGIBLE_COURIERS', `No Courier can receive this offer now: ${verdicts.filter(v => v.verdict.code !== 'NOT_POOL_MEMBER').map(v => `${w.couriers[v.courierId].name} (${v.verdict.reason.charAt(0).toLowerCase()}${v.verdict.reason.slice(1)})`).join('; ') || 'there is no approved Courier in this Seller\'s pool'}. The Order stays ready.`))
+  if (!recipients.length) return plan(no('ALREADY_OFFERED', `All ${eligible.length} eligible Courier${eligible.length === 1 ? '' : 's'} already ha${eligible.length === 1 ? 's' : 've'} a pending offer for this Order. Nothing was sent again.`))
+  return plan(null)
+}
+
+// ---------- HANDOFF-LINES-01: per-line custody ----------
+export interface LineCustody { line: SimLine; picked: number; delivered: number; returned: number; /** What the given stage can still hand over for this line. */ remaining: number }
+/**
+ * How much of each Order line every verified Handoff moved, and what `stage` can still move: Pickup = ordered - picked up; final delivery = (picked up for a
+ * Courier Delivery, ordered otherwise) - delivered, so it never exceeds what the Courier received; Return = picked up - delivered - returned. A supplied
+ * Handoff without items (history) moved every line in full.
+ */
+export function custody(s: SimState, o: SimOrder, stage: Stage | null = expectedHandoff(o)?.stage ?? null): LineCustody[] {
+  const hs = s.handoffs[o.id] ?? []
+  const moved = (st: Stage, l: SimLine) => hs.filter(h => h.stage === st).reduce((n, h) => n + (h.items ? (h.items.find(i => i.lineId === l.id)?.quantity ?? 0) : l.quantity), 0)
+  return (s.lines[o.id] ?? []).map(line => {
+    const picked = moved('PICKUP', line), delivered = moved('DELIVERY', line), returned = moved('RETURN', line)
+    const left = stage === 'PICKUP' ? line.quantity - picked : stage === 'DELIVERY' ? (o.mode === 'COURIER_DELIVERY' ? picked : line.quantity) - delivered : stage === 'RETURN' ? picked - delivered - returned : 0
+    return { line, picked, delivered, returned, remaining: Math.max(0, left) }
+  })
+}
+type Selection = { ok: true; items: HandoffItem[] } | { ok: false; code: string; reason: string }
+/** Validates a selection for `stage` against the remaining amounts (omitted = every remaining line in full). Returns it in Order-line order. */
+export function checkItems(s: SimState, o: SimOrder, stage: Stage, items?: readonly HandoffItem[]): Selection {
+  const rows = custody(s, o, stage)
+  const bad = (code: string, reason: string): Selection => ({ ok: false, code, reason })
+  const all = rows.filter(r => r.remaining > 0).map(r => ({ lineId: r.line.id, quantity: r.remaining }))
+  if (!all.length) return bad('NOTHING_REMAINING', `Nothing is left to hand over at the ${STAGE_LABEL[stage].toLowerCase()} stage of this Order`)
+  if (items === undefined) return { ok: true, items: all }
+  if (!Array.isArray(items) || !items.length) return bad('NO_ITEMS', 'Select at least one Order line to hand over')
+  const seen = new Set<string>()
+  for (const i of items) {
+    const r = rows.find(x => x.line.id === i?.lineId)
+    if (!r) return bad('WRONG_LINE', `${String(i?.lineId)} is not a line of ${o.id}`)
+    if (seen.has(r.line.id)) return bad('DUPLICATE_LINE', `${r.line.id} is selected twice`)
+    seen.add(r.line.id)
+    if (!Number.isInteger(i.quantity) || i.quantity < 1) return bad('BAD_QUANTITY', `Choose a whole quantity of at least 1 for ${r.line.name}`)
+    if (r.remaining === 0) return stage === 'DELIVERY' && o.mode === 'COURIER_DELIVERY' && r.picked < r.line.quantity ? bad('NOT_IN_CUSTODY', `${r.line.name} was not picked up by the Courier, so it cannot be delivered`) : bad('NOTHING_REMAINING', `${r.line.name} has nothing left to hand over at this stage`)
+    if (i.quantity > r.remaining) return bad('EXCESS_QUANTITY', `${r.line.name}: ${i.quantity} selected but only ${r.remaining} of ${r.line.quantity} remain${stage === 'DELIVERY' && o.mode === 'COURIER_DELIVERY' ? ' in the Courier\'s custody' : ''}`)
+  }
+  const out = rows.flatMap(r => items.filter(i => i.lineId === r.line.id).map(i => ({ lineId: r.line.id, quantity: i.quantity })))
+  if (stage === 'RETURN' && !sameItems(out, all)) return bad('PARTIAL_RETURN', 'A return takes back everything the Courier still holds: a partial return is not supported in the simulation')
+  return { ok: true, items: out }
+}
+export const sameItems = (a: readonly HandoffItem[], b: readonly HandoffItem[]) => a.length === b.length && a.every((x, i) => x.lineId === b[i].lineId && x.quantity === b[i].quantity)
+export const countItems = (items: readonly HandoffItem[]) => items.reduce((n, i) => n + i.quantity, 0)
+
 // ---------- actions ----------
 export type Action =
   | { type: 'ADVANCE_TIME'; minutes: number }
-  | { type: 'CREATE_ORDER'; actor: Party; buyerId: string; mode: Mode; productId: string }
+  | { type: 'CREATE_ORDER'; actor: Party; buyerId: string; mode: Mode; productId: string; /** HANDOFF-LINES-01: units of the Product (1..5, within stock; default 1) and an optional second Product line (1 unit), so line-level handoffs can be exercised. */ quantity?: number; extraProductId?: string }
   | { type: 'START_PREPARING'; actor: Party; orderId: string }
   | { type: 'MARK_READY'; actor: Party; orderId: string }
   | { type: 'CANCEL'; actor: Party; orderId: string }
   | { type: 'OFFER'; actor: Party; orderId: string; courierId: string }
+  | { type: 'OFFER_ALL'; actor: Party; member: string; orderId: string }
   | { type: 'ACCEPT_OFFER'; actor: Party; offerId: string }
   | { type: 'REJECT_OFFER'; actor: Party; offerId: string }
   | { type: 'SET_AVAILABILITY'; actor: Party; value: Availability }
   | { type: 'START_DELIVERY'; actor: Party; orderId: string }
   | { type: 'START_TRANSPORT'; actor: Party; orderId: string }
   | { type: 'FAIL_DELIVERY'; actor: Party; orderId: string; reason: string }
-  | { type: 'PRESENT'; actor: Party; orderId: string; stage: Stage }
+  | { type: 'PRESENT'; actor: Party; orderId: string; stage: Stage; /** HANDOFF-LINES-01: the lines and quantities handed over with this code (omitted = everything remaining for the stage). */ items?: HandoffItem[] }
   | { type: 'SCAN'; actor: Party; orderId: string; stage: Stage; token?: string }
   | { type: 'APPLY'; actor: Party; sellerId: string }
   | { type: 'ACCEPT_INVITATION'; actor: Party; sellerId: string }
@@ -328,16 +403,24 @@ export function apply(w: World, s: SimState, a: Action): Result {
     if (a.actor.role !== 'SELLER' || !seller) return fail('WRONG_PARTY', 'Only a Seller records a demonstration Order')
     if (seller.lifecycle !== 'ACTIVE') return fail('SELLER_NOT_ACTIVE', `${seller.name} is ${seller.lifecycle.toLowerCase()} and cannot receive Orders`)
     if (!buyer) return fail('NO_BUYER', 'Choose a Buyer')
-    if (!p || p.sellerId !== sellerId || !p.published || p.stock < 1 || p.variants) return fail('NO_PRODUCT', 'Choose one of this Seller\'s published, in-stock Products without Variants')
+    const sellable = (x: typeof p | undefined) => !!x && x.sellerId === sellerId && x.published && x.stock > 0 && !x.variants
+    if (!sellable(p)) return fail('NO_PRODUCT', 'Choose one of this Seller\'s published, in-stock Products without Variants')
+    const qty = a.quantity ?? 1
+    if (!Number.isInteger(qty) || qty < 1 || qty > Math.min(5, p.stock)) return fail('BAD_QUANTITY', `Choose a quantity from 1 to ${Math.min(5, p.stock)} (within stock)`)
+    const extra = a.extraProductId ? w.products[a.extraProductId] : undefined
+    if (a.extraProductId && (!sellable(extra) || extra!.id === p.id)) return fail('NO_PRODUCT', 'The second Product must be another of this Seller\'s published, in-stock Products without Variants')
     if (a.mode === 'COURIER_DELIVERY') { const el = courierDelivery(seller, s); if (!el.eligible) return fail('COURIER_NOT_ENABLED', `Courier Delivery is not available: ${el.reason}`) }
     const id = `SIM-O-D${String(s.serial + 1).padStart(3, '0')}`
     const delivery = a.mode === 'BUYER_COLLECTION' ? 0 : a.mode === 'SELLER_DELIVERY' ? 80 : (w.settings[sellerId]?.fee ?? 110)
-    const order: SimOrder = { id, buyerId: a.buyerId, sellerId, mode: a.mode, status: 'PAID', paidAt: isoAt(s.now), city: a.mode === 'BUYER_COLLECTION' ? null : buyer.city, merchandise: p.price, delivery, total: p.price + delivery, sceneId: null, assignedCourier: null, attemptReason: null, cancelReason: null, finalHandoffId: null, seeded: false }
-    let n: SimState = { ...s, serial: s.serial + 1, orders: { ...s.orders, [id]: order }, lines: { ...s.lines, [id]: [{ id: `${id}-L01`, productId: p.id, variantId: null, variantLabel: null, name: p.name, quantity: 1, unit: p.price, line: p.price, received: false }] } }
+    const lines: SimLine[] = [{ id: `${id}-L01`, productId: p.id, variantId: null, variantLabel: null, name: p.name, quantity: qty, unit: p.price, line: p.price * qty, received: false }]
+    if (extra) lines.push({ id: `${id}-L02`, productId: extra.id, variantId: null, variantLabel: null, name: extra.name, quantity: 1, unit: extra.price, line: extra.price, received: false })
+    const merchandise = lines.reduce((t, l) => t + l.line, 0)
+    const order: SimOrder = { id, buyerId: a.buyerId, sellerId, mode: a.mode, status: 'PAID', paidAt: isoAt(s.now), city: a.mode === 'BUYER_COLLECTION' ? null : buyer.city, merchandise, delivery, total: merchandise + delivery, sceneId: null, assignedCourier: null, attemptReason: null, cancelReason: null, finalHandoffId: null, seeded: false }
+    let n: SimState = { ...s, serial: s.serial + 1, orders: { ...s.orders, [id]: order }, lines: { ...s.lines, [id]: lines } }
     n = addEvent(n, id, 'PAID')
     return { ok: true, state: n, note: `Demonstration Order ${id} recorded as simulated paid (no payment, stock or Cart effect)` }
   }
-  if (a.type === 'OFFER' || a.type === 'ACCEPT_OFFER' || a.type === 'REJECT_OFFER') return offerAction(w, s, a)
+  if (a.type === 'OFFER' || a.type === 'OFFER_ALL' || a.type === 'ACCEPT_OFFER' || a.type === 'REJECT_OFFER') return offerAction(w, s, a)
   const o = s.orders[a.orderId]
   if (!o) return fail('NO_ORDER', 'Unknown Order')
   const seller = isParty(a.actor, 'SELLER', o.sellerId)
@@ -381,7 +464,21 @@ export function apply(w: World, s: SimState, a: Action): Result {
   }
 }
 
-function offerAction(w: World, s: SimState, a: Extract<Action, { type: 'OFFER' | 'ACCEPT_OFFER' | 'REJECT_OFFER' }>): Result {
+function offerAction(w: World, s: SimState, a: Extract<Action, { type: 'OFFER' | 'OFFER_ALL' | 'ACCEPT_OFFER' | 'REJECT_OFFER' }>): Result {
+  if (a.type === 'OFFER_ALL') {
+    // COMP-OPS-01: one pending offer per currently eligible Courier without one, in one atomic state change. A retry sends nothing twice.
+    const plan = offerAllPlan(w, s, a.orderId, a.actor, a.member)
+    if (plan.denied) return fail(plan.denied.code, plan.denied.reason)
+    const o = s.orders[a.orderId], at = isoAt(s.now)
+    const batch = `${o.id}-ALL${new Set(offersOf(s, o.id).map(f => f.batch).filter(Boolean)).size + 1}`
+    let n = s, k = offersOf(s, o.id).length
+    for (const courierId of plan.recipients) {
+      const id = `${o.id}-OFF${++k}`
+      n = { ...n, offers: { ...n.offers, [id]: { id, orderId: o.id, sellerId: o.sellerId, courierId, relationshipId: w.relationships[`${courierId}|${o.sellerId}`].id, offeredAt: at, status: 'PENDING', resolvedAt: null, batch } } }
+    }
+    const names = plan.recipients.map(c => w.couriers[c].name).join(', '), kept = plan.eligible.length - plan.recipients.length
+    return { ok: true, state: n, note: `Offer sent to ${plan.recipients.length} eligible Courier${plan.recipients.length === 1 ? '' : 's'} (${names})${kept ? `; ${kept} already had a pending offer and got no second one` : ''}. The first to accept is assigned; the other offers then close.` }
+  }
   if (a.type === 'OFFER') {
     const o = s.orders[a.orderId]
     if (!o) return fail('NO_ORDER', 'Unknown Order')
@@ -396,15 +493,16 @@ function offerAction(w: World, s: SimState, a: Extract<Action, { type: 'OFFER' |
   const offer = s.offers[a.offerId]
   if (!offer) return fail('NO_OFFER', 'Unknown offer')
   if (!isParty(a.actor, 'COURIER', offer.courierId)) return fail('WRONG_PARTY', 'This offer was not made to you')
-  if (offer.status !== 'PENDING') return fail('OFFER_CLOSED', `This offer is ${offer.status.toLowerCase()} and can no longer be answered`)
+  if (offer.status !== 'PENDING') return fail('OFFER_CLOSED', `This offer is ${offer.status.toLowerCase()}${offer.reason ? ` (${offer.reason.toLowerCase()})` : ''} and can no longer be answered`)
   const o = s.orders[offer.orderId]
-  const resolve = (st: SimState, status: OfferStatus, id: string): SimState => ({ ...st, offers: { ...st.offers, [id]: { ...st.offers[id], status, resolvedAt: isoAt(st.now) } } })
+  const resolve = (st: SimState, status: OfferStatus, id: string, reason?: string): SimState => ({ ...st, offers: { ...st.offers, [id]: { ...st.offers[id], status, resolvedAt: isoAt(st.now), ...(reason ? { reason } : {}) } } })
   if (a.type === 'REJECT_OFFER') return { ok: true, state: resolve(s, 'REJECTED', offer.id), note: 'Offer declined. The Order is open to other eligible Couriers.' }
   if (o.assignedCourier) return { ok: false, code: 'ALREADY_ASSIGNED', reason: 'Another Courier already accepted this Order' }
   const v = courierEligibility(w, s, o.id, offer.courierId)
   if (!v.ok) return fail(v.code, v.reason)
   let n = s
-  for (const p of pendingOffers(s, o.id)) n = resolve(n, p.id === offer.id ? 'ACCEPTED' : 'EXPIRED', p.id)
+  // COMP-OPS-01: the first valid acceptance wins; every sibling pending offer closes in the same state change, so a later or stale acceptance is OFFER_CLOSED.
+  for (const p of pendingOffers(s, o.id)) n = p.id === offer.id ? resolve(n, 'ACCEPTED', p.id) : resolve(n, 'EXPIRED', p.id, ASSIGNED_ELSEWHERE)
   n = { ...n, availability: { ...n.availability, [offer.courierId]: 'BUSY' } }
   n = move(n, o.id, 'COURIER_ASSIGNED', { assignedCourier: offer.courierId })
   return { ok: true, state: n, note: 'Offer accepted. The Seller now presents the pickup code.' }
@@ -415,12 +513,16 @@ function present(s: SimState, o: SimOrder, a: Extract<Action, { type: 'PRESENT' 
   if (!exp || exp.stage !== a.stage) return fail('NO_HANDOFF_OPEN', `No ${STAGE_LABEL[a.stage].toLowerCase()} handoff is open for this Order (${STATUS_LABEL[o.status].toLowerCase()})`)
   if (a.actor.role !== exp.presenter.role) return fail('WRONG_PARTY', `Only the ${exp.presenter.role === 'SELLER' ? 'Seller' : 'Courier'} presents the ${STAGE_LABEL[a.stage].toLowerCase()} code`)
   if (a.actor.id !== exp.presenter.id) return fail(a.actor.role === 'COURIER' ? 'NOT_ASSIGNED' : 'NOT_YOUR_ORDER', a.actor.role === 'COURIER' ? 'You are not the Courier assigned to this Order' : 'This is not your Order')
+  // HANDOFF-LINES-01: the code is bound to the exact lines and quantities selected (validated against what this stage can still hand over).
+  const sel = checkItems(s, o, a.stage, a.items)
+  if (!sel.ok) return fail(sel.code, sel.reason)
   const live = currentCredential(s, o.id, a.stage)
-  if (live && credentialState(s, live) === 'ACTIVE') return { ok: true, state: s, note: 'The code is already on display' }
+  if (live && credentialState(s, live) === 'ACTIVE' && sameItems(live.items, sel.items)) return { ok: true, state: s, note: 'The code is already on display' }
   const issue = (s.issues[`${o.id}|${a.stage}`] ?? 0) + 1
   const token = credentialToken(o.id, a.stage, issue)
-  const cred: SimCredential = { token, orderId: o.id, stage: a.stage, issue, presenterId: a.actor.id, issuedAt: s.now, expiresAt: s.now + CRED_TTL_MIN, used: false }
-  return { ok: true, state: { ...s, credentials: { ...s.credentials, [token]: cred }, issues: { ...s.issues, [`${o.id}|${a.stage}`]: issue } }, note: `${STAGE_LABEL[a.stage]} code displayed (valid ${CRED_TTL_MIN} simulated minutes, single use)` }
+  const cred: SimCredential = { token, orderId: o.id, stage: a.stage, issue, presenterId: a.actor.id, issuedAt: s.now, expiresAt: s.now + CRED_TTL_MIN, used: false, items: sel.items }
+  const total = countItems(custody(s, o, a.stage).map(r => ({ lineId: r.line.id, quantity: r.remaining }))), n = countItems(sel.items)
+  return { ok: true, state: { ...s, credentials: { ...s.credentials, [token]: cred }, issues: { ...s.issues, [`${o.id}|${a.stage}`]: issue } }, note: `${STAGE_LABEL[a.stage]} code displayed for ${n === total ? `all ${n}` : `${n} of ${total}`} remaining item${total === 1 ? '' : 's'} (valid ${CRED_TTL_MIN} simulated minutes, single use)` }
 }
 
 const normalise = (t: string) => t.trim().toUpperCase().replace(/\s+/g, '')
@@ -443,11 +545,18 @@ function scan(s: SimState, o: SimOrder, a: Extract<Action, { type: 'SCAN' }>): R
   if (s.now >= found.expiresAt) return fail('EXPIRED', 'This code has expired (simulated time). Ask the presenting party to display a new one.')
   if (cred && cred.token !== found.token) return fail('SUPERSEDED', 'A newer code has been displayed; this one no longer works')
   if (!exp || exp.stage !== a.stage) return fail('NO_HANDOFF_OPEN', `No ${STAGE_LABEL[a.stage].toLowerCase()} handoff is open for this Order (${STATUS_LABEL[o.status].toLowerCase()})`)
-  // 3. Success: single use, record the evidence, then the transition. Pickup moves custody only; only the final handoff completes the Order.
+  // HANDOFF-LINES-01: the selection bound to the code must still fit what this stage can hand over (no duplicate, excess or un-received quantity).
+  const sel = checkItems(s, o, a.stage, found.items)
+  if (!sel.ok) return fail(sel.code, `${sel.reason}. Ask the presenting party to display a new code.`)
+  // 3. Success: single use, record the evidence with the exact lines and quantities, then the transition only once the whole stage is verified.
+  // Pickup moves custody only; only the final handoff of every item completes the Order.
   let n: SimState = { ...s, credentials: { ...s.credentials, [token]: { ...found, used: true } } }
-  const hid = `${o.id}-H-${a.stage}`
-  const h: SimHandoff = { id: hid, orderId: o.id, stage: a.stage, presenterId: exp.presenter.id, scannerId: exp.scanner.id, method: a.stage === 'RETURN' ? 'SIMULATED_RETURN_EVIDENCE' : 'QR', verifiedAt: isoAt(s.now), result: 'ACCEPTED_SIMULATED', credential: CREDENTIAL_LABEL }
+  const before = (n.handoffs[o.id] ?? []).filter(h => h.stage === a.stage).length
+  const hid = `${o.id}-H-${a.stage}${before ? `-${before + 1}` : ''}`
+  const h: SimHandoff = { id: hid, orderId: o.id, stage: a.stage, presenterId: exp.presenter.id, scannerId: exp.scanner.id, method: a.stage === 'RETURN' ? 'SIMULATED_RETURN_EVIDENCE' : 'QR', verifiedAt: isoAt(s.now), result: 'ACCEPTED_SIMULATED', credential: CREDENTIAL_LABEL, items: sel.items }
   n = { ...n, handoffs: { ...n.handoffs, [o.id]: [...(n.handoffs[o.id] ?? []), h] } }
+  const left = countItems(custody(n, o, a.stage).map(r => ({ lineId: r.line.id, quantity: r.remaining })))
+  if (left > 0) return { ok: true, state: n, note: `${STAGE_LABEL[a.stage]} verified for ${countItems(sel.items)} item${countItems(sel.items) === 1 ? '' : 's'}. ${left} item${left === 1 ? '' : 's'} remain${left === 1 ? 's' : ''}: the ${STAGE_LABEL[a.stage].toLowerCase()} stays open and the Order is not complete.` }
   if (a.stage === 'PICKUP') return { ok: true, state: move(n, o.id, 'PICKUP_VERIFIED'), note: 'Pickup verified: custody passed to the Courier. The Order is not complete.' }
   if (a.stage === 'RETURN') return { ok: true, state: freeCourier(move(n, o.id, 'RETURNED_TO_SELLER'), o.assignedCourier, o.id), note: 'Return verified: the goods are back with the Seller' }
   n = move(n, o.id, 'FINAL_DELIVERY_VERIFIED', { finalHandoffId: hid, })

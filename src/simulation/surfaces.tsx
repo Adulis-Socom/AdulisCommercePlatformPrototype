@@ -80,7 +80,7 @@ function SellerOrdersBody({ sellerId }: { sellerId: string }) {
 }
 
 /** Companion > Orders tab (simulation). `open` is lifted so an Alert can open an Order here. */
-export function CompanionOrders({ sellerId, open, setOpen }: { sellerId: string; open: string | null; setOpen: (id: string | null) => void }) {
+export function CompanionOrders({ sellerId, open, setOpen, member }: { sellerId: string; open: string | null; setOpen: (id: string | null) => void; /** COMP-OPS-01: the acting team member (Offer to all checks seller.orders:courier_request). */ member?: string }) {
   const { sim } = useSim()
   const [filter, setFilter] = useState('ACTIVE')
   const actor: Party = { role: 'SELLER', id: sellerId }
@@ -88,7 +88,7 @@ export function CompanionOrders({ sellerId, open, setOpen }: { sellerId: string;
   return (
     <div data-sim-surface="companion-orders">
       <SimBar />
-      {open && sim.orders[open] ? <OrderDetail orderId={open} actor={actor} onBack={() => setOpen(null)} /> : (
+      {open && sim.orders[open] ? <OrderDetail orderId={open} actor={actor} member={member} onBack={() => setOpen(null)} /> : (
         <>
           <div className="flex gap-2 overflow-x-auto border-b border-border p-3">
             {FILTERS.slice(0, 2).map(([v, l]) => <button key={v} type="button" aria-pressed={filter === v} onClick={() => setFilter(v)} className={`min-h-9 flex-shrink-0 rounded-full px-3 text-xs font-semibold ${filter === v ? 'bg-brand text-on-brand' : 'bg-surface-raised text-text-secondary'}`}>{l} {pick(all, v).length}</button>)}

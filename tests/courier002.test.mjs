@@ -113,7 +113,9 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 
     t.ck('Samuel sees the offer', (await page.locator('[data-offer="SIM-O-0141-OFF2"]').count()) === 1)
     await page.locator('[data-offer="SIM-O-0141-OFF2"]').getByRole('button', { name: 'Accept offer' }).click(); await d.settle(300)
     t.ck('Samuel accepts it as the alternative to the busy Daniel: Courier assigned', (await d.lastResult()).kind === 'ok')
-    await d.courier('CR-01', 'Offers'); await page.locator('[data-offer="SIM-O-0141-OFF1"]').count().then(n => t.eq('Daniel\'s offer for SIM-O-0141 is no longer pending (the first acceptance wins)', n, 0))
+    // S8 (COMP-OPS-01): the closed offer stays visible under "Closed offers" as "Assigned elsewhere" (no Accept), so only a pending entry must be gone.
+    await d.courier('CR-01', 'Offers'); await page.locator('[data-offer="SIM-O-0141-OFF1"]:not([data-offer-status])').count().then(n => t.eq('Daniel\'s offer for SIM-O-0141 is no longer pending (the first acceptance wins)', n, 0))
+    t.ck('it is listed as closed: assigned elsewhere, without an Accept button', /Assigned elsewhere/.test(await page.locator('[data-offer="SIM-O-0141-OFF1"][data-offer-status="EXPIRED"]').innerText()) && (await page.locator('[data-offer="SIM-O-0141-OFF1"] button').count()) === 0)
     await d.courier('CR-02', 'Active'); t.ck('Samuel\'s Active tab lists SIM-O-0141 as Courier assigned', (await page.locator('[data-order-row="SIM-O-0141"]').count()) === 1 && /Courier assigned/.test(await d.row('SIM-O-0141').innerText()))
     await noOverflow('Samuel Active')
 

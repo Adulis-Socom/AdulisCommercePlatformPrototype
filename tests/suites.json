@@ -10,6 +10,7 @@
   "stab-s5.test.mjs": { "runs": 2, "dataset": "marketplace" },
   "review-ux02.test.mjs": { "runs": 2, "dataset": "marketplace" },
   "stab-s7.test.mjs": { "runs": 2, "dataset": "marketplace" },
+  "stab-s8.test.mjs": { "runs": 2, "dataset": "marketplace" },
   "prom001.test.mjs": { "runs": 3, "dataset": "marketplace" },
   "prom002.test.mjs": { "runs": 3, "dataset": "marketplace" },
   "cre-discovery01.test.mjs": { "runs": 3, "dataset": "marketplace" },

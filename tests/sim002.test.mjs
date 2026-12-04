@@ -119,7 +119,8 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 
     await d.courier('CR-01', 'Offers')
     await page.locator(`[data-offer="${cd}-OFF1"]`).getByRole('button', { name: 'Accept offer' }).click(); await d.settle(300)
     await d.courier('CR-02', 'Offers')
-    t.ck('first acceptance wins: the other Courier\'s offer for this Order is gone', (await page.locator(`[data-offer="${cd}-OFF2"]`).count()) === 0)
+    // S8 (COMP-OPS-01): the closed sibling offer is now listed under "Closed offers" as "Assigned elsewhere" (no Accept), instead of vanishing.
+    t.ck('first acceptance wins: the other Courier\'s offer for this Order is no longer open (listed as assigned elsewhere)', (await page.locator(`[data-offer="${cd}-OFF2"]:not([data-offer-status])`).count()) === 0 && (await page.locator(`[data-offer="${cd}-OFF2"] button`).count()) === 0 && /Assigned elsewhere/.test(await page.locator(`[data-offer="${cd}-OFF2"][data-offer-status="EXPIRED"]`).innerText()))
     await inConsole('DS-04', cd)
     t.ck('the Console shows Courier assigned and CR-01 (Daniel) as the assigned Courier; the other offer is EXPIRED', (await d.status()) === 'COURIER_ASSIGNED' && /Daniel\s+CR-01/.test(await d.detailText()) && (await page.locator('[data-offer-status="EXPIRED"]').count()) === 1)
     await page.getByRole('button', { name: 'Display pickup code' }).click(); await d.settle(300)

@@ -33,7 +33,8 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 
 
     await toBuyer()
     t.ck('the app boots on the marketplace dataset', !page.url().includes('dataset=legacy'))
-    t.eq('the toolbar selector offers Guest and all eleven Buyer accounts', await toolbar().locator('option').count(), 12)
+    // BUG-S8-01: since S1 the selector also lists the Creator fixture Accounts in their own optgroup; Guest + the eleven Buyers are its direct options.
+    t.eq('the toolbar selector offers Guest and all eleven Buyer accounts', await toolbar().locator(':scope > option').count(), 12)
 
     // ---- 1. Eleven accounts: distinct identity, follows, Collections, Cart ----
     await as('BY-01')
