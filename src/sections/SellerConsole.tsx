@@ -42,7 +42,7 @@ import { SimulationGate, usePrototypeMode } from '../prototype-mode'
 import { chargeText, effectiveCoverage, sellerMethods } from '../fulfilment'
 import { isLegacy } from '../marketplace/registry'
 import { SellerClaims, SellerOrders, useSellerActions } from '../simulation/surfaces'
-import { WORLD, useCourierDelivery, useSimOrNull } from '../simulation/store'
+import { WORLD, useSimOrNull } from '../simulation/store'
 import { sellerBrief, type SellerBrief } from '../simulation/brief'
 import { STATUS_LABEL as SIM_STATUS, type SimOrder } from '../simulation/orders'
 import { isoAt } from '../simulation/clock'
@@ -187,7 +187,6 @@ export default function SellerConsole({ demoTarget }: { demoTarget?: string }) {
   const drawer = useDrawer()
   useWorkspace() // ASSET-IMPORT-03: the top bar shows the Seller's effective logo, so a Store setup edit re-renders it
   const { simulation } = usePrototypeMode() // FE-001: Orders and Claims belong to the internal simulation
-  const courierDelivery = useCourierDelivery(sellerId) // COURIER-FIX-01: Courier navigation follows the Seller's effective Courier Delivery (null on legacy)
   const creators = useCreators() // PROM-002: null on the legacy dataset, which keeps its baseline navigation
 
   const navigate = (key: NavKey) => {
@@ -195,6 +194,8 @@ export default function SellerConsole({ demoTarget }: { demoTarget?: string }) {
     setSelectedOrder(null)
     drawer.close()
   }
+  // COURIER-GATE-01: the blocked Couriers page sends a permitted member straight to the fulfilment settings in Store setup.
+  const openFulfilment = () => { navigate('setup'); setTimeout(() => { const el = document.getElementById('setup-fulfilment'); el?.scrollIntoView({ block: 'start' }); el?.focus({ preventScroll: true }) }, 50) }
   // Switching Seller keeps the section and drops everything chosen for the previous Seller.
   const switchSeller = (id: SellerId) => {
     setSelectedSeller(id)
@@ -225,7 +226,7 @@ export default function SellerConsole({ demoTarget }: { demoTarget?: string }) {
         <nav className="flex flex-1 flex-col overflow-y-auto py-2">
           {PRIMARY_NAV.map(item => <SidebarItem key={item.key} label={item.label} labelHidden={!sidebarOpen && !drawer.open} icon={item.icon} active={activeNav === item.key} onClick={() => navigate(item.key)} badge={badges[item.key]} />)}
           <SidebarSeparator />
-          {SECONDARY_NAV.filter(item => (item.key !== 'couriers' || !courierDelivery || courierDelivery.verdict.eligible) && (item.key !== 'partnerships' || creators)).map(item => <SidebarItem key={item.key} label={item.label} labelHidden={!sidebarOpen && !drawer.open} icon={item.icon} active={activeNav === item.key} onClick={() => navigate(item.key)} badge={item.key === 'partnerships' ? badges.partnerships : undefined} />)}
+          {SECONDARY_NAV.filter(item => item.key !== 'partnerships' || creators) /* COURIER-GATE-01: Couriers is always listed; its page explains when Courier Delivery is off */.map(item => <SidebarItem key={item.key} label={item.label} labelHidden={!sidebarOpen && !drawer.open} icon={item.icon} active={activeNav === item.key} onClick={() => navigate(item.key)} badge={item.key === 'partnerships' ? badges.partnerships : undefined} />)}
         </nav>
       </aside>
       {drawer.open && <div className="console-drawer-backdrop" aria-hidden="true" onClick={drawer.close} />}
@@ -247,7 +248,7 @@ export default function SellerConsole({ demoTarget }: { demoTarget?: string }) {
           {activeNav === 'reviews' && (isLegacy ? <ReviewsPanel sellerId={sellerId} at={at} /> : <SellerReviews sellerId={sellerId} />)}
           {activeNav === 'trust' && <TrustPanel sellerId={sellerId} at={at} />}
           {activeNav === 'store' && <StorePanel sellerId={sellerId} at={at} onOpenCouriers={() => navigate('couriers')} />}
-          {activeNav === 'couriers' && (isLegacy ? <CouriersPanel sellerId={sellerId} at={at} advanceTo={advanceTo} changes={courierChanges} onChange={changeCourier} /> : <SellerCouriers sellerId={sellerId} onOpenSetup={() => navigate('setup')} />)}
+          {activeNav === 'couriers' && (isLegacy ? <CouriersPanel sellerId={sellerId} at={at} advanceTo={advanceTo} changes={courierChanges} onChange={changeCourier} /> : <SellerCouriers sellerId={sellerId} onOpenSetup={openFulfilment} />)}
           {activeNav === 'automation' && <AutomationPanel sellerId={sellerId} at={at} />}
           {activeNav === 'settings' && <SettingsPanel sellerId={sellerId} at={at} onNavigate={navigate} team={teamWith(sellerId, teamChanges)} onTeamChange={(staff, change) => setTeamChanges(changes => ({ ...changes, [staff]: { ...changes[staff], ...change } }))} />}
         </div>

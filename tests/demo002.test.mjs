@@ -50,12 +50,12 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 
     await op('REJECT', row('CR-01')).click(); await d.settle(300)
     t.ck('rejecting moves Daniel to the closed group as REJECTED and says so', (await row('CR-01', 'REJECTED').count()) === 1 && /application rejected/.test(await result()), await result())
     await d.courier('CR-01', 'Pools')
-    t.eq('the Courier app shows DS-14 in Daniel\'s closed group at once', await page.locator('[data-pool-row="DS-14"][data-pool-group="closed"][data-pool-status="REJECTED"]').count(), 1)
+    t.eq('the Courier app shows DS-14 in Daniel\'s closed group at once', await page.locator('[data-pool-row="DS-14"][data-pool-group="history"][data-pool-status="REJECTED"]').count(), 1)
     await sc('DS-14'); await scNav('Couriers')
     t.ck('a rejected Courier is listed among those who can be invited again', (await page.locator('[data-candidate="CR-01"]').innerText()).includes('Rejected'))
     await op('INVITE', page.locator('[data-candidate="CR-01"]')).click(); await d.settle(300)
     t.ck('inviting him again makes the relationship INVITED', (await row('CR-01', 'INVITED').count()) === 1)
-    await d.courier('CR-01', 'Pools'); await page.locator('[data-pool-row="DS-14"][data-pool-group="invited"]').getByRole('button', { name: 'Accept invitation' }).click(); await d.settle(300)
+    await d.courier('CR-01', 'Pools'); await d.confirmOp(page.locator('[data-pool-row="DS-14"][data-pool-group="invited"]'), 'Accept invitation') // COURIER-UX-02 (S7): confirmation step
     t.eq('Daniel accepts in his app: DS-14 is in his approved group', await page.locator('[data-pool-row="DS-14"][data-pool-group="approved"]').count(), 1)
     await sc('DS-14'); await scNav('Couriers')
     t.eq('DS-14\'s Console lists Daniel as Approved', await row('CR-01', 'APPROVED').count(), 1)
@@ -64,7 +64,7 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 
 
     // 1b. A Courier applies; the Seller approves; eligibility follows in both surfaces (simulation shows it).
     await d.setCourier('DS-16', true)
-    await d.courier('CR-01', 'Pools'); await page.getByRole('button', { name: /^Apply to/ }).first().click(); await d.settle(300)
+    await d.courier('CR-01', 'Pools'); await d.confirmOp(page, /^Apply to/) // COURIER-UX-02 (S7): confirmation step
     const target = (await page.locator('[data-pool-row][data-pool-group="applied"]').evaluateAll(l => l.map(x => x.getAttribute('data-pool-row')))).find(id => id !== 'DS-14')
     t.eq('Daniel applies to the one Seller that declared an opportunity (DS-16)', target, 'DS-16')
     await d.setMode(true)
@@ -84,7 +84,7 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 
     await op('INVITE', page.locator('[data-candidate="CR-04"]')).click(); await d.settle(250); t.ck('inviting a Courier who does not cover the Seller\'s city is refused', /covers Bahir Dar/.test(await result()), await result())
     await op('INVITE', page.locator('[data-candidate="CR-02"]')).click(); await d.settle(300)
     t.ck('inviting Samuel makes him INVITED, still not eligible', (await row('CR-02', 'INVITED').count()) === 1 && (await row('CR-02').locator('[data-can-receive]').count()) === 0)
-    await d.courier('CR-02', 'Pools'); await page.locator(`[data-pool-row="${PAIR}"][data-pool-group="invited"]`).getByRole('button', { name: 'Accept invitation' }).click(); await d.settle(300)
+    await d.courier('CR-02', 'Pools'); await d.confirmOp(page.locator(`[data-pool-row="${PAIR}"][data-pool-group="invited"]`), 'Accept invitation') // COURIER-UX-02 (S7): confirmation step
     await sc(PAIR); await scNav('Couriers')
     t.eq('after he accepts he is APPROVED and can receive offers now', `${await row('CR-02', 'APPROVED').count()},${await row('CR-02').locator('[data-can-receive]').getAttribute('data-can-receive')}`, '1,true')
     await op('SUSPEND', row('CR-02')).click(); await d.settle(300)
@@ -107,10 +107,10 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 
     await actAs(owner(PAIR)); await op('INVITE', page.locator('[data-candidate="CR-02"]')).click(); await d.settle(250)
     t.ck('back as the Owner, the same action succeeds', (await row('CR-02', 'INVITED').count()) === 1)
     for (const id of ['DS-11', 'DS-23']) {
-      // COURIER-FIX-01: a Draft or Suspended Seller is never eligible for Courier services: no Couriers navigation item, and a direct Invite is refused as read-only.
+      // COURIER-FIX-01: a Draft or Suspended Seller is never eligible for Courier services; COURIER-GATE-01 (S7, intentional): the Couriers item stays listed, and a direct Invite is refused as read-only.
       await sc(id)
       if (phone) { await page.getByRole('button', { name: 'Open Seller Console navigation' }).click(); await d.settle(250) }
-      t.eq(`${id} (${cat.sellers.find(s => s.seller_id === id).lifecycle}) has no Couriers navigation item`, await page.locator('.seller-console-sidebar').getByRole('button', { name: /^Couriers/ }).count(), 0)
+      t.eq(`${id} (${cat.sellers.find(s => s.seller_id === id).lifecycle}) keeps its Couriers navigation item (COURIER-GATE-01)`, await page.locator('.seller-console-sidebar').getByRole('button', { name: /^Couriers/ }).count(), 1)
       if (phone) { await page.getByRole('button', { name: 'Close Seller Console navigation' }).click(); await d.settle(250) }
       const refused = await d.simAct({ type: 'SELLER_COURIER', actor: { role: 'SELLER', id }, member: owner(id), courierId: 'CR-02', op: 'INVITE' })
       t.ck(`${id}: a direct Invite is refused because the Seller is ${cat.sellers.find(s => s.seller_id === id).lifecycle.toLowerCase()} (read-only)`, refused.ok === false && new RegExp(`${cat.sellers.find(s => s.seller_id === id).lifecycle.toLowerCase()}, so it is read-only`).test(refused.reason), refused)

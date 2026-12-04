@@ -60,21 +60,22 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 
       await openConsole(id)
       const names = await navNames()
       const shown = names.some(n => /^Couriers/.test(n))
-      t.ck(`${id} (${label}): the Couriers navigation item is ${settings[id] ? 'shown' : 'absent'}`, shown === !!settings[id], names)
+      // COURIER-GATE-01 (S7, intentional): the item is always listed; its page is blocked while Courier Delivery is off
+      t.ck(`${id} (${label}): the Couriers navigation item is shown (COURIER-GATE-01, Courier Delivery ${settings[id] ? 'on' : 'off'})`, shown, names)
     }
     await openConsole('DS-23')
-    t.ck('DS-23 (suspended, Collection only): no Couriers navigation item', !(await navNames()).some(n => /^Couriers/.test(n)))
+    t.ck('DS-23 (suspended, Collection only): the Couriers navigation item is still listed (COURIER-GATE-01)', (await navNames()).some(n => /^Couriers/.test(n)))
     // direct access (Settings > Courier relationships > Open Couriers) shows the gate, never the working page
     await openConsole('DS-09'); await goNav('Settings')
     await page.getByRole('navigation', { name: 'Settings sections' }).getByRole('button', { name: /^Courier relationships/ }).click(); await settle(300); await page.getByRole('button', { name: 'Open Couriers' }).click(); await settle(450)
-    t.ck('DS-09 direct access to Couriers shows "Courier services are not available" with the reason, and no approve / invite / reinstate control', (await page.locator('[data-courier-off="COURIER_DELIVERY_OFF"]').count()) === 1 && /does not offer Courier Delivery now/.test(await page.locator('[data-courier-off]').innerText()) && (await page.locator('[data-courier-op]').count()) === 0 && (await page.locator('[data-invite-candidates]').count()) === 0)
+    t.ck('DS-09 direct access to Couriers shows the blocked page ("Enable Courier Delivery in fulfilment settings ...", COURIER-GATE-01), and no approve / invite / reinstate control', (await page.locator('[data-courier-off="COURIER_DELIVERY_OFF"]').count()) === 1 && /Enable Courier Delivery in fulfilment settings to use Courier pools and services\./.test(await page.locator('[data-courier-off]').innerText()) && (await page.locator('[data-courier-op]').count()) === 0 && (await page.locator('[data-invite-candidates]').count()) === 0)
     await page.screenshot({ path: `${OUT}/direct-access-gate-${w}.png` })
 
     // ======================= 2. Courier pools: the corrected fixtures =======================
     await d.courier('CR-01', 'Pools')
-    t.ck('Courier pools: DS-16 (declared an opportunity, no Courier Delivery) is a Seller not accepting Couriers, with the reason, and offers no Apply control', (await page.locator('[data-pool-row="DS-16"][data-pool-group="SELLER_INELIGIBLE"]').count()) === 1 && (await page.locator('[data-pool-row="DS-16"][data-pool-group="eligible"]').count()) === 0 && await page.getByRole('button', { name: /^Apply to/ }).count() === 0)
+    // COURIER-UX-02 (S7, intentional): no "Not available to you" list, so DS-16 is not listed at all rather than listed with a reason
+    t.ck('Courier pools: DS-16 (declared an opportunity, no Courier Delivery) is not offered as an opportunity and offers no Apply control', (await page.locator('[data-pool-row="DS-16"]').count()) === 0 && await page.getByRole('button', { name: /^Apply to/ }).count() === 0)
     await page.locator('details').evaluateAll(l => l.forEach(x => (x.open = true))); await settle(150)
-    t.ck('the reason names the Seller and Courier Delivery', /does not offer Courier Delivery/.test(await page.locator('[data-pool-row="DS-16"][data-pool-group="SELLER_INELIGIBLE"]').innerText()))
     t.ck('the historical relationships on Sellers without Courier Delivery are kept: DS-05 removed, DS-10 rejected, DS-19 suspended, DS-14 application', await page.locator('[data-pool-row="DS-05"][data-pool-status="REMOVED"]').count() === 1 && await page.locator('[data-pool-row="DS-10"][data-pool-status="REJECTED"]').count() === 1 && await page.locator('[data-pool-row="DS-19"][data-pool-status="SUSPENDED"]').count() === 1 && await page.locator('[data-pool-row="DS-14"][data-pool-status="APPLIED"]').count() === 1)
     t.ck('the DS-14 application is on hold: its Seller does not offer Courier Delivery (the Courier may still withdraw it)', /On hold/.test(await page.locator('[data-pool-row="DS-14"]').innerText()) && await page.locator('[data-pool-row="DS-14"]').getByRole('button', { name: 'Withdraw application' }).count() === 1)
 
@@ -102,7 +103,7 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 
     await courierBox().uncheck(); await settle(150)
     const note = await saveSetup()
     t.ck('saving says how many pending offers were withdrawn and that assigned deliveries continue', /1 pending offer withdrawn/.test(note) && /continue/.test(note), note)
-    t.ck('the Couriers navigation item is gone for DS-04 straight away', !(await navNames()).some(n => /^Couriers/.test(n)))
+    t.ck('the Couriers navigation item stays for DS-04 (COURIER-GATE-01); its page is now blocked', (await navNames()).some(n => /^Couriers/.test(n)))
     t.ck('the shared rule agrees: a direct Offer for SIM-O-0139 is refused (COURIER_DELIVERY_OFF)', code(await d.simAct({ type: 'OFFER', actor: S('DS-04'), orderId: 'SIM-O-0139', courierId: 'CR-02' })) === 'COURIER_DELIVERY_OFF')
     const after = await pending('CR-02')
     t.ck('Samuel\'s pending offer is withdrawn: not pending, listed under Withdrawn offers with the reason, and it cannot be accepted', !after.includes(OFFER_ID) && (await page.locator(`[data-offers-withdrawn] [data-offer="${OFFER_ID}"]`).count()) === 1 && /turned off Courier Delivery/.test(await page.locator(`[data-offer="${OFFER_ID}"] [data-offer-reason]`).innerText()) && code(await d.simAct({ type: 'ACCEPT_OFFER', actor: C('CR-02'), offerId: OFFER_ID })) === 'OFFER_CLOSED')
@@ -123,7 +124,7 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 
     await courierBox().check(); await settle(150)
     const note2 = await saveSetup()
     t.ck('saving says no Courier was approved or reinstated and no withdrawn offer returned', /No Courier was approved or reinstated/.test(note2) && /no withdrawn offer returned/.test(note2), note2)
-    t.ck('the Couriers navigation item is back', (await navNames()).some(n => /^Couriers/.test(n)), { names: await navNames(), note: note2 })
+    t.ck('the Couriers navigation item is still there', (await navNames()).some(n => /^Couriers/.test(n)), { names: await navNames(), note: note2 })
     const back = await pending('CR-02')
     t.ck('the withdrawn offer stays withdrawn (not pending, cannot be accepted)', !back.includes(OFFER_ID) && code(await d.simAct({ type: 'ACCEPT_OFFER', actor: C('CR-02'), offerId: OFFER_ID })) === 'OFFER_CLOSED')
     await d.consoleOrders('DS-04'); await d.openOrder('SIM-O-0139')
@@ -137,7 +138,7 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 
     await d.setCourier('DS-14', false); await d.setCourier('DS-14', true)
     t.ck('DS-04 suspends Samuel; off and on again leaves both Couriers where they were', ok(await d.simAct({ type: 'SELLER_COURIER', actor: S('DS-04'), member: ownerOf('DS-04'), courierId: 'CR-02', op: 'SUSPEND' })) && ok(await d.setCourier('DS-04', false)) && ok(await d.setCourier('DS-04', true)))
     await d.courier('CR-01', 'Pools')
-    t.ck('Daniel\'s DS-14 relationship is still REJECTED after off/on (listed with the closed ones, no Accept, no Apply)', await page.locator('[data-pool-row="DS-14"][data-pool-status="REJECTED"][data-pool-group="closed"]').count() === 1 && await page.getByRole('button', { name: `Apply to ${sellerName('DS-14')}` }).count() === 0)
+    t.ck('Daniel\'s DS-14 relationship is still REJECTED after off/on (listed with the closed ones, no Accept, no Apply)', await page.locator('[data-pool-row="DS-14"][data-pool-status="REJECTED"][data-pool-group="history"]').count() === 1 && await page.getByRole('button', { name: `Apply to ${sellerName('DS-14')}` }).count() === 0)
     await d.courier('CR-02', 'Pools')
     t.ck('Samuel\'s DS-04 relationship is still SUSPENDED after off/on and he cannot receive offers', await page.locator('[data-pool-row="DS-04"][data-pool-status="SUSPENDED"]').count() === 1 && code(await d.simAct({ type: 'OFFER', actor: S('DS-04'), orderId: 'SIM-O-0139', courierId: 'CR-02' })) === 'RELATIONSHIP_SUSPENDED')
     await d.consoleOrders('DS-14'); await goNav('Couriers')

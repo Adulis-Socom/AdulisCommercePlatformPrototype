@@ -40,8 +40,12 @@ export function drivers(page, t, viewport) {
   const courier = async (id, tab) => {
     await t.section('07 Mobile — Courier'); await settle(400)
     if (id) { await page.locator('#courier-account').selectOption(id); await settle(300) }
-    if (tab) { await page.locator('[data-surface="marketplace-courier"] nav').getByRole('button', { name: new RegExp('^' + tab) }).click(); await settle(400) }
+    // COURIER-UX-03: Feedback is no longer a bottom tab: Account > Settings (three-dot) > Feedback from Sellers.
+    if (tab === 'Feedback') { await page.locator('[data-surface="marketplace-courier"] nav').getByRole('button', { name: /^Account/ }).click(); await settle(300); await page.locator('[data-courier-settings-button]').click(); await settle(250); await page.locator('[data-settings-item="feedback"]').click(); await settle(400) }
+    else if (tab) { await page.locator('[data-surface="marketplace-courier"] nav').getByRole('button', { name: new RegExp('^' + tab) }).click(); await settle(400) }
   }
+  // COURIER-UX-02: Apply, Withdraw and Accept invitation ask for confirmation first.
+  const confirmOp = async (scope, name) => { await scope.getByRole('button', { name, exact: typeof name === 'string' }).first().click(); await settle(200); await scope.locator('[data-confirm-yes]').first().click(); await settle(300) }
   const row = id => page.locator(`[data-order-row="${id}"]`).first()
   const openOrder = async id => { await row(id).click(); await settle(400); }
   const detailText = () => page.locator('[data-order-detail]').first().innerText()
@@ -79,5 +83,5 @@ export function drivers(page, t, viewport) {
   // The Courier app's Pools and Feedback tabs: list rows by data-pool-group, and the count in each section heading.
   const pools = group => page.locator(`[data-pool-row][data-pool-group="${group}"]`)
   const noOverflow = async label => ({ label, ok: await page.evaluate(() => { const m = document.querySelector('main.app-main'); return m.scrollWidth <= m.clientWidth + 1 }) })
-  return { simAct, setCourier, phone, main, settle, finishDelivery0138, pools, noOverflow, click, setMode, consoleOrders, companion, buyerOrders, courier, row, openOrder, detailText, status, token, lastResult, act, scan, advance, simState, wsState, newOrder }
+  return { confirmOp, simAct, setCourier, phone, main, settle, finishDelivery0138, pools, noOverflow, click, setMode, consoleOrders, companion, buyerOrders, courier, row, openOrder, detailText, status, token, lastResult, act, scan, advance, simState, wsState, newOrder }
 }

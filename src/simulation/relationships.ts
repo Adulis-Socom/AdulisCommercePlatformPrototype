@@ -147,6 +147,67 @@ export function sellerCourierAction(w: World, s: SimState, a: SellerAction): Res
   return status === 'APPROVED' || status === 'SUSPENDED' ? go('REMOVED', `${who} removed from ${seller.name}'s Couriers`) : fail('NOT_IN_POOL', 'Only an approved or suspended Courier can be removed')
 }
 
+// ---------- COURIER-UX-02 (FR-041): what the Courier's Pools page shows, application records, the Courier's own operations ----------
+const CLOSED: readonly PoolStatus[] = ['SUSPENDED', 'REMOVED', 'REJECTED']
+/**
+ * The Pools page: relationships by status, eligible opportunities, and history. Pairs with no status, no opportunity and no history (outside coverage,
+ * verification, a Seller that is not active or has no Courier Delivery, no declared opportunity) are NOT listed: there is no "Not available to you" list.
+ * A pair whose status was cleared (a withdrawn application) stays under history while it has relationship events, so application history is never lost.
+ */
+export function poolSections(w: World, s: SimState, courierId: string) {
+  const rows = poolsOf(w, s, courierId).rows
+  const by = (st: PoolStatus) => rows.filter(r => r.status === st)
+  return {
+    approved: by('APPROVED'), invited: by('INVITED'), applied: by('APPLIED'),
+    eligible: rows.filter(r => r.group === 'ELIGIBLE'),
+    history: rows.filter(r => (r.status ? CLOSED.includes(r.status) : r.group !== 'ELIGIBLE' && historyOf(w, s, courierId, r.sellerId).length > 0)),
+  }
+}
+
+export type ApplicationState = 'PENDING' | 'APPROVED' | 'REJECTED' | 'WITHDRAWN' | 'CLOSED'
+export const APPLICATION_STATE_LABEL: Record<ApplicationState, string> = { PENDING: 'Pending', APPROVED: 'Approved', REJECTED: 'Rejected', WITHDRAWN: 'Withdrawn', CLOSED: 'Closed' }
+export interface ApplicationRecord { id: string; sellerId: string; state: ApplicationState; submittedAt: string; decidedAt: string | null; reason: string; session: boolean }
+/**
+ * Every application a Courier made to a Seller, oldest first, read from the relationship history (seed events plus this session's): each APPLIED event opens one,
+ * the next event decides it. The id is the relationship id plus the event position, so it is stable across reloads (the log replays to the same events).
+ * Pure reading: nothing here changes a status.
+ */
+export function applicationsOf(w: World, s: SimState, courierId: string, sellerId: string): ApplicationRecord[] {
+  const relId = w.relationships[key(courierId, sellerId)]?.id
+  if (!relId) return []
+  const events = s.relEvents[relId] ?? [], name = w.sellers[sellerId]?.name ?? sellerId
+  return events.flatMap((e, i) => {
+    if (e.status !== 'APPLIED') return []
+    const next = events[i + 1]
+    const state: ApplicationState = !next ? 'PENDING' : next.status === 'APPROVED' || next.status === 'REJECTED' || next.status === 'WITHDRAWN' ? next.status : 'CLOSED'
+    return [{ id: `${relId}-A${i + 1}`, sellerId, state, submittedAt: e.at, decidedAt: next?.at ?? null, reason: next ? next.note : `Waiting for ${name} to decide`, session: !!e.session }]
+  })
+}
+
+export type CourierOp = 'APPLY' | 'WITHDRAW' | 'ACCEPT_INVITATION'
+/** The relationship operations the Courier may start now (the page offers exactly these, no dead control); the action layer checks them again when confirmed. */
+export function courierOps(w: World, s: SimState, courierId: string, sellerId: string): CourierOp[] {
+  const status = statusOf(s, courierId, sellerId)
+  if (status === 'APPLIED') return ['WITHDRAW']
+  if (status === 'INVITED') return courierDelivery(w.sellers[sellerId], s).eligible && w.couriers[courierId]?.verification === 'VERIFIED' ? ['ACCEPT_INVITATION'] : []
+  return canApply(w, s, courierId, sellerId) ? ['APPLY'] : []
+}
+
+// ---------- COURIER-GATE-01 (FR-040): the Seller Console Couriers page ----------
+/**
+ * Who sees what on Seller Console > Couriers. `view`: may this member read the page (seller.couriers:read). `open`: may Courier services be used now (the ONE
+ * courierDelivery() decision). `canEnable`: may this member turn Courier Delivery on (seller.store:fulfilment_update, Owner or Admin), so the blocked page offers
+ * the fulfilment-settings shortcut only to them. Reading the gate changes nothing.
+ */
+export function courierGate(w: World, s: SimState, sellerId: string, memberId: string) {
+  const seller = w.sellers[sellerId], member = w.members[memberId], verdict = courierDelivery(seller, s)
+  const ctx = { sellerId, lifecycle: (seller?.lifecycle ?? 'DRAFT') as Lifecycle, surface: 'CONSOLE' as const, mode: 'MVP' as const }
+  const as = member ? { id: member.id, sellerId: member.sellerId, roles: member.roles, status: member.status as never } : null
+  const view = as ? decide(as, 'seller.couriers:read', ctx) : { allowed: false as const, code: 'membership' as const, message: 'Choose a team member to act as.' }
+  const canEnable = as && verdict.code === 'COURIER_DELIVERY_OFF' ? decide(as, 'seller.store:fulfilment_update', ctx) : { allowed: false as const, code: 'transition' as const, message: verdict.code === 'SELLER_NOT_ACTIVE' ? verdict.reason : 'Courier Delivery is already on.' }
+  return { open: verdict.eligible, verdict, view, canEnable }
+}
+
 /** The Couriers a Seller does not currently work with (no status, rejected or removed), each with whether an invitation would be accepted and why not. */
 export function inviteCandidates(w: World, s: SimState, sellerId: string) {
   const seller = w.sellers[sellerId], off = courierDelivery(seller, s)
