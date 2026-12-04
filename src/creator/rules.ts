@@ -97,6 +97,8 @@ export interface World {
   member(memberId: string): SrcTeamMember | undefined
   /** 29F: the registered Seller with exactly this name (case-insensitive), so a known Seller is never promoted as an unregistered business (ADU-PROM-01 p.3). */
   sellerNamed?(name: string): string | undefined
+  /** STAB-005: strict media mode only: whether the image's file is actually available now (absent = the committed metadata decides). Read-time only. */
+  mediaReady?(assetId: string): boolean
 }
 /** The World of the supplied marketplace records. 29F passes effective records (live.ts) through the same interface. */
 export function worldFromMarketplace(cat: { sellers: SrcSeller[]; products: SrcProduct[]; scenes: SrcScene[] }, members: readonly SrcTeamMember[]): World {
@@ -122,6 +124,7 @@ export const replayWorld = (w: World): World => ({
   ...w,
   product: id => { const p = w.product(id); return p && { ...p, available: true, why: null } },
   scene: id => { const sc = w.scene(id); return sc && { ...sc, public: true } },
+  mediaReady: undefined, // STAB-005: a file missing today never rewrites history
 })
 
 // ---------- business target integrity (ADU-PROM-01 p.3, p.11) ----------
@@ -202,7 +205,7 @@ export function eligibilityReasons(w: World, x: PromotionInputs, rev: PromotionR
   const { promotion: p, creator } = x, out = new Set<PrivateReason>()
   if (creator.state !== 'APPROVED') out.add('CREATOR_INELIGIBLE')
   if (!w.marketActive(p.market)) out.add('MARKET_INACTIVE')
-  if (!rev.images.length || rev.images.some(i => i.status !== 'READY')) out.add('MEDIA_UNAVAILABLE')
+  if (!rev.images.length || rev.images.some(i => i.status !== 'READY' || (w.mediaReady && !w.mediaReady(i.asset_id)))) out.add('MEDIA_UNAVAILABLE')
   const r = rev.registered
   if (rev.target_kind === 'REGISTERED_SELLER' && r) {
     if (w.seller(r.seller_id)?.lifecycle !== 'ACTIVE') out.add('SELLER_INELIGIBLE')

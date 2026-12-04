@@ -147,12 +147,13 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 
     await back()
 
     // =============== the other usages of the shared cards and grids ===============
-    // Saved: the mosaic of each Collection and "Recently saved" (a ProductCard and a PostTile placed directly in the grid)
+    // Saved: the mosaic of each Collection and "Recently saved". SAVED-FIX-01 (intentional update): Recently saved is a strip of equal 4:5 tiles across every
+    // Collection, and the mosaic follows the item count (1 fills, 2 split, 3+ = 1 large + 2); the detailed contract is in tests/stab-s9.test.mjs.
     await savedTab()
-    const recent = await measure()
-    t.ck('Saved: "Recently saved" has a Product card and a Scene tile of equal width, 4:5', recent.grids.length === 1 && recent.grids[0].kind === 'recent' && recent.grids[0].cells.length === 2 && near(recent.grids[0].cells[0].w, recent.grids[0].cells[1].w) && recent.grids[0].cells.every(c => near(c.tileW / c.tileH, 0.8, 0.012) && near(c.tileW, c.w)), recent.grids[0].cells)
-    const mosaic = await frame().locator('button .grid.grid-cols-2.overflow-hidden').evaluateAll(els => els.map(e => { const r = e.getBoundingClientRect(); return { w: r.width, kids: [...e.children].map(c => c.getBoundingClientRect().width) } }))
-    t.ck('Saved: every Collection tile mosaic is intact (two equal columns, none collapsed)', mosaic.length === COLLECTIONS.length && mosaic.every(m => near(m.kids[0], m.kids[1] ?? m.kids[0], 3) && m.kids[0] > m.w / 2 - 6), mosaic)
+    const strip = await frame().locator('[data-recent-item]').evaluateAll(els => els.map(e => { const r = e.getBoundingClientRect(), i = e.querySelector('img,[role=img]').getBoundingClientRect(); return { w: r.width, tw: i.width, th: i.height } }))
+    t.ck('Saved: "Recently saved" tiles share one width at 4:5', strip.length >= 2 && strip.every(c => near(c.w, strip[0].w) && near(c.tw / c.th, 0.8, 0.012)), strip)
+    const mosaic = await frame().locator('[data-mosaic]').evaluateAll(els => els.map(e => { const r = e.getBoundingClientRect(); return { w: r.width, n: Number(e.getAttribute('data-mosaic-count')), kids: [...e.children].map(c => c.getBoundingClientRect().width) } }))
+    t.ck('Saved: every Collection tile mosaic is intact (equal columns for 2+, the full width for 1, none collapsed)', mosaic.length === COLLECTIONS.length && mosaic.every(m => (m.n <= 1 ? near(m.kids[0], m.w, 2) : near(m.kids[0], m.kids[1], 3) && m.kids[0] > m.w / 2 - 6)), mosaic)
     await page.screenshot({ path: `${OUT}/saved-list-${w}.png` })
     // a Seller profile (Buyer): its Products tab uses ProductCard in the grid directly, its Scenes tab SceneTile
     await frame().locator('nav').getByRole('button', { name: /You/ }).last().click(); await settle(400)

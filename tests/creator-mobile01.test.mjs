@@ -56,7 +56,7 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 
     t.ck('Home: pending Seller decision CRE-01-PR04 (waiting for its Seller)', await home().locator('[data-pending="CRE-01-PR04"]').count() === 1 && /Waiting for/.test(await home().locator('[data-pending="CRE-01-PR04"]').innerText()))
     t.ck('Home: upcoming scheduled publication CRE-01-PR03 with its Market-local start (founder 8 Dec 09:00 UTC, shifted by the one common delta)', /Starts 3 Dec 2026, 10:00 EAT/.test(await home().locator('[data-upcoming-item="CRE-01-PR03"]').innerText()))
     t.ck('Home: action-required issue for the Private CRE-01-PR05 (out of stock, CRE-QA-05)', /out of stock/.test(await home().locator('[data-issue="CRE-01-PR05"]').innerText()))
-    t.ck('Home: non-financial referral performance, labelled SYNTHETIC, counts are actions not people', await home().locator('[data-referral-summary] [data-metric]').count() === 6 && /SYNTHETIC DEMO BASELINE/.test(await home().locator('[data-synthetic]').innerText()) && /not unique people/.test(await home().locator('[data-synthetic]').innerText()))
+    t.ck('Home: non-financial referral performance, labelled SYNTHETIC, counts are actions not people', await home().locator('[data-referral-summary] [data-metric]').count() === 7 && /SYNTHETIC DEMO BASELINE/.test(await home().locator('[data-synthetic]').innerText()) && /not unique people/.test(await home().locator('[data-synthetic]').innerText()))
     t.ck('Creator mode shows no money, Orders, payment or commission figures (current MVP)', !/ETB|\bpaid\b|payout|commission rate|Order total/i.test(await frame().innerText()))
 
     // ---------- 2. Promotions: filters, reasons, pins, withdraw, revalidate, archive ----------

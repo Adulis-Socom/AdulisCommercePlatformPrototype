@@ -167,7 +167,17 @@ export interface PromotionWeek {
   product_clicks: number; scene_clicks: number; seller_arrivals: number
   phone_taps: number; website_taps: number; social_taps: number; address_taps: number; synthetic: true
 }
-export interface CreatorAnalytics { label: string; metric_version: string; generated_by: string; weeks: { start: string; end: string }[]; creator_weekly: CreatorWeek[]; promotion_weekly: PromotionWeek[] }
+/** STAB-006 (IR-089): the founder's ORIGINAL daily rows (Market-local days, rebased with the dataset), canonical; the weekly rows are derived from them. */
+export interface CreatorDay { creator_id: string; day: string; profile_visits: number; synthetic: true }
+export interface PromotionDay {
+  promotion_id: string; revision_no: number; day: string
+  detail_views: number; product_clicks: number; scene_clicks: number; seller_arrivals: number; phone_taps: number; website_taps: number; synthetic: true
+}
+export interface CreatorAnalytics {
+  label: string; metric_version: string; generated_by: string; weeks: { start: string; end: string }[]; creator_weekly: CreatorWeek[]; promotion_weekly: PromotionWeek[]
+  /** Absent on older fixtures: reports then fall back to whole weeks and say so (no daily precision is invented). */
+  creator_daily?: CreatorDay[]; promotion_daily?: PromotionDay[]
+}
 export interface ExportRecord {
   export_id: string; creator_id: string; promotion_id: string | null; range_start: string; range_end: string; format: 'CSV' | 'PDF'
   status: 'PENDING' | 'READY' | 'EXPIRED'; watermark: string; requested_at: string; expires_at: string; metric_version: string; aggregate_only: true

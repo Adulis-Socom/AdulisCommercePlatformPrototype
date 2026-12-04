@@ -1,10 +1,11 @@
 // CRE-ATTR-01 (Batch 29H): Creator Analytics and Seller per-Creator reporting over two SEPARATE sources that are never added together:
 //   SESSION_MEASURED  = genuine events recorded by attribution.ts in this prototype session (internal previews and automated tests excluded, tallied apart);
-//   SYNTHETIC_BASELINE = the 29C fixture's weekly rows (labelled SYNTHETIC, generated, not real traffic).
+//   SYNTHETIC_BASELINE = the founder's synthetic history (labelled SYNTHETIC, generated, not real traffic): its DAILY rows are canonical (STAB-006), weeks and
+//                        selected periods are derived from them with exact Market-local day boundaries; a fixture without daily rows falls back to whole weeks.
 // Pure (no React, no clock). Counts are distinct ACTIONS that may overlap: nothing here sums them or calls them unique people, customers or visitors
 // (ADU-ATTR-01 p.3, p.7). No revenue, Order value, commission, payment or conversion figure exists in either source. CSV cells are formula-injection safe.
 import type { AttrEvent, AttrKind } from './attribution.ts'
-import type { CreatorAnalytics, PromotionWeek } from './types.ts'
+import type { CreatorAnalytics, PromotionDay, PromotionWeek } from './types.ts'
 
 export const METRICS = [
   ['profile_visits', 'Profile visits'], ['promotion_views', 'Promotion detail views'], ['placement_impressions', 'Qualified placement impressions'],
@@ -82,10 +83,31 @@ export function measured(events: readonly AttrEvent[], scope: Scope, range: Rang
 }
 
 export interface Baseline {
-  counts: Counts; weeks: { start: string; end: string; counts: Counts }[]
+  /** `partial`: the week is clipped to the range (only its days inside the range are counted; daily precision only). */
+  counts: Counts; weeks: { start: string; end: string; counts: Counts; partial?: boolean }[]
   byRevision: { promotion_id: string; revision_no: number; counts: Counts }[]
-  /** Whether any baseline week overlaps the range at all ("no data" is not "zero"). */
+  /** Whether any baseline day (or week) overlaps the range at all ("no data" is not "zero"). */
   hasData: boolean
+  /** STAB-006: DAY = exact days from the canonical daily rows; WEEK = whole overlapping weeks (a fixture with weekly rows only). */
+  precision: 'DAY' | 'WEEK'
+  /** Every covered day of the range with its counts (zeros included: inside the history a missing row is a real zero); empty at WEEK precision. */
+  byDay: { day: string; counts: Counts }[]
+  /** The part of the range the synthetic history covers (null when none). */
+  covered: Range | null
+}
+/** The days the synthetic history covers (its first week start to its last week end). */
+export const coverage = (a: CreatorAnalytics): Range => ({ from: a.weeks[0].start, to: a.weeks.at(-1)!.end })
+export const addDays = (d: string, n: number) => new Date(Date.parse(`${d}T00:00:00Z`) + n * 86400000).toISOString().slice(0, 10)
+/** Inclusive length of a range in days (0 when inverted). */
+export const daysIn = (r: Range) => Math.max(0, Math.round((Date.parse(`${r.to}T00:00:00Z`) - Date.parse(`${r.from}T00:00:00Z`)) / 86400000) + 1)
+/** The overlap of two ranges, or null. */
+export const clip = (r: Range, by: Range): Range | null => { const from = r.from > by.from ? r.from : by.from, to = r.to < by.to ? r.to : by.to; return from <= to ? { from, to } : null }
+/** The period of equal length right before `r`. */
+export const priorRange = (r: Range): Range => ({ from: addDays(r.from, -daysIn(r)), to: addDays(r.from, -1) })
+const dayCounts = (r: PromotionDay, c: Counts) => {
+  c.promotion_views += r.detail_views; c.product_clicks += r.product_clicks; c.scene_clicks += r.scene_clicks; c.seller_arrivals += r.seller_arrivals
+  c.phone_taps += r.phone_taps; c.external_outbound += r.website_taps
+  return c
 }
 const weekCounts = (r: PromotionWeek, c: Counts) => {
   c.promotion_views += r.detail_views; c.product_clicks += r.product_clicks; c.scene_clicks += r.scene_clicks; c.seller_arrivals += r.seller_arrivals
@@ -93,10 +115,12 @@ const weekCounts = (r: PromotionWeek, c: Counts) => {
   return c
 }
 /**
- * The synthetic weekly baseline for the weeks that OVERLAP the range (weekly rows cannot be split by day). `promotion` selects the rows in scope (one
- * Creator's Promotions, or the revisions that register one Seller); `creatorId` adds that Creator's profile visits.
+ * The synthetic baseline for a range. With the canonical daily rows: exactly the days inside the range (weeks clipped to it). Without them: the whole weeks
+ * that OVERLAP the range (weekly rows cannot be split by day: no daily precision is invented). `promotion` selects the rows in scope (one Creator's
+ * Promotions, or the revisions that register one Seller); `creatorId` adds that Creator's profile visits.
  */
-export function baseline(a: CreatorAnalytics, range: Range, promotion: (row: PromotionWeek) => boolean, creatorId?: string): Baseline {
+export function baseline(a: CreatorAnalytics, range: Range, promotion: (row: { promotion_id: string; revision_no: number }) => boolean, creatorId?: string): Baseline {
+  if (a.promotion_daily && a.creator_daily) return dailyBaseline(a, range, promotion, creatorId)
   const weeks = a.weeks.filter(w => w.start <= range.to && w.end >= range.from)
   const open = new Set(weeks.map(w => w.start))
   const rows = a.promotion_weekly.filter(r => open.has(r.week_start) && promotion(r))
@@ -109,9 +133,54 @@ export function baseline(a: CreatorAnalytics, range: Range, promotion: (row: Pro
   const counts = zero()
   for (const w of perWeek) for (const [k] of METRICS) counts[k] += w.counts[k]
   return {
-    counts, weeks: perWeek, hasData: weeks.length > 0,
+    counts, weeks: perWeek, hasData: weeks.length > 0, precision: 'WEEK', byDay: [], covered: weeks.length ? { from: weeks[0].start, to: weeks.at(-1)!.end } : null,
     byRevision: [...groupBy(rows, r => `${r.promotion_id}#${r.revision_no}`, (c, r) => weekCounts(r, c))].map(([k, c]) => ({ promotion_id: k.split('#')[0], revision_no: Number(k.split('#')[1]), counts: c })).sort((x, y) => x.promotion_id.localeCompare(y.promotion_id) || x.revision_no - y.revision_no),
   }
+}
+function dailyBaseline(a: CreatorAnalytics, range: Range, promotion: (row: { promotion_id: string; revision_no: number }) => boolean, creatorId?: string): Baseline {
+  const covered = clip(range, coverage(a))
+  const none: Baseline = { counts: zero(), weeks: [], byRevision: [], hasData: false, precision: 'DAY', byDay: [], covered: null }
+  if (!covered) return none
+  const rows = a.promotion_daily!.filter(r => within(r.day, covered) && promotion(r))
+  const visits = creatorId ? a.creator_daily!.filter(r => r.creator_id === creatorId && within(r.day, covered)) : []
+  const byDay = Array.from({ length: daysIn(covered) }, (_, i) => addDays(covered.from, i)).map(day => {
+    const c = rows.filter(r => r.day === day).reduce((n, r) => dayCounts(r, n), zero())
+    c.profile_visits = visits.filter(v => v.day === day).reduce((n, v) => n + v.profile_visits, 0)
+    return { day, counts: c }
+  })
+  const sum = (days: { counts: Counts }[]) => { const c = zero(); for (const d of days) for (const [k] of METRICS) c[k] += d.counts[k]; return c }
+  const weeks = a.weeks.flatMap(w => {
+    const part = clip({ from: w.start, to: w.end }, covered)
+    return part ? [{ start: part.from, end: part.to, partial: part.from !== w.start || part.to !== w.end, counts: sum(byDay.filter(d => within(d.day, part))) }] : []
+  })
+  return {
+    counts: sum(byDay), weeks, hasData: true, precision: 'DAY', byDay, covered,
+    byRevision: [...groupBy(rows, r => `${r.promotion_id}#${r.revision_no}`, (c, r) => dayCounts(r, c))].map(([k, c]) => ({ promotion_id: k.split('#')[0], revision_no: Number(k.split('#')[1]), counts: c })).sort((x, y) => x.promotion_id.localeCompare(y.promotion_id) || x.revision_no - y.revision_no),
+  }
+}
+
+// ---------- CRE-UX-01: period comparison for the focal KPI (design manual p.13: signed change with a label, never colour alone) ----------
+export interface Change {
+  state: 'UP' | 'DOWN' | 'FLAT' | 'INSUFFICIENT'
+  /** Counted period (the range clipped to the history) and the equal prior period it is compared with. */
+  current: Range | null; prior: Range | null
+  value: number; priorValue: number | null; delta: number | null
+  /** Relative change in percent, one decimal; null when the prior value is 0 (no percentage of nothing). */
+  pct: number | null
+  /** Why there is no comparison: no data in the range, the prior period starts before the history, or weekly-only data. */
+  reason: 'NO_DATA' | 'BEFORE_HISTORY' | 'WEEKLY_ONLY' | null
+}
+/** `metric` in the range vs the equal period right before it, from the daily baseline only (a prior period not fully inside the history is insufficient). */
+export function compare(a: CreatorAnalytics, range: Range, promotion: (row: { promotion_id: string; revision_no: number }) => boolean, creatorId: string | undefined, metric: MetricKey): Change {
+  const b = baseline(a, range, promotion, creatorId)
+  const value = b.counts[metric]
+  const no = (reason: Change['reason'], prior: Range | null = null): Change => ({ state: 'INSUFFICIENT', current: b.covered, prior, value, priorValue: null, delta: null, pct: null, reason })
+  if (!b.hasData || !b.covered) return no('NO_DATA')
+  if (b.precision !== 'DAY') return no('WEEKLY_ONLY')
+  const prior = priorRange(b.covered)
+  if (prior.from < coverage(a).from) return no('BEFORE_HISTORY', prior)
+  const priorValue = baseline(a, prior, promotion, creatorId).counts[metric], delta = value - priorValue
+  return { state: delta > 0 ? 'UP' : delta < 0 ? 'DOWN' : 'FLAT', current: b.covered, prior, value, priorValue, delta, pct: priorValue > 0 ? Math.round((delta / priorValue) * 1000) / 10 : null, reason: null }
 }
 
 // ---------- freshness (ADU-ATTR-01 p.3 watermark, p.7 empty/stale/restricted, ATTR-D02 OPEN) ----------

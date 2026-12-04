@@ -11,6 +11,7 @@ import { creatorImageUrl } from '../creator/data'
 import { LABEL_TEXT, creatorBySlug, onReferral, promotionBySlug, promotionLabel, publicProfilePromotions, publicPromotion, type PublicPromotion, type ReferralSeam, type ReferralStep } from '../creator/discovery'
 import { isSafeOutboundUrl } from '../creator/rules'
 import { REASON_TEXT, REPORT_REASONS, type ReportReason, type ReportTarget } from '../creator/moderation'
+import { mediaMode } from '../creator/media-check'
 import { PROVIDER_LABEL, linksOf } from '../creator/admission'
 import type { CreatorProfile } from '../creator/types'
 import { LIVE_SELLERS } from '../demo-data/live'
@@ -76,6 +77,17 @@ export function FollowingPromotion({ id, onOpen }: { id: string; onOpen: (x: Pub
   const store = useCreators()
   const x = store ? publicPromotion(store.state, store.world, id) : undefined
   return x ? <div data-following-item="promotion" className="bg-surface px-3 py-3"><PromotionCard x={x} onOpen={() => onOpen(x)} /></div> : null
+}
+
+/** SAVED-FIX-01: a saved Promotion's public record and first photo (thumbnail) for the Saved mosaic and Recently saved; undefined once it is not public (no leak). */
+export function useSavedPromotion() {
+  const store = useCreators()
+  return (id: string) => {
+    const x = store ? publicPromotion(store.state, store.world, id) : undefined
+    if (!x) return undefined
+    const img = firstImage(x)
+    return { x, title: x.revision.title, photo: img ? creatorImageUrl(img.asset_id, 'thumb') ?? undefined : undefined }
+  }
 }
 
 /** What a saved Promotion is called (Save sheet, Saved tiles), without leaking anything once it is not public. */
@@ -167,7 +179,9 @@ export function PromotionDetailView({ slug, at, liked, saved, onLike, onSave, on
   const x = store ? promotionBySlug(store.state, store.world, slug) : undefined
   const [photo, setPhoto] = useState(0)
   const [failed, setFailed] = useState<string[]>([]) // photos whose file did not load: the caption then says so (labelled placeholder)
-  const [outbound, setOutbound] = useState<{ action: OutboundAction; label: string; href: string | null; text: string } | null>(null)
+  // STAB-005 (IR-088, BLK-PRES-C4): every fixture contact and source link is fictional (.invalid / .example hosts, demo numbers). The sheet keeps the warning
+  // and the confirmed tap is still measured, but nothing is dialled or opened: `go` is only a flag for "this action has a target to confirm".
+  const [outbound, setOutbound] = useState<{ action: OutboundAction; label: string; go: boolean; text: string; done?: boolean } | null>(null)
   if (!x) return <><Header title="Promotion" onBack={onBack} /><UnavailableView onHome={onHome} onSearch={onSearch} /></>
   const images = [...x.revision.images].sort((a, b) => a.ordinal - b.ordinal)
   const shown = images[Math.min(photo, images.length - 1)]
@@ -179,7 +193,7 @@ export function PromotionDetailView({ slug, at, liked, saved, onLike, onSave, on
       <div data-promotion-detail={x.promotion.public_slug} data-promotion-id={x.promotion.promotion_id} className="flex-1 overflow-y-auto">
         <div role="group" aria-roledescription="carousel" aria-label={`${x.revision.title}: photos`} className="relative">
           <Placeholder label={shown.alt} initialsOf={x.revision.title} photo={creatorImageUrl(shown.asset_id) ?? undefined} onFail={() => setFailed(f => (f.includes(shown.asset_id) ? f : [...f, shown.asset_id]))} className="aspect-[4/5] w-full text-3xl" />
-          <span className="absolute bottom-3 left-3 rounded-full bg-black/60 px-2 py-1 text-[10px] font-semibold text-white" data-photo-position>Photo {photo + 1} of {images.length}{creatorImageUrl(shown.asset_id) && !failed.includes(shown.asset_id) ? '' : ' · photo not available'}</span>
+          <span className="absolute bottom-3 left-3 rounded-full bg-black/60 px-2 py-1 text-[10px] font-semibold text-white" data-photo-position>Photo {photo + 1} of {images.length}{creatorImageUrl(shown.asset_id) && !failed.includes(shown.asset_id) ? '' : mediaMode() === 'DEMO_PLACEHOLDER' ? ' · photo not available · demo placeholder: the file is not on this device' : ' · photo not available'}</span>
           {images.length > 1 && <div className="absolute bottom-2 right-2 flex gap-1">
             <IconButton dark label="Previous photo" onClick={() => setPhoto(p => (p + images.length - 1) % images.length)}>‹</IconButton>
             <IconButton dark label="Next photo" onClick={() => setPhoto(p => (p + 1) % images.length)}>›</IconButton>
@@ -194,7 +208,7 @@ export function PromotionDetailView({ slug, at, liked, saved, onLike, onSave, on
           <div className="mt-2 flex flex-wrap items-center gap-2"><LabelChip x={x} /><span data-disclosure={x.revision.disclosure} className="text-xs text-text-secondary">Disclosure: {DISCLOSURE_LABEL[x.revision.disclosure]}</span></div>
           <p className="mt-3 whitespace-pre-line text-sm leading-relaxed text-text-secondary">{x.revision.description}</p>
           {src.availability === 'AVAILABLE' && isSafeOutboundUrl(src.url)
-            ? <button type="button" data-original-post onClick={() => setOutbound({ action: 'ORIGINAL_POST', label: `Original post on ${PROVIDER_LABEL[src.provider]}`, href: src.url, text: src.url })} className="mt-2 min-h-11 text-xs font-semibold text-brand-text underline">Original post on {PROVIDER_LABEL[src.provider]}</button>
+            ? <button type="button" data-original-post onClick={() => setOutbound({ action: 'ORIGINAL_POST', label: `Original post on ${PROVIDER_LABEL[src.provider]}`, go: true, text: src.url })} className="mt-2 min-h-11 text-xs font-semibold text-brand-text underline">Original post on {PROVIDER_LABEL[src.provider]}</button>
             : <p data-original-post="unavailable" className="mt-2 text-xs text-text-muted">Original post unavailable</p>}
           <div role="group" aria-label="Promotion actions" className="mt-3 flex flex-wrap gap-2">
             <Button size="sm" variant={liked ? 'secondary' : 'tertiary'} aria-pressed={liked} data-like-promotion={liked ? 'on' : 'off'} onClick={() => onLike(x)}>{liked ? 'Liked' : 'Like'}</Button>
@@ -220,11 +234,11 @@ export function PromotionDetailView({ slug, at, liked, saved, onLike, onSave, on
               <p data-external-label className="mt-1 text-sm font-semibold text-warning">Seller doesn't have an account on Adulis.</p>
               <p className="mt-1 text-xs leading-relaxed text-text-secondary">Contact happens outside Adulis, at your discretion: no Cart, chat, Order or Adulis review is available for this business.</p>
               <div className="mt-3 flex flex-col gap-2">
-                {ext.phones.filter(p => PHONE.test(p)).map(p => <Button key={p} size="sm" variant="secondary" data-outbound="PHONE" onClick={() => setOutbound({ action: 'PHONE', label: `Call ${ext.business_name}`, href: `tel:${p.replace(/\s+/g, '')}`, text: p })}>Call {p}</Button>)}
-                {ext.website && isSafeOutboundUrl(ext.website) && <Button size="sm" variant="secondary" data-outbound="WEBSITE" onClick={() => setOutbound({ action: 'WEBSITE', label: 'Open website', href: ext.website, text: ext.website! })}>Website</Button>}
-                {ext.social_links.filter(isSafeOutboundUrl).map(u => <Button key={u} size="sm" variant="secondary" data-outbound="SOCIAL" onClick={() => setOutbound({ action: 'SOCIAL', label: 'Open social page', href: u, text: u })}>{new URL(u).hostname}</Button>)}
+                {ext.phones.filter(p => PHONE.test(p)).map(p => <Button key={p} size="sm" variant="secondary" data-outbound="PHONE" onClick={() => setOutbound({ action: 'PHONE', label: `Call ${ext.business_name}`, go: true, text: p })}>Call {p}</Button>)}
+                {ext.website && isSafeOutboundUrl(ext.website) && <Button size="sm" variant="secondary" data-outbound="WEBSITE" onClick={() => setOutbound({ action: 'WEBSITE', label: 'Open website', go: true, text: ext.website! })}>Website</Button>}
+                {ext.social_links.filter(isSafeOutboundUrl).map(u => <Button key={u} size="sm" variant="secondary" data-outbound="SOCIAL" onClick={() => setOutbound({ action: 'SOCIAL', label: 'Open social page', go: true, text: u })}>{new URL(u).hostname}</Button>)}
                 {/* The address has no link to confirm: revealing it is the explicit action (counted for the Creator only, CRE-ATTR-01). */}
-                {ext.address && <Button size="sm" variant="secondary" data-outbound="ADDRESS" onClick={() => { setOutbound({ action: 'ADDRESS', label: 'Address', href: null, text: ext.address! }); onOutbound(x, 'ADDRESS') }}>Address</Button>}
+                {ext.address && <Button size="sm" variant="secondary" data-outbound="ADDRESS" onClick={() => { setOutbound({ action: 'ADDRESS', label: 'Address', go: false, text: ext.address! }); onOutbound(x, 'ADDRESS') }}>Address</Button>}
               </div>
             </div>
           )}
@@ -237,9 +251,11 @@ export function PromotionDetailView({ slug, at, liked, saved, onLike, onSave, on
               <p className="text-sm font-semibold text-warning">{outbound.action === 'ORIGINAL_POST' ? `You are leaving Adulis for ${PROVIDER_LABEL[src.provider]}.` : `You are leaving Adulis. ${ext?.business_name ?? 'This business'} doesn't have an account on Adulis.`}</p>
               <p className="mt-2 text-xs leading-relaxed text-text-secondary">{outbound.action === 'ORIGINAL_POST' ? 'The original post opens on its own platform. Adulis does not embed or play it.' : 'Adulis cannot verify this business, protect a payment or help with an order made outside Adulis. Never share a code or pay in advance to someone you do not know.'}</p>
               <p className="mt-3 break-all rounded-xl bg-surface-raised p-3 font-mono text-xs text-text-primary" data-outbound-target>{outbound.text}</p>
+              {outbound.go && <p className="mt-2 text-[11px] leading-relaxed text-text-muted" data-outbound-fictional>Demo contact: fictional and not reachable. In this prototype the step is simulated: nothing is dialled or opened.</p>}
+              {outbound.done && <p role="status" data-outbound-simulated={outbound.action} className="mt-3 rounded-xl bg-info-bg p-3 text-xs font-semibold text-text-primary">Simulated: {outbound.action === 'PHONE' ? 'no call was placed' : 'nothing was opened'}. You are still on Adulis.</p>}
               <div className="mt-4 flex flex-col gap-2">
-                {outbound.href && <a href={outbound.href} target={outbound.action === 'PHONE' ? undefined : '_blank'} rel="noopener noreferrer nofollow" data-outbound-go onClick={() => { onOutbound(x, outbound.action); dismiss() }} className="flex min-h-11 items-center justify-center rounded-xl bg-brand px-4 text-sm font-semibold text-on-brand">{outbound.action === 'PHONE' ? 'Call' : 'Continue'}</a>}
-                <Button variant="tertiary" onClick={dismiss}>{outbound.href ? 'Stay on Adulis' : 'Done'}</Button>
+                {outbound.go && !outbound.done && <Button data-outbound-go onClick={() => { onOutbound(x, outbound.action); setOutbound({ ...outbound, done: true }) }}>{outbound.action === 'PHONE' ? 'Call (simulated)' : 'Continue (simulated)'}</Button>}
+                <Button variant="tertiary" onClick={dismiss}>{outbound.go && !outbound.done ? 'Stay on Adulis' : 'Done'}</Button>
               </div>
             </div>
           )}

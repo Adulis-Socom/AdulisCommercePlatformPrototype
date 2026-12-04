@@ -17,7 +17,7 @@ import { isOpen, ordersOfBuyer, sortNewest, type SimState } from '../simulation/
 import { buyAgain as resolveBuyAgain, purchasedProducts, reviewState, type CurrentOffer, type PurchaseGroup, type PurchaseRecord } from '../simulation/purchases'
 import { OrderDetail as SimOrderDetail, OrderRows, SimBar } from '../simulation/ui'
 import { cartFulfilment, describeMethods, sellerMethods, type CartFulfilment } from '../fulfilment'
-import { MAX_COLLECTION_NAME, add as addToCollection, applyLegacySaves, clean as cleanName, create as createCollection, ensureDefault, isSaved as savedIn, normalize as normalizeCollections, remove as removeCollection, removeItem, rename as renameCollection, split as splitCollection, unsave, type BuyerCollection } from '../buyer-collections'
+import { MAX_COLLECTION_NAME, add as addToCollection, applyLegacySaves, clean as cleanName, create as createCollection, ensureDefault, isSaved as savedIn, newestFirst, normalize as normalizeCollections, recentlySaved, remove as removeCollection, removeItem, rename as renameCollection, savedScreenOrder, split as splitCollection, unsave, type BuyerCollection } from '../buyer-collections'
 import { Skeleton } from '../components/ui/Overlay'
 import { VerificationFailed } from '../components/ui/Handoff'
 import {
@@ -42,7 +42,7 @@ import { useCreators, type CreatorStore } from '../creator/store'
 import { CREATOR_DATA } from '../creator/data'
 import { creatorBySlug, followedPromotions, followingFeed, onReferral, promotionBySlug, promotionSaveKey, referralSeam, sceneLeads, searchCreators, searchPromotions, type PublicPromotion, type ReferralSeam } from '../creator/discovery'
 import type { CreatorProfile, SourceSurface } from '../creator/types'
-import { CreatorProfileView, CreatorReportSheet, CreatorRow, type CreatorReportTarget, FollowingPromotion, ForYouAttribution, ForYouExperimentSwitch, PromotionCard, PromotionDetailView, ReferralTrack, SavedPromotion, sellerName as creatorSellerName, usePromotionTitle } from './buyer-creators'
+import { CreatorProfileView, CreatorReportSheet, CreatorRow, type CreatorReportTarget, FollowingPromotion, ForYouAttribution, ForYouExperimentSwitch, PromotionCard, PromotionDetailView, ReferralTrack, SavedPromotion, sellerName as creatorSellerName, usePromotionTitle, useSavedPromotion } from './buyer-creators'
 import {
   BUYERS, BUYER_IDS, CHATBOTS, CHECKOUT_TESTS, CLAIMS, COLLECTIONS, COLLECTION_IDS, CONTEXT_GROUPS, CONVERSATIONS, CONVERSATION_IDS, COURIERS, DELETION_CONSEQUENCES, DELETION_REASONS, DEMO_CARTS, GENERAL_CONTEXT, GUEST_STATE,
   MARKET, MODERATION_CASES, ORDERS, ORDER_TIMELINES, REVIEWS, REVIEW_IDS, SURFACE_DEFAULTS,
@@ -388,13 +388,15 @@ function saveKeyOf(item: CollectionItem): SaveKey {
 
 /** The seeded Collections of the Buyer (DEMO_DATA) as plain data: the starting point of the ordinary MVP session and of the simulation. */
 function seedCollections(BUYER: BuyerId): BuyerCollection[] {
-  const list = ensureDefault(COLLECTION_IDS.filter(id => COLLECTIONS[id].owner === BUYER).map(id => ({ id, name: COLLECTIONS[id].name, isDefault: !!COLLECTIONS[id].isDefault, items: COLLECTIONS[id].items.map(saveKeyOf) })))
+  // SAVED-FIX-01: the source saved times travel with the memberships (legacy fixtures have none: insertion order, never an invented date).
+  const timed = (items: readonly CollectionItem[]) => Object.fromEntries(items.flatMap(i => (i.at ? [[saveKeyOf(i), i.at]] : [])))
+  const list = ensureDefault(COLLECTION_IDS.filter(id => COLLECTIONS[id].owner === BUYER).map(id => ({ id, name: COLLECTIONS[id].name, isDefault: !!COLLECTIONS[id].isDefault, items: COLLECTIONS[id].items.map(saveKeyOf), savedAt: timed(COLLECTIONS[id].items) })))
   // CRE-DISCOVERY-01: the Creator fixtures' Promotion saves of this Buyer, in their own seeded Collection (the default one when it is not seeded).
   for (const save of CREATOR_DATA?.saves ?? []) {
     if (save.buyer_id !== BUYER) continue
     const target = list.find(c => c.id === save.collection_id) ?? list.find(c => c.isDefault)!
     const key = promotionSaveKey(save.promotion_id)
-    if (!target.items.includes(key)) target.items.push(key)
+    if (!target.items.includes(key)) { target.items.push(key); target.savedAt = { ...target.savedAt, [key]: save.at } }
   }
   return list
 }
@@ -1327,7 +1329,7 @@ function BuyerApp({ demoTarget, buyerId, resume, onSwitchAccount, onCreatorMode,
             onSearch={() => goTab('shop')}
           />
         )}
-        {shown === 'saved' && <Saved collections={collections} onNew={() => setCollectionSheet({ kind: 'create' })} cartCount={cart.length} onCart={() => { if (carts[0]) setCartSeller(carts[0].seller); setScreen(carts.length > 1 || (carts.length === 0 && orphans.length > 0) ? 'multi-cart' : 'seller-cart') }} onCollection={id => { setCollectionId(id); setCollectionFrom('saved'); setScreen('collection') }} onProduct={openProduct} onPost={openPost} />}
+        {shown === 'saved' && <Saved collections={collections} at={at} onNew={() => setCollectionSheet({ kind: 'create' })} cartCount={cart.length} onCart={() => { if (carts[0]) setCartSeller(carts[0].seller); setScreen(carts.length > 1 || (carts.length === 0 && orphans.length > 0) ? 'multi-cart' : 'seller-cart') }} onCollection={id => { setCollectionId(id); setCollectionFrom('saved'); setScreen('collection') }} onProduct={openProduct} onPost={openPost} onPromotion={x => openPromotion(x, 'COLLECTION')} />}
         {shown === 'collection' && (() => { const current = collections.find(c => c.id === collectionId); return current ? <Collection key={current.id} collection={current} onBack={() => goBack(collectionFrom)} onMore={() => setCollectionSheet({ kind: 'menu', id: current.id })} onRemove={key => { setCollections(removeItem(collections, current.id, key)); setToast(`Removed from ${current.name}`) }} onProduct={openProduct} onPost={openPost} onPromotion={x => openPromotion(x, 'COLLECTION')} /> : <><Header title="Collection" onBack={() => goBack(collectionFrom)} /><p role="status" className="p-6 text-sm text-text-secondary">This Collection no longer exists.</p></> })()}
         {shown === 'seller-cart' && (
           <SellerCart
@@ -3944,8 +3946,9 @@ function ZeroSearch({ query, onClear }: { query: string; onClear: () => void }) 
 const productGone = (id: ProductId) => !(id in PRODUCTS) || isUnpublishedSeeded(id)
 const postGone = (id: ShoppablePostId) => !(id in SHOPPABLE_POSTS)
 
+/** SAVED-FIX-01: every list of a Collection is most recently saved first (saved time, then insertion order). */
 function collectionContents(c: BuyerCollection) {
-  const { products, posts, promotions } = splitCollection(c)
+  const { products, posts, promotions } = splitCollection({ ...c, items: newestFirst(c) })
   const productIds = products as ProductId[]
   const postIds = posts as ShoppablePostId[]
   return { products: productIds, posts: postIds, promotions, unavailable: productIds.filter(p => productGone(p) || PRODUCTS[p].availability === 'Out of Stock').length + postIds.filter(postGone).length }
@@ -4023,35 +4026,85 @@ function CollectionDeleteSheet({ collection, onDelete, onClose }: { collection: 
   )
 }
 
-function Saved({ collections, cartCount, onCart, onCollection, onNew, onProduct, onPost }: { collections: readonly BuyerCollection[]; cartCount: number; onCart: () => void; onCollection: (id: string) => void; onNew: () => void; onProduct: (id: ProductId) => void; onPost: (id: ShoppablePostId) => void }) {
-  const promotionTitle = usePromotionTitle()
-  // "Recently saved" shows the latest Product and whole Scene saved in the default Collection that still exist.
-  const recent = collectionContents(collections.find(c => c.isDefault) ?? collections[0])
-  const recentProduct = [...recent.products].reverse().find(p => !productGone(p))
-  const recentPost = [...recent.posts].reverse().find(p => !postGone(p))
+// ---------- SAVED-FIX-01 (FR-045): typed saved items with their effective media ----------
+/**
+ * One saved item as a typed record: its kind, title and CURRENT photo from the shared effective media functions (livePhoto, liveScenePhoto, the Creator
+ * resolver through useSavedPromotion). `visible` = Buyers may see it now; when it is not (record gone, a Scene that is not Buyer-visible, a Promotion that
+ * is not public) the photo is withheld and the labelled placeholder takes its place, while the membership itself stays (private history). An out-of-stock
+ * Product keeps its photo, as its Collection card does.
+ */
+interface SavedItem { key: string; kind: 'product' | 'scene' | 'promotion'; id: string; title: string; photo?: string; visible: boolean; soldOut: boolean; promotion?: PublicPromotion }
+function useSavedItems(at: Moment) {
+  const promotionOf = useSavedPromotion()
+  return (key: string): SavedItem => {
+    if (key.startsWith('product:')) {
+      const id = key.slice('product:'.length) as ProductId, gone = productGone(id)
+      return { key, kind: 'product', id, title: gone ? 'Unavailable Product' : PRODUCTS[id].name, photo: gone ? undefined : livePhoto(id), visible: !gone, soldOut: !gone && PRODUCTS[id].availability === 'Out of Stock' }
+    }
+    if (key.startsWith('post:')) {
+      const id = key.slice('post:'.length) as ShoppablePostId, gone = postGone(id), visible = !gone && isBuyerVisiblePostAt(id, at)
+      return { key, kind: 'scene', id, title: gone ? 'Unavailable Scene' : SHOPPABLE_POSTS[id].title, photo: visible ? liveScenePhoto(id) : undefined, visible, soldOut: false }
+    }
+    const id = key.slice('promotion:'.length), p = promotionOf(id)
+    return { key, kind: 'promotion', id, title: p?.title ?? 'Unavailable Promotion', photo: p?.photo, visible: !!p, soldOut: false, promotion: p?.x }
+  }
+}
+const KIND_LABEL: Record<SavedItem['kind'], string> = { product: 'Product', scene: 'Scene', promotion: 'Promotion' }
+const savedLabel = (it: SavedItem) => `${KIND_LABEL[it.kind]}: ${it.title}${it.visible ? '' : ', not available'}`
+
+/**
+ * The Collection cover (design manual p.9): its newest items with their actual photos; 1 item fills the box, 2 split it, 3 or more show the newest large and
+ * the next two stacked. A missing, failed or withheld photo is the labelled placeholder in exactly the same box.
+ */
+function SavedMosaic({ id, items }: { id: string; items: readonly SavedItem[] }) {
+  const top = items.slice(0, 3)
+  const tile = (it: SavedItem | undefined, cls: string, big: boolean) => (
+    <div key={it?.key ?? 'empty'} data-mosaic-tile={it?.key ?? 'empty'} data-mosaic-kind={it?.kind ?? 'empty'} data-visible={it ? String(it.visible) : undefined} className={`min-h-0 min-w-0 overflow-hidden ${cls}`}>
+      <Placeholder label={it ? savedLabel(it) : 'Empty Collection'} initialsOf={it?.title ?? 'Empty'} photo={it?.photo} className={`h-full w-full ${big ? 'text-2xl' : ''}`} />
+    </div>
+  )
+  return (
+    <div data-mosaic={id} data-mosaic-count={top.length} className={`grid h-44 gap-1 overflow-hidden rounded-xl ${top.length >= 2 ? 'grid-cols-2' : 'grid-cols-1'} ${top.length >= 3 ? 'grid-rows-2' : ''}`}>
+      {top.length === 0 ? tile(undefined, '', true) : top.map((it, i) => tile(it, top.length >= 3 && i === 0 ? 'row-span-2' : '', i === 0))}
+    </div>
+  )
+}
+
+const RECENT_LIMIT = 8
+function Saved({ collections, at, cartCount, onCart, onCollection, onNew, onProduct, onPost, onPromotion }: { collections: readonly BuyerCollection[]; at: Moment; cartCount: number; onCart: () => void; onCollection: (id: string) => void; onNew: () => void; onProduct: (id: ProductId) => void; onPost: (id: ShoppablePostId) => void; onPromotion: (x: PublicPromotion) => void }) {
+  const itemOf = useSavedItems(at)
+  // "Recently saved" (the choice recorded as FDS): a strip ABOVE the Collection cards, the newest saves across every private Collection, each item once at
+  // its latest save, all three kinds; only items Buyers may see now (a hidden one stays in its Collection, never in this strip).
+  const recent = recentlySaved(collections).map(r => itemOf(r.key)).filter(it => it.visible).slice(0, RECENT_LIMIT)
+  const open = (it: SavedItem) => (it.kind === 'product' ? onProduct(it.id as ProductId) : it.kind === 'scene' ? onPost(it.id as ShoppablePostId) : it.promotion && onPromotion(it.promotion))
   return (
     <>
       <Header title="Saved" trailing={<button onClick={onCart} aria-label={`Cart, ${cartCount} item${cartCount === 1 ? '' : 's'}`} className="min-h-9 rounded-full border border-border px-3 text-xs font-semibold">Cart{cartCount ? ` · ${cartCount}` : ''}</button>} />
       <div className="flex-1 overflow-y-auto p-4">
         <div className="mb-4 flex items-end justify-between"><div><div className="font-display text-2xl font-semibold">Your finds</div><div className="text-xs text-text-muted">Private to you</div></div><Button size="sm" onClick={onNew}>New collection</Button></div>
-        {collections.map(c => {
+        {recent.length > 0 && <>
+          <div className="mb-3 text-xs font-semibold uppercase tracking-wider text-text-muted">Recently saved</div>
+          <ul data-recent-strip aria-label="Recently saved" className="-mx-4 mb-4 flex gap-2 overflow-x-auto px-4 pb-1">
+            {recent.map(it => (
+              <li key={it.key} data-recent-item={it.key} data-recent-kind={it.kind} className="w-28 flex-shrink-0">
+                <button type="button" onClick={() => open(it)} className="block w-full min-w-0 text-left">
+                  <Placeholder label={savedLabel(it)} initialsOf={it.title} photo={it.photo} className="aspect-[4/5] w-full rounded-xl text-xl" />
+                  <span className="mt-1 block truncate text-xs font-semibold">{it.title}</span>
+                  <span className="block text-[10px] text-text-muted">{KIND_LABEL[it.kind]}{it.soldOut ? ' · Currently unavailable' : ''}</span>
+                </button>
+              </li>
+            ))}
+          </ul>
+        </>}
+        {savedScreenOrder(collections).map(c => {
           const { products, posts, promotions } = collectionContents(c)
-          const tiles = [...products.map(p => (productGone(p) ? 'Unavailable' : PRODUCTS[p].name)), ...posts.map(p => (postGone(p) ? 'Unavailable' : SHOPPABLE_POSTS[p].title)), ...promotions.map(p => promotionTitle(p))]
           return (
-            <button key={c.id} onClick={() => onCollection(c.id)} className="mb-3 w-full rounded-2xl border border-border bg-surface p-3 text-left shadow-sm">
-              <div className="grid h-44 grid-cols-2 gap-1 overflow-hidden rounded-xl">
-                <Placeholder label={tiles[0] ?? 'Empty'} className="h-full w-full text-2xl" />
-                <div className="grid gap-1"><Placeholder label={tiles[1] ?? 'Empty'} className="h-full min-h-0 w-full" /><Placeholder label={tiles[2] ?? 'Empty'} className="h-full min-h-0 w-full" /></div>
-              </div>
+            <button key={c.id} onClick={() => onCollection(c.id)} data-saved-collection={c.id} className="mb-3 w-full rounded-2xl border border-border bg-surface p-3 text-left shadow-sm">
+              <SavedMosaic id={c.id} items={newestFirst(c).map(itemOf)} />
               <div className="mt-3 flex items-center justify-between"><span><span className="block font-semibold">{c.name}</span><span className="text-xs text-text-muted">{products.length} Product{products.length === 1 ? '' : 's'} · {posts.length} Scene{posts.length === 1 ? '' : 's'}{promotions.length > 0 && ` · ${promotions.length} Promotion${promotions.length === 1 ? '' : 's'}`}</span></span><IconChevronRight size={16} /></div>
             </button>
           )
         })}
-        <SectionLabel>Recently saved</SectionLabel>
-        <div data-card-grid="recent" className="grid grid-cols-2 gap-2">
-          {recentProduct && <ProductCard id={recentProduct} name={PRODUCTS[recentProduct].name} price={PRODUCTS[recentProduct].availability === 'Out of Stock' ? availabilityText(recentProduct) : <InlinePrice productId={recentProduct} />} onClick={() => onProduct(recentProduct)} />}
-          {recentPost && <PostTile id={recentPost} title={SHOPPABLE_POSTS[recentPost].title} onClick={() => onPost(recentPost)} label="Scene" />}
-        </div>
       </div>
     </>
   )

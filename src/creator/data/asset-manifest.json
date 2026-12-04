@@ -2,7 +2,7 @@
   "generated_by": "tools/creator/build.mjs",
   "source": "docs/references/creator/Adulis_Creator_Demo_Package/Adulis_Creator_Demo_Fixtures.json",
   "source_sha256": "631537b5d2da0ec4d62bed0df03046a64493c7166566fe8ca6a9e9c50a85b4b6",
-  "fixtures_sha256": "db7e07994dbb098b035de38412afd8a91dd6efb361dd8e340444def955be5b8e",
+  "fixtures_sha256": "32bc223eb6f6c69bdf48cf99fc8e3992433b5d3c37f2a49c31dcf1d1def9c733",
   "media_import": {
     "counts": {
       "planned": 51,

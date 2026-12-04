@@ -1,7 +1,7 @@
 // CRE-IDENTITY-01 (Batch 29D): the Creator session store, on the pattern of src/simulation/store.tsx. Marketplace dataset only (legacy: none). State is the
 // Creator fixture folded over a log of actions that changed it; only the log is kept in sessionStorage under its own key, so a reset is clearing the log.
 // Every rule lives in the action layer (admission.ts); controls only call `act`. Not commerce: shown in the current MVP and in the internal simulation (FDA-131).
-import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
 import { datasetKey } from '../marketplace/registry'
 import { CATALOGUE, OPERATIONS } from '../marketplace/import'
 import { LIVE_POSTS, LIVE_PRODUCTS, LIVE_SELLERS, isUnpublishedSeeded } from '../demo-data/live'
@@ -20,6 +20,7 @@ import { worldFromMarketplace, type World } from './rules'
 import { emptyAttribution, issueContext, record, type AttrInput, type AttrState } from './attribution'
 import { onReferral, setReferralHandler, type ReferralHandler, type ReferralSeam, type ReferralStep } from './discovery'
 import { isoAt } from '../simulation/clock'
+import { initMediaCheck, mediaReady, mediaVersion, subscribeMedia } from './media-check'
 
 // STAB-003: v2 = the founder Creator set (CRE-01..08). A v1 log (which may hold retired CRT/PRM actions) is migrated once: retired-id actions dropped
 // and counted, the rest replayed, then the v1 key is removed (its original bytes are kept under the v2 quarantine key when anything was dropped).
@@ -47,8 +48,12 @@ function effectiveWorld(): World {
       return { seller_id: p.seller, available: why === null, why }
     },
     scene: id => (id in LIVE_POSTS ? { seller_id: LIVE_POSTS[id as ShoppablePostId].seller, public: isBuyerVisiblePostAt(id as ShoppablePostId) } : undefined),
+    // STAB-005: in strict media mode an image counts only once its file was found (media-check.ts); demo placeholder mode = the metadata, as before.
+    mediaReady,
   }
 }
+/** The World the suppression latch reads: strict media readiness is a read-time gate and is never latched into a Promotion record. */
+const latchWorld = (): World => ({ ...creatorWorld(), mediaReady: undefined })
 
 function load(): { log: CreatorAction[]; state: AdmissionState } {
   let read = readStored(CREATOR_STORAGE_KEY), migrating = false
@@ -188,7 +193,7 @@ function CreatorStoreProvider({ children }: { children: ReactNode }) {
   // its reasons, so it never comes back on its own when the facts return (strict any-unavailable-target rule, explicit revalidation: CPD-013, CPD-014).
   const { state: workspace } = useWorkspace()
   useEffect(() => {
-    const due = suppressions(live.current.state, creatorWorld())
+    const due = suppressions(live.current.state, latchWorld())
     if (due.length) act({ type: 'SUPPRESS', promotions: due })
   }, [workspace, store.state, act])
   // Development and tests only: a DIRECT call into the same action layer the controls use (as window.__ADULIS_SIM__), so a test can prove a refusal the UI never offers.
@@ -205,8 +210,11 @@ function CreatorStoreProvider({ children }: { children: ReactNode }) {
       countAutomation: (on: boolean) => { try { if (on) sessionStorage.setItem(COUNT_AUTOMATION_KEY, '1'); else sessionStorage.removeItem(COUNT_AUTOMATION_KEY) } catch { /* no storage */ } },
     }
   }
+  // STAB-005: a media-mode change or a finished file check re-renders every Creator / Promotion screen (eligibility is read again).
+  const media = useSyncExternalStore(subscribeMedia, mediaVersion, mediaVersion)
+  useEffect(initMediaCheck, [])
   // `workspace` in the deps: a Seller edit re-renders Creator screens, which read the same effective facts through `world`.
-  const value = useMemo(() => ({ state: store.state, world: creatorWorld(), act, reset, attribution: attr.state, attributionNow: isoAt(store.state.now + attr.offset), attributionUnavailable: attr.unavailable }), [store, act, reset, workspace, attr])
+  const value = useMemo(() => ({ state: store.state, world: creatorWorld(), act, reset, attribution: attr.state, attributionNow: isoAt(store.state.now + attr.offset), attributionUnavailable: attr.unavailable }), [store, act, reset, workspace, attr, media]) // eslint-disable-line react-hooks/exhaustive-deps
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>
 }
 

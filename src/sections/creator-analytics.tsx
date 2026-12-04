@@ -11,8 +11,8 @@ import { useCreators, type CreatorStore } from '../creator/store'
 import { CREATOR_DATA } from '../creator/data'
 import { promotionsOf, statusOf } from '../creator/promotions'
 import {
-  DEFINITIONS, LIMITATIONS, METRICS, METRIC_LABEL, SELLER_METRICS, baseline, baselineWatermark, dayOf, freshness, measured, metricRows, toCsv,
-  type Baseline, type Counts, type Measured, type MetricKey, type Range,
+  DEFINITIONS, LIMITATIONS, METRICS, METRIC_LABEL, SELLER_METRICS, addDays, baseline, baselineWatermark, compare, coverage, dayOf, daysIn, freshness, measured, metricRows, toCsv,
+  type Baseline, type Change, type Counts, type Measured, type MetricKey, type Range,
 } from '../creator/reports'
 import type { CreatorProfile, PromotionState } from '../creator/types'
 import { LIVE_POSTS, LIVE_PRODUCTS } from '../demo-data/live'
@@ -25,6 +25,8 @@ import { dayTime } from './creator-promotion-editor'
 const fmt = (n: number) => n.toLocaleString('en-US')
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
 const shortDay = (d: string) => `${Number(d.slice(8, 10))} ${MONTHS[Number(d.slice(5, 7)) - 1]}`
+const longDay = (d: string) => `${shortDay(d)} ${d.slice(0, 4)}`
+const span = (r: Range) => `${shortDay(r.from)} – ${longDay(r.to)}`
 const sellerName = (id: string) => INDEX.seller.get(id)?.name ?? id
 const targetName = (type: string, id: string) => (type === 'PRODUCT' ? LIVE_PRODUCTS[id as ProductId]?.name : type === 'SCENE' ? LIVE_POSTS[id as ShoppablePostId]?.title : sellerName(id)) ?? id
 const NOTHING: Range = { from: '9999-12-31', to: '0000-01-01' } // an invalid range selects nothing
@@ -86,6 +88,94 @@ function MeasuredNote() {
   return <p className="rounded-lg bg-info-bg p-2 text-[11px] leading-snug text-text-primary" data-measured-note>PROTOTYPE SESSION MEASUREMENT: actions taken in this browser session only, recorded on the simulated clock. Not real traffic. Counts are actions, not unique people, and never sales.</p>
 }
 
+// ---------- CRE-UX-01 (FR-046): the referral overview in the design manual hierarchy (p.13) ----------
+// Tier A: the focal non-financial referral KPI (Validated Seller arrivals) with its daily trend and a signed, labelled change vs the equal prior period.
+// Tier B: exposure (Promotion detail views, profile visits) and destination mix (Product / Scene clicks, Seller arrivals) in two smaller cards.
+// Tier C: compact counts (external contact actions, placements not measured), the period, the sample and what is missing. Source: the SYNTHETIC
+// baseline's canonical daily rows only (never added to session measurement). Series colours are the chart-1..6 tokens with text labels.
+const SERIES: Partial<Record<MetricKey, string>> = { seller_arrivals: 'bg-chart-1', product_clicks: 'bg-chart-2', scene_clicks: 'bg-chart-3', promotion_views: 'bg-chart-4', profile_visits: 'bg-chart-5', phone_taps: 'bg-chart-6' }
+const signed = (n: number) => (n > 0 ? `+${fmt(n)}` : n < 0 ? `−${fmt(-n)}` : '0')
+const CHANGE_TONE: Record<Change['state'], string> = { UP: 'text-success', DOWN: 'text-danger', FLAT: 'text-text-secondary', INSUFFICIENT: 'text-text-muted' }
+/** The change line: arrow + signed value + word, so the direction never depends on colour (manual p.13). */
+export function ChangeText({ c }: { c: Change }) {
+  const text = c.state === 'INSUFFICIENT'
+    ? (c.reason === 'BEFORE_HISTORY' ? `Insufficient comparison data: the prior ${daysIn(c.current!)} days start before the synthetic history (${shortDay(c.prior!.from)})` : c.reason === 'WEEKLY_ONLY' ? 'Insufficient comparison data: weekly totals only' : 'No data to compare')
+    : c.state === 'FLAT' ? `No change vs ${span(c.prior!)}` : null
+  return (
+    <p data-kpi-change={c.state} data-delta={c.delta ?? ''} className={`mt-1 text-xs font-semibold ${CHANGE_TONE[c.state]}`}>
+      {text ?? <><span aria-hidden="true">{c.state === 'UP' ? '▲' : '▼'} </span>{signed(c.delta!)}{c.pct !== null ? ` (${c.pct > 0 ? '+' : c.pct < 0 ? '−' : ''}${Math.abs(c.pct).toFixed(1)}%)` : ''} {c.state === 'UP' ? 'Up' : 'Down'} vs {span(c.prior!)} ({fmt(c.priorValue!)})</>}
+    </p>
+  )
+}
+/** Daily bars with a zero baseline, labelled first/last day and maximum; values in the accessible name and on each bar. */
+function TrendBars({ days, metric, unit }: { days: Baseline['byDay']; metric: MetricKey; unit: string }) {
+  const top = Math.max(0, ...days.map(d => d.counts[metric]))
+  if (!days.length) return null
+  return (
+    <figure data-trend={metric} className="mt-3">
+      <div role="img" aria-label={`${unit} per day, ${span({ from: days[0].day, to: days.at(-1)!.day })}, highest ${fmt(top)}`} className="relative flex h-20 items-end gap-px border-b border-border">
+        {days.map(d => <span key={d.day} data-trend-day={d.day} data-value={d.counts[metric]} title={`${shortDay(d.day)}: ${fmt(d.counts[metric])}`} className={`min-w-0 flex-1 rounded-t-sm ${SERIES[metric] ?? 'bg-chart-1'}`} style={{ height: top ? `${(d.counts[metric] / top) * 100}%` : '0%' }} />)}
+        <span className="absolute left-0 top-0 rounded bg-surface/80 px-1 text-[10px] text-text-muted">max {fmt(top)}/day</span>
+      </div>
+      <figcaption className="mt-1 flex justify-between text-[10px] text-text-muted"><span>{shortDay(days[0].day)}</span><span>{unit} per day · 0 baseline</span><span>{shortDay(days.at(-1)!.day)}</span></figcaption>
+    </figure>
+  )
+}
+/** `hook` = the attribute every metric value carries (Home: data-metric, Analytics: data-analytics-metric). */
+export function ReferralOverview({ creatorId, range, inScope, hook }: { creatorId?: string; range: Range | null; inScope: (row: { promotion_id: string; revision_no: number }) => boolean; hook: string }) {
+  const a = CREATOR_DATA!.analytics
+  const b = baseline(a, range ?? NOTHING, inScope, creatorId)
+  const c = compare(a, range ?? NOTHING, inScope, creatorId, 'seller_arrivals')
+  const v = (k: MetricKey, cls: string) => <dd className={cls} {...{ [hook]: k }}>{fmt(b.counts[k])}</dd>
+  const covered = b.covered
+  const note = <p data-synthetic className="rounded-lg bg-warning-bg p-2 text-[11px] leading-snug text-text-primary">{a.label}. Counts are actions, not unique people, and never sales. Shown apart from session measurement and never added to it.</p>
+  if (!b.hasData || !covered) return <div data-referral-overview="empty">{note}<p role="status" data-baseline-state="empty" className="mt-2 rounded-xl bg-surface-raised p-3 text-sm text-text-secondary">No synthetic baseline in this range (the history covers {span(coverage(a))}). This is no data, not zero.</p></div>
+  const mix: [MetricKey, string][] = [['product_clicks', 'Product clicks'], ['scene_clicks', 'Scene clicks'], ['seller_arrivals', 'Seller arrivals']]
+  const mixTop = Math.max(1, ...mix.map(([k]) => b.counts[k]))
+  return (
+    <div data-referral-overview="data" data-precision={b.precision}>
+      {note}
+      <section data-tier="A" data-kpi="seller_arrivals" className="mt-2 rounded-2xl border border-border bg-surface p-4">
+        <div className="flex items-start justify-between gap-2">
+          <h3 className="text-xs font-semibold text-text-secondary">Validated Seller arrivals</h3>
+          <span className="rounded-full bg-warning-bg px-2 py-0.5 text-[10px] font-semibold text-text-primary">Synthetic baseline</span>
+        </div>
+        <dl><dt className="sr-only">Validated Seller arrivals, {span(covered)}</dt>{v('seller_arrivals', 'mt-1 font-display text-4xl font-semibold leading-none')}</dl>
+        <p className="mt-1 text-[11px] text-text-muted" data-kpi-period>{span(covered)} · {daysIn(covered)} day{daysIn(covered) === 1 ? '' : 's'} (Market-local, EAT) · arrivals counted, not people</p>
+        <ChangeText c={c} />
+        {b.precision === 'DAY' && <TrendBars days={b.byDay} metric="seller_arrivals" unit="Arrivals" />}
+      </section>
+      <div className="mt-2 grid grid-cols-2 gap-2">
+        <section data-tier="B" data-card="exposure" className="min-w-0 rounded-xl border border-border bg-surface p-3">
+          <h3 className="text-[11px] font-semibold text-text-secondary">Exposure</h3>
+          <dl className="mt-1 grid gap-1.5">
+            <div><dt className="text-[10px] uppercase tracking-wider text-text-muted">Promotion detail views</dt>{v('promotion_views', 'font-display text-xl font-semibold')}</div>
+            <div><dt className="text-[10px] uppercase tracking-wider text-text-muted">Profile visits</dt>{v('profile_visits', 'font-display text-xl font-semibold')}</div>
+          </dl>
+        </section>
+        <section data-tier="B" data-card="destinations" className="min-w-0 rounded-xl border border-border bg-surface p-3">
+          <h3 className="text-[11px] font-semibold text-text-secondary">Destination mix</h3>
+          <ul className="mt-1 grid gap-1.5">
+            {mix.map(([k, label]) => (
+              <li key={k} data-mix={k} className="text-[10px] text-text-muted">
+                <div className="flex justify-between gap-1"><span>{label}</span>{k === 'seller_arrivals' ? <span className="font-semibold text-text-primary">{fmt(b.counts[k])}</span> : <dl><dt className="sr-only">{label}</dt>{v(k, 'font-semibold text-text-primary')}</dl>}</div>
+                <span className="mt-0.5 block h-1.5 overflow-hidden rounded-full bg-surface-raised" aria-hidden="true"><span className={`block h-full rounded-full ${SERIES[k]}`} style={{ width: `${(b.counts[k] / mixTop) * 100}%` }} /></span>
+              </li>
+            ))}
+          </ul>
+        </section>
+      </div>
+      <dl data-tier="C" className="mt-2 flex flex-wrap gap-1.5">
+        <div className="min-w-24 flex-1 rounded-lg bg-surface-raised px-2.5 py-1.5"><dt className="text-[10px] text-text-muted">Phone-button taps</dt>{v('phone_taps', 'text-sm font-semibold')}</div>
+        <div className="min-w-24 flex-1 rounded-lg bg-surface-raised px-2.5 py-1.5"><dt className="text-[10px] text-text-muted">Other external outbound</dt>{v('external_outbound', 'text-sm font-semibold')}</div>
+        <div className="min-w-24 flex-1 rounded-lg bg-surface-raised px-2.5 py-1.5"><dt className="text-[10px] text-text-muted">Placement impressions</dt><dd className="text-sm font-semibold">not measured</dd></div>
+        <div className="min-w-24 flex-1 rounded-lg bg-surface-raised px-2.5 py-1.5" data-sample><dt className="text-[10px] text-text-muted">Days with activity</dt><dd className="text-sm font-semibold">{b.byDay.filter(d => METRICS.some(([k]) => d.counts[k] > 0)).length} of {daysIn(covered)}</dd></div>
+      </dl>
+      {range && (range.from < covered.from || range.to > covered.to) && <p data-missing-days className="mt-1 text-[11px] text-text-muted">The synthetic history covers {span(coverage(a))}: days of the range outside it have no baseline data and are not counted.</p>}
+    </div>
+  )
+}
+
 // ---------- the report model shared by the screen, the CSV and the printable report ----------
 interface ReportRow { promotion_id: string; revision_no: number; title: string; state: PromotionState; kind: string; m: Counts | null; b: Counts | null }
 interface Report { title: string; meta: [string, string][]; keys: MetricKey[]; m: Measured; b: Baseline; rows: ReportRow[]; promotions: { id: string; rev: number | null; title: string; state: PromotionState; kind: string }[] }
@@ -114,7 +204,7 @@ function creatorReport(store: CreatorStore, creator: CreatorProfile, range: Rang
       ['Report', 'Creator campaign report (private, aggregate only)'], ['Creator', `${creator.display_name} (${creator.handle})`],
       ['Promotion', promo ? `${promo} · ${titleOf(promo)}` : 'All Promotions'], ['Date range', range ? `${range.from} to ${range.to} (Market-local days, EAT)` : 'invalid range: nothing selected'],
       ['Generated', `${dayTime(now)} (simulated clock)`], ['Session measurements as of', store.attributionUnavailable ? 'unavailable' : dayTime(now)],
-      ['Synthetic baseline as of', `${dayTime(baselineWatermark(a))} (metric version ${a.metric_version}; weekly rows counted whole when the week overlaps the range)`],
+      ['Synthetic baseline as of', `${dayTime(baselineWatermark(a))} (metric version ${a.metric_version}; ${b.precision === 'DAY' ? 'canonical daily rows, exact Market-local days; weeks clipped to the range' : 'weekly rows only: whole weeks overlapping the range'})`],
     ],
   }
 }
@@ -128,7 +218,8 @@ function creatorCsv(rep: Report): string {
     ...rep.m.byDay.flatMap(d => metricRows('SESSION_MEASURED', d.day, ['', '', 'All in scope'], d.counts, rep.keys)),
     ...rep.rows.flatMap(r => (r.m ? metricRows('SESSION_MEASURED', range, [r.promotion_id, r.revision_no, r.title], r.m, rep.keys) : [])),
     ...metricRows('SYNTHETIC_BASELINE', range, ['', '', 'All in scope'], rep.b.counts, BASELINE_KEYS),
-    ...rep.b.weeks.flatMap(w => metricRows('SYNTHETIC_BASELINE', `${w.start} to ${w.end}`, ['', '', 'All in scope'], w.counts, BASELINE_KEYS)),
+    ...rep.b.byDay.flatMap(d => metricRows('SYNTHETIC_BASELINE', d.day, ['', '', 'All in scope'], d.counts, BASELINE_KEYS)),
+    ...rep.b.weeks.flatMap(w => metricRows('SYNTHETIC_BASELINE', `${w.start} to ${w.end}${w.partial ? ' (part of the week inside the range)' : ''}`, ['', '', 'All in scope'], w.counts, BASELINE_KEYS)),
     ...rep.rows.flatMap(r => (r.b ? metricRows('SYNTHETIC_BASELINE', range, [r.promotion_id, r.revision_no, r.title], r.b, BASELINE_KEYS) : [])),
     [], ['promotion_id', 'published_revision', 'promotion_title', 'status_now', 'business'],
     ...rep.promotions.map(p => [p.id, p.rev ?? 'never published', p.title, PROMOTION_STATE_LABEL[p.state], p.kind]),
@@ -150,9 +241,14 @@ export function CreatorAnalytics({ creator }: { creator: CreatorProfile }) {
   const { m, b } = rep
   const bFresh = freshness(baselineWatermark(a), now)
   const own = promotionsOf(state, creator.creator_id)
+  const ids = new Set(own.map(p => p.promotion_id))
   const csvName = `adulis-creator-report-${creator.public_slug}-${range.from}-${range.to}.csv`
+  const presets: [string, Range][] = [['Last 7 days', { from: addDays(today, -6), to: today }], ['Last 28 days', { from: addDays(today, -27), to: today }], ['All history', { from: first, to: today }]]
   return (
     <div data-creator-analytics>
+      <div role="group" aria-label="Period" className="mb-2 flex flex-wrap gap-1.5">
+        {presets.map(([label, r]) => <button key={label} type="button" data-range-preset={label} aria-pressed={range.from === r.from && range.to === r.to} onClick={() => setRange(r)} className={`min-h-9 rounded-full border px-3 text-xs font-semibold ${range.from === r.from && range.to === r.to ? 'border-brand bg-brand-muted text-brand-dark' : 'border-border text-text-secondary'}`}>{label}</button>)}
+      </div>
       <RangeFields range={range} onChange={setRange} min={first} max={today} />
       {!valid && <p role="alert" data-range-error className="mt-2 rounded-lg bg-danger-bg p-2 text-xs text-text-primary">The start date is after the end date: choose a valid range.</p>}
       <label className="mt-3 flex flex-col gap-1 text-[11px] font-semibold text-text-secondary">
@@ -165,6 +261,9 @@ export function CreatorAnalytics({ creator }: { creator: CreatorProfile }) {
       <p data-freshness={bFresh} className="mt-3 text-xs leading-relaxed text-text-secondary">Generated {dayTime(now)} on the simulated clock. Session measurements as of {attributionUnavailable ? '— (unavailable)' : dayTime(now)}. Synthetic baseline as of {dayTime(baselineWatermark(a))}: a fixed baseline, not live measurement.</p>
       {bFresh === 'STALE' && <p role="status" data-stale className="mt-2 rounded-lg bg-warning-bg p-2 text-xs text-text-primary">The baseline is more than a day old: figures may be out of date. Last refresh {dayTime(baselineWatermark(a))}.</p>}
 
+      <Label>Referral performance</Label>
+      <ReferralOverview creatorId={promo ? undefined : creator.creator_id} range={valid ? range : null} inScope={row => ids.has(row.promotion_id) && (!promo || row.promotion_id === promo)} hook="data-analytics-metric" />
+
       <Label>Measured in this session</Label>
       <div data-measured>
         <MeasuredNote />
@@ -176,14 +275,6 @@ export function CreatorAnalytics({ creator }: { creator: CreatorProfile }) {
         <Excluded m={m} />
       </div>
 
-      <Label>Synthetic baseline</Label>
-      <div data-baseline>
-        <p data-synthetic className="rounded-lg bg-warning-bg p-2 text-[11px] leading-snug text-text-primary">{a.label}. Counts are actions, not unique people, and never sales. Shown apart from session measurement and never added to it.</p>
-        <div className="mt-2">
-          {b.hasData ? <CountsGrid counts={b.counts} keys={BASELINE_KEYS} hook="data-analytics-metric" /> : <p role="status" data-baseline-state="empty" className="rounded-xl bg-surface-raised p-3 text-sm text-text-secondary">No baseline weeks in this range.</p>}
-        </div>
-      </div>
-
       <Label>Over time</Label>
       <label className="mb-2 flex items-center gap-2 text-[11px] font-semibold text-text-secondary">
         <span>Metric</span>
@@ -193,9 +284,9 @@ export function CreatorAnalytics({ creator }: { creator: CreatorProfile }) {
       </label>
       <p className="mb-1 text-[11px] font-semibold text-text-muted">Session, by day</p>
       {m.byDay.length ? <Bars hook="data-measured-day" rows={m.byDay.map(d => ({ key: d.day, label: shortDay(d.day), value: d.counts[metric] }))} /> : <p className="text-xs text-text-muted">No measured days in this range.</p>}
-      <p className="mb-1 mt-3 text-[11px] font-semibold text-text-muted">Synthetic baseline, by week</p>
+      <p className="mb-1 mt-3 text-[11px] font-semibold text-text-muted">Synthetic baseline, by week{b.precision === 'DAY' ? ' (from daily rows; a part week counts only its days in the range, marked *)' : ' (weekly rows only: whole weeks)'}</p>
       {metric === 'placement_impressions' ? <p className="text-xs text-text-muted">The baseline has no placement impressions (the For You experiment is off by default).</p>
-        : b.weeks.length ? <Bars hook="data-week" rows={b.weeks.map(w => ({ key: w.start, label: shortDay(w.start), value: w.counts[metric] }))} /> : <p className="text-xs text-text-muted">No baseline weeks in this range.</p>}
+        : b.weeks.length ? <Bars hook="data-week" rows={b.weeks.map(w => ({ key: w.start, label: `${shortDay(w.start)}${w.partial ? '*' : ''}`, value: w.counts[metric] }))} /> : <p className="text-xs text-text-muted">No baseline weeks in this range.</p>}
 
       <Label>Destinations</Label>
       <div data-destinations>
@@ -316,7 +407,7 @@ export function SellerReferralPerformance({ store, sellerId }: { store: CreatorS
       {m.byRevision.length > 0 && <ul className="mt-2 flex flex-col gap-2">{m.byRevision.map(x => rowItem(`${x.promotion_id}#${x.revision_no}`, { 'data-perf-measured-promotion': x.promotion_id }, `${titleOf(x.promotion_id, x.revision_no)} · revision ${x.revision_no}`, x.counts))}</ul>}
       <Excluded m={m} />
       <h2 className="mb-2 mt-5 text-xs font-semibold uppercase tracking-wider text-text-muted">Synthetic baseline</h2>
-      <p data-synthetic className="rounded-lg bg-warning-bg p-2.5 text-xs leading-snug text-text-primary">{a.label}. Counts are actions, not unique people, and never sales, Orders or revenue. Weeks overlapping the range are counted whole.</p>
+      <p data-synthetic className="rounded-lg bg-warning-bg p-2.5 text-xs leading-snug text-text-primary">{a.label}. Counts are actions, not unique people, and never sales, Orders or revenue. {b.precision === 'DAY' ? 'Counted by exact Market-local day from the daily rows.' : 'Weeks overlapping the range are counted whole (weekly rows only).'}</p>
       <h3 className="mb-2 mt-3 text-[11px] font-semibold uppercase tracking-wider text-text-muted">By Creator</h3>
       <ul className="flex flex-col gap-2">
         {bCreators.size === 0 && <li className="text-sm text-text-muted">No Creator referral activity for this Seller in this range.</li>}

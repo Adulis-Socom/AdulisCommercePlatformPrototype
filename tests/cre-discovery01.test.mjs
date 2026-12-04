@@ -182,9 +182,13 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 
     await shot('promotion-external-warning')
     await click(page.getByRole('button', { name: 'Done' }))
     await click(ext.locator('[data-outbound="WEBSITE"]'))
+    // STAB-005 (IR-088, BLK-PRES-C4): the fixture website is fictional, so the confirmation is simulated: a button, no link, nothing opened.
     const wl = page.locator('[data-outbound-warning="WEBSITE"] [data-outbound-go]')
-    t.ck('Website: warning, https link opened in a new tab with noopener', /^https:\/\//.test(await wl.getAttribute('href')) && (await wl.getAttribute('target')) === '_blank' && /noopener/.test(await wl.getAttribute('rel')))
-    await click(page.getByRole('button', { name: 'Stay on Adulis' }))
+    t.ck('Website: warning kept, the Continue control is an inert simulated button (no href, no anchor in the sheet)', (await wl.evaluate(e => e.tagName)) === 'BUTTON' && (await page.locator('[data-outbound-warning="WEBSITE"] a').count()) === 0 && /simulated/i.test(await wl.innerText()))
+    const pagesBefore = page.context().pages().length, urlBefore = page.url()
+    await click(wl)
+    t.ck('Website: confirming shows the simulated result, opens no tab and keeps the address', (await page.locator('[data-outbound-simulated="WEBSITE"]').count()) === 1 && page.context().pages().length === pagesBefore && page.url() === urlBefore)
+    await click(page.getByRole('button', { name: 'Done' }))
     await noOverflow('External Promotion')
 
     // ======================= B. Public browser Buyer (Guest) =======================

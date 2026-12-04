@@ -115,8 +115,9 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 
     await click(page.getByRole('tab', { name: 'Following', exact: true }), 500)
     await click(page.locator('#home-channel-panel [data-promotion-card="CRE-01-PR06"] button'))
     await click(page.locator('[data-external-business] [data-outbound="WEBSITE"]'))
-    await page.locator('[data-outbound-go]').evaluate(a => a.removeAttribute('href')) // nothing is dialled in the test: the confirmation click is what counts
+    // STAB-005: the confirmation is an inert simulated button (nothing is dialled or opened); the confirmation click is what counts
     await click(page.locator('[data-outbound-go]'))
+    await click(page.locator('[data-outbound-warning]').getByRole('button', { name: 'Done', exact: true }))
     s = await attr()
     const tap = genuine(s, e => e.kind === 'EXTERNAL_OUTBOUND').at(-1)
     t.ck('confirmed website tap recorded as EXTERNAL_OUTBOUND for CRE-01, with no Seller credit and no contact value', !!tap && tap.creator_id === 'CRE-01' && tap.promotion_id === 'CRE-01-PR06' && tap.seller_id === null && tap.contact_type === 'WEBSITE' && ![rev('CRE-01-PR06').external.website, rev('CRE-01-PR06').external.address].some(v => JSON.stringify(s).includes(v)), tap)

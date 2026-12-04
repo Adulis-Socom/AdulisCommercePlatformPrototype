@@ -44,7 +44,8 @@ export type BuyerId = keyof typeof BUYER_RECORDS
 export const BUYERS: Readonly<Record<BuyerId, BuyerRecord>> = BUYER_RECORDS
 export const BUYER_IDS = Object.keys(BUYER_RECORDS) as BuyerId[]
 
-export type CollectionItem = { readonly product: ProductId } | { readonly post: ShoppablePostId }
+/** `at`: SAVED-FIX-01, the source's saved time (date or ISO) when the dataset states one; absent = unknown (insertion order). */
+export type CollectionItem = ({ readonly product: ProductId } | { readonly post: ShoppablePostId }) & { readonly at?: string }
 
 export interface CollectionRecord {
   readonly owner: BuyerId

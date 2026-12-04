@@ -236,6 +236,29 @@ export function validateCreatorFixtures(fx: CreatorFixtures, mk: MarketplaceInpu
       if ((!types.has('PRODUCT') && row.product_clicks) || (!types.has('SCENE') && row.scene_clicks)) err('analytics', key, 'clicks on a target type the revision does not tag')
     }
   }
+  // STAB-006: the canonical daily rows (when carried) are well formed, inside the synthetic history, and reconcile exactly with the derived weekly rows.
+  if (A.creator_daily && A.promotion_daily) {
+    const first = A.weeks[0]?.start ?? '', last = A.weeks.at(-1)?.end ?? ''
+    const weekOf = (d: string) => A.weeks.find(w => d >= w.start && d <= w.end)?.start
+    const sums = new Map<string, number[]>()
+    const add = (k: string, v: number[]) => { const s = sums.get(k) ?? v.map(() => 0); sums.set(k, s.map((x, i) => x + v[i])) }
+    for (const r of A.creator_daily) {
+      if (r.synthetic !== true || !/^\d{4}-\d{2}-\d{2}$/.test(r.day) || r.day < first || r.day > last || !nat(r.profile_visits)) err('analytics-daily', `${r.creator_id}@${r.day}`, 'creator day: synthetic, inside the history, count >= 0')
+      else add(`C|${r.creator_id}|${weekOf(r.day)}`, [r.profile_visits])
+    }
+    for (const r of A.promotion_daily) {
+      const v = [r.detail_views, r.product_clicks, r.scene_clicks, r.seller_arrivals, r.phone_taps, r.website_taps]
+      if (r.synthetic !== true || !/^\d{4}-\d{2}-\d{2}$/.test(r.day) || r.day < first || r.day > last || !v.every(nat) || !promos.has(r.promotion_id)) err('analytics-daily', `${r.promotion_id}@${r.day}`, 'promotion day: known Promotion, synthetic, inside the history, counts >= 0')
+      else add(`P|${r.promotion_id}|${weekOf(r.day)}`, v)
+    }
+    const weekly = new Map<string, number[]>([
+      ...A.creator_weekly.map(r => [`C|${r.creator_id}|${r.week_start}`, [r.profile_visits]] as [string, number[]]),
+      ...A.promotion_weekly.map(r => [`P|${r.promotion_id}|${r.week_start}`, [r.detail_views, r.product_clicks, r.scene_clicks, r.seller_arrivals, r.phone_taps, r.website_taps + r.social_taps + r.address_taps]] as [string, number[]]),
+    ])
+    for (const k of new Set([...sums.keys(), ...weekly.keys()])) if (JSON.stringify(sums.get(k)) !== JSON.stringify(weekly.get(k))) err('analytics-reconcile', k, 'daily rows do not add up to the weekly row')
+    for (const d of dupes(A.promotion_daily.map(r => `${r.promotion_id}@${r.day}`))) err('duplicate-id', 'promotion_daily', d)
+    for (const d of dupes(A.creator_daily.map(r => `${r.creator_id}@${r.day}`))) err('duplicate-id', 'creator_daily', d)
+  }
   for (const d of dupes(A.promotion_weekly.map(r => `${r.promotion_id}@${r.week_start}`))) err('duplicate-id', 'promotion_weekly', d)
   for (const d of dupes(A.creator_weekly.map(r => `${r.creator_id}@${r.week_start}`))) err('duplicate-id', 'creator_weekly', d)
 

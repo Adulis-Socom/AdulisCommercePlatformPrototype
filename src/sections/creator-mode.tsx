@@ -27,7 +27,9 @@ import { BottomNav, IconChart, IconGrid, IconHome, IconUser, PhoneFrame, usePhot
 import { CreatorApplication, CreatorBadge, HandleEditor, STATE_LABEL, SimulatedAuthorization, Result } from './creator-application'
 import { DISCLOSURE_LABEL, PromotionEditor } from './creator-promotion-editor'
 // Circular on purpose (render time only): the analytics tab reads PROMOTION_STATE_LABEL from this file.
-import { CreatorAnalytics } from './creator-analytics'
+import { CreatorAnalytics, ReferralOverview } from './creator-analytics'
+import { addDays, coverage } from '../creator/reports'
+import { checkCreatorMedia, mediaMode, mediaSummary, setMediaMode, type MediaMode } from '../creator/media-check'
 
 type Tab = 'home' | 'promotions' | 'analytics' | 'you'
 export interface ModeSwitch { key: 'buyer' | 'seller'; label: string; go: () => void }
@@ -162,25 +164,32 @@ export function PromotionThumb({ images, title, className }: { images: readonly 
     ? <img src={shown} alt={first.alt} loading="lazy" decoding="async" onError={failed} data-photo className={`flex-shrink-0 object-cover ${className}`} />
     : <span role="img" aria-label={`${title}: photo not available`} data-photo-placeholder className={`flex flex-shrink-0 items-center justify-center bg-brand-muted font-display font-bold text-brand-dark ${className}`}>{initials(title)}</span>
 }
-function SyntheticNote() {
-  return <p data-synthetic className="mt-2 rounded-lg bg-warning-bg p-2 text-[11px] leading-snug text-text-primary">{CREATOR_DATA?.analytics.label}. Counts are actions, not unique people, and never sales.</p>
-}
 
-/** Totals of the synthetic baseline over every week of the dataset, for one Creator's Promotions (non-financial counts only). */
-function totalsFor(creatorId: string, promotionIds: readonly string[]) {
-  const a = CREATOR_DATA!.analytics
-  const rows = a.promotion_weekly.filter(w => promotionIds.includes(w.promotion_id))
-  const sum = (k: 'detail_views' | 'product_clicks' | 'scene_clicks' | 'seller_arrivals' | 'phone_taps' | 'website_taps' | 'social_taps' | 'address_taps') => rows.reduce((n, r) => n + r[k], 0)
-  return {
-    profile_visits: a.creator_weekly.filter(w => w.creator_id === creatorId).reduce((n, w) => n + w.profile_visits, 0),
-    detail_views: sum('detail_views'), product_clicks: sum('product_clicks'), scene_clicks: sum('scene_clicks'), seller_arrivals: sum('seller_arrivals'),
-    external_taps: sum('phone_taps') + sum('website_taps') + sum('social_taps') + sum('address_taps'),
-  }
+/**
+ * STAB-005 (prototype setting, FDS): which media rule Promotion publication uses on this device. Demo placeholder mode keeps the committed metadata and
+ * labels missing photos; strict mode requires every photo file to be found by a real request (404 = unavailable). Never changes a Promotion record.
+ */
+function MediaCheckPanel() {
+  useCreators() // re-render with the store (it follows media-check changes)
+  const mode = mediaMode(), m = mediaSummary()
+  const found = !m.checked ? 'Photo files not checked on this device yet.' : m.checking ? `Checking ${m.planned} Promotion photo files…` : `${m.present} of ${m.planned} Promotion photo files found on this device${m.absent ? `; ${m.absent} missing` : ''}.`
+  return (
+    <section data-media-check={mode} className="mb-3 rounded-xl border border-border bg-surface p-3 text-xs">
+      <label className="flex flex-col gap-1 font-semibold text-text-secondary">
+        <span>Photo readiness (prototype setting)</span>
+        <select data-media-mode value={mode} onChange={e => setMediaMode(e.target.value as MediaMode)} className="h-10 rounded-lg border border-border bg-surface px-2 text-sm text-text-primary">
+          <option value="DEMO_PLACEHOLDER">Demo placeholder mode: files may be absent</option>
+          <option value="STRICT">Strict: publish only with photo files present</option>
+        </select>
+      </label>
+      <p className="mt-2 leading-relaxed text-text-secondary" data-media-note>{mode === 'DEMO_PLACEHOLDER'
+        ? 'Demo placeholder mode: Promotions follow the recorded photo metadata. A photo whose file is not on this device shows a labelled placeholder; nothing claims the file exists.'
+        : 'Strict: a Promotion is public only while every one of its photo files is actually served (checked by a request; a missing file keeps it Private with "Promotion photos are not ready"). Switching back changes nothing permanently.'}</p>
+      <p className="mt-1 text-text-muted" data-media-found={m.checked && !m.checking ? `${m.present}/${m.planned}` : 'unchecked'}>{found}</p>
+      <button type="button" data-media-recheck onClick={() => void checkCreatorMedia()} className="mt-2 min-h-9 rounded-lg border border-border px-2.5 font-semibold">Check photo files now</button>
+    </section>
+  )
 }
-const METRICS = [
-  ['profile_visits', 'Profile visits'], ['detail_views', 'Promotion detail views'], ['product_clicks', 'Product clicks'], ['scene_clicks', 'Scene clicks'],
-  ['seller_arrivals', 'Validated Seller arrivals'], ['external_taps', 'External contact taps'],
-] as const
 
 // ---------- Home ----------
 function HomeTab({ creator, onTab }: { creator: CreatorProfile; onTab: (t: Tab) => void }) {
@@ -204,7 +213,9 @@ function HomeTab({ creator, onTab }: { creator: CreatorProfile; onTab: (t: Tab) 
       .map(p => { const s = status.get(p.promotion_id)!; return { key: p.promotion_id, text: `${title(p)}: ${s.state === 'RESTRICTED' ? 'restricted by Adulis moderation' : s.reasons.map(r => REASON_LABEL[r] ?? r).join('; ')}` } }),
     ...linksOf(state, creator.creator_id).filter(l => l.status === 'REAUTH_REQUIRED').map(l => ({ key: l.link_id, text: `${PROVIDER_LABEL[l.provider]} ${l.handle}: authorize again to keep it verified` })),
   ]
-  const totals = totalsFor(creator.creator_id, promos.map(p => p.promotion_id))
+  // CRE-UX-01: Home shows the last 28 days of the synthetic history (compared with the 28 days before), in the same hierarchy as Analytics.
+  const history = coverage(CREATOR_DATA!.analytics), recent = { from: addDays(history.to, -27), to: history.to }
+  const own = new Set(promos.map(p => p.promotion_id))
   return (
     <div data-creator-home>
       <div className="flex items-center gap-3">
@@ -295,11 +306,11 @@ function HomeTab({ creator, onTab }: { creator: CreatorProfile; onTab: (t: Tab) 
         {issues.map(i => <li key={i.key} data-issue={i.key} className="rounded-xl border border-warning bg-warning-bg p-3 text-xs leading-relaxed text-text-primary">{i.text}</li>)}
       </ul>
 
-      <Label>Referral performance · all {CREATOR_DATA!.analytics.weeks.length} weeks</Label>
-      <dl data-referral-summary className="grid grid-cols-2 gap-2">
-        {METRICS.map(([k, label]) => <div key={k} className="rounded-xl bg-surface-raised p-3"><dt className="text-[10px] font-semibold uppercase tracking-wider text-text-muted">{label}</dt><dd className="font-display text-lg font-semibold" data-metric={k}>{fmt(totals[k])}</dd></div>)}
-      </dl>
-      <SyntheticNote />
+      <Label>Referral performance · last 28 days</Label>
+      <div data-referral-summary>
+        <ReferralOverview creatorId={creator.creator_id} range={recent} inScope={row => own.has(row.promotion_id)} hook="data-metric" />
+        <button type="button" data-open-analytics onClick={() => onTab('analytics')} className="mt-2 min-h-11 text-xs font-semibold text-brand-text underline">Open Analytics for other periods, Promotions and exports</button>
+      </div>
       {claim && <ClaimSheet creator={creator} claimId={claim} onClose={m => { setClaim(null); if (m) setMsg({ ok: true, text: m }) }} />}
     </div>
   )
@@ -421,6 +432,7 @@ function PromotionsTab({ account, creator }: { account: string; creator: Creator
   const small = 'min-h-9 rounded-lg border border-border px-2.5 text-xs font-semibold'
   return (
     <div data-creator-promotions>
+      <MediaCheckPanel />
       {draft && <Button style={{ width: '100%' }} onClick={() => setAuthoring('new')} data-new-promotion>New Promotion</Button>}
       <div className="-mx-4 mt-3 flex gap-1.5 overflow-x-auto px-4 pb-1" role="group" aria-label="Filter Promotions by state">
         {chip('ALL', 'All', promos.length)}

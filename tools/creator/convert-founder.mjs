@@ -23,7 +23,7 @@ export const DERIVATIONS = [
   'consents: type SELF_PROMOTION when the Creator owns the Seller, else OFFICIAL_PARTNERSHIP (official_partnership true) or INDEPENDENT_RECOMMENDATION; requested_at = revision authored_at; decided_at = requested_at + 1 day capped at the snapshot (a REVOKED consent: the CONSENT_REVOKED notification time); decision_actor = the Seller Owner member; NOT_REQUESTED consents have no record',
   'moderation_cases: CRE-CASE-01 OPEN + TEMPORARY_SUPPRESSION (reporter BUSINESS); CRE-CASE-02 ACTIONED + SUSPEND_CREATOR by OP-FO-01 at the report time (founder reason REVIEW_REQUIRED -> OTHER); CRE-CASE-03 is DERIVED: the resolved CONSENT_REVOCATION record the runtime requires for the REVOKED consent of CRE-02-PR06',
   'follows / likes / saves: the founder rows plus derived times (follow = approval + n days, like = start + 1 day, save = start + 1 day 1 hour); the save collection is the Buyer default Collection (DEFAULT_SAVED)',
-  'analytics: daily rows aggregated to the runtime weekly shape (7-day weeks ending the day before the snapshot), totals preserved; social_taps / address_taps = 0; qualified_placement_impressions = null; seller_referral_daily verified equal to the registered promotion_daily rows and not carried',
+  'analytics: the founder daily rows are carried as the canonical creator_daily / promotion_daily (report days rebased, revision_id -> revision_no; STAB-006) and also aggregated to the runtime weekly shape (7-day weeks ending the day before the snapshot), totals preserved; social_taps / address_taps = 0; qualified_placement_impressions = null; seller_referral_daily verified equal to the registered promotion_daily rows and not carried',
   'referral_contexts: seven deterministic illustrative contexts (one valid, six rejection cases) with hand-stated expectations; exports, handle_aliases, business_claims: empty (the founder package has none)',
   'notifications / scenarios: carried verbatim (times rebased) as optional fixture fields',
 ]
@@ -212,21 +212,32 @@ export function convertFounder(src, { operations, media = new Map(), sourceSha25
   const weeks = []
   for (let end = lastDay; end >= firstDay; end = addDay(end, -7)) weeks.unshift({ start: addDay(end, -6), end })
   const weekOf = d => weeks.find(w => d >= w.start && d <= w.end) ?? fail(`report day ${d} is outside the derived weeks`)
-  const creatorWeekly = new Map(), promotionWeekly = new Map()
+  const creatorWeekly = new Map(), promotionWeekly = new Map(), creatorDaily = [], promotionDaily = []
   for (const r of src.profile_daily) {
+    creatorDaily.push({ creator_id: r.creator_id, day: day(r.report_date), profile_visits: r.profile_visits, synthetic: true })
     const w = weekOf(day(r.report_date)), k = `${r.creator_id}@${w.start}`
     const row = creatorWeekly.get(k) ?? { creator_id: r.creator_id, week_start: w.start, week_end: w.end, profile_visits: 0, synthetic: true }
     row.profile_visits += r.profile_visits; creatorWeekly.set(k, row)
   }
   for (const r of src.promotion_daily) {
     const w = weekOf(day(r.report_date)), k = `${r.promotion_id}@${w.start}`, rev = revById.get(r.revision_id) ?? fail(`analytics row of unknown revision ${r.revision_id}`)
+    promotionDaily.push({ promotion_id: r.promotion_id, revision_no: rev.revision_no, day: day(r.report_date), detail_views: r.views, product_clicks: r.product_clicks, scene_clicks: r.scene_clicks, seller_arrivals: r.seller_arrivals, phone_taps: r.phone_taps, website_taps: r.website_taps, synthetic: true })
     const row = promotionWeekly.get(k) ?? { promotion_id: r.promotion_id, revision_no: rev.revision_no, week_start: w.start, week_end: w.end, detail_views: 0, qualified_placement_impressions: null, product_clicks: 0, scene_clicks: 0, seller_arrivals: 0, phone_taps: 0, website_taps: 0, social_taps: 0, address_taps: 0, synthetic: true }
     row.detail_views += r.views; row.product_clicks += r.product_clicks; row.scene_clicks += r.scene_clicks; row.seller_arrivals += r.seller_arrivals; row.phone_taps += r.phone_taps; row.website_taps += r.website_taps
     promotionWeekly.set(k, row)
   }
+  // STAB-006: seller_referral_daily must be exactly promotion_daily projected onto the Promotion's registered Seller, so promotion_daily alone stays canonical.
+  const projected = new Map(src.promotion_daily.map(r => [`${r.promotion_id}|${r.revision_id}|${r.report_date}`, r]))
+  for (const r of src.seller_referral_daily) {
+    const p = projected.get(`${r.promotion_id}|${r.revision_id}|${r.report_date}`) ?? fail(`seller_referral_daily row without a promotion_daily row: ${r.promotion_id} ${r.report_date}`)
+    if (r.seller_id !== sellerOf(r.promotion_id) || r.product_clicks !== p.product_clicks || r.scene_clicks !== p.scene_clicks || r.seller_arrivals !== p.seller_arrivals) fail(`seller_referral_daily disagrees with promotion_daily: ${r.promotion_id} ${r.report_date}`)
+  }
+  const withSeller = src.promotion_daily.filter(r => sellerOf(r.promotion_id)).length
+  if (withSeller !== src.seller_referral_daily.length) fail(`seller_referral_daily has ${src.seller_referral_daily.length} rows, promotion_daily has ${withSeller} rows with a Seller`)
   const analytics = {
-    label: 'SYNTHETIC DEMO BASELINE: founder-package demo history (scope SYNTHETIC_HISTORY), not real traffic, not Seller revenue, not purchases', metric_version: src.promotion_daily[0].metric_version, generated_by: 'tools/creator/convert-founder.mjs (daily -> weekly, totals preserved)',
+    label: 'SYNTHETIC DEMO BASELINE: founder-package demo history (scope SYNTHETIC_HISTORY), not real traffic, not Seller revenue, not purchases', metric_version: src.promotion_daily[0].metric_version, generated_by: 'tools/creator/convert-founder.mjs (founder daily rows canonical; weekly derived, totals preserved)',
     weeks, creator_weekly: sortBy([...creatorWeekly.values()], r => `${r.creator_id}|${r.week_start}`), promotion_weekly: sortBy([...promotionWeekly.values()], r => `${r.promotion_id}|${r.week_start}`),
+    creator_daily: sortBy(creatorDaily, r => `${r.creator_id}|${r.day}`), promotion_daily: sortBy(promotionDaily, r => `${r.promotion_id}|${r.day}|${r.revision_no}`),
   }
 
   const fixtures = {

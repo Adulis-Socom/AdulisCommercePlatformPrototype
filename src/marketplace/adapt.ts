@@ -175,7 +175,7 @@ function conversations(): Record<string, ConversationRecord> {
 function collections(): Record<string, CollectionRecord> {
   return Object.fromEntries(OPERATIONS.collections.map(c => [c.collection_id, {
     owner: c.buyer_id as CollectionRecord['owner'], name: c.name, ...(c.is_default ? { isDefault: true } : {}),
-    items: OPERATIONS.saves.filter(s => s.collection_id === c.collection_id).map(s => (s.entity_type === 'PRODUCT' ? { product: s.entity_id } : { post: s.entity_id })) as unknown as CollectionRecord['items'],
+    items: OPERATIONS.saves.filter(s => s.collection_id === c.collection_id).map(s => (s.entity_type === 'PRODUCT' ? { product: s.entity_id, at: s.saved_at } : { post: s.entity_id, at: s.saved_at })) as unknown as CollectionRecord['items'],
   }]))
 }
 
