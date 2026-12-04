@@ -58,8 +58,9 @@ run({ width: 1440, height: 900 }, async (page, h) => {
   h.ck('preview shows photo, name and From price', await page.getByRole('img', { name: /Preview of Test Linen Dress/ }).count() === 1 && /From|ETB 1,800/.test(await txt(page)));
   await h.shot(path.join(OUT, 'product-editor-preview-1440.png'), { fullPage: true });
   await page.getByRole('button', { name: 'Close preview' }).click();
+  await page.locator('#pf-origin').click(); await page.locator('#pf-origin').press('Enter'); // ORIGIN-01 (S4): a new Product needs a country or an explicit Unknown origin
   await page.getByRole('button', { name: 'Publish Product' }).click(); await h.settle();
-  h.ck('publish: success banner (simulated), status published', /Published \(simulated\)/.test(await txt(page)) && await page.getByRole('button', { name: 'Save changes' }).count() === 1, (await txt(page)).slice(0, 300));
+  h.ck('publish: status published (UX-FEEDBACK-01: banner became a toast, subtitle shows the state)', /· Published/.test(await txt(page)) && await page.getByRole('button', { name: 'Save changes' }).count() === 1, (await txt(page)).slice(0, 300));
   // persistence: back to list shows it, then full reload keeps it
   await page.getByRole('button', { name: /Back to Products/ }).click(); await h.settle();
   t = await txt(page);

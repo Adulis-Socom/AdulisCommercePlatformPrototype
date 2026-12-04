@@ -19,8 +19,9 @@ await suite('tax003', { width: 1440, height: 900 }, async (page, t) => {
     await steps()
     await page.locator('input[type=file]').setInputFiles(png); await t.settle(700)
     await page.getByLabel('Price (ETB)').fill('900'); await page.getByLabel('Available quantity').fill('4')
+    await page.locator('#pf-origin').click(); await page.locator('#pf-origin').press('Enter') // ORIGIN-01 (S4): a new Product needs a country or an explicit Unknown origin
     await page.getByRole('button', { name: 'Publish Product' }).click(); await t.settle()
-    t.ck(`${name} published`, /Published \(simulated\)/.test(await content()), (await content()).slice(0, 300))
+    t.ck(`${name} published`, /· Published/.test(await content()), (await content()).slice(0, 300))
   }
   await t.open(); await t.section('Seller Console')
   await create('Charm Test Bracelet', async () => {

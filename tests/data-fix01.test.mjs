@@ -34,8 +34,9 @@ await suite('data-fix01', { width: 1440, height: 900 }, async (page, t) => {
   await page.getByLabel('Price (ETB)').or(page.getByLabel('Base price (ETB)')).first().fill('900')
   const rows = { 'Plain / Fancy': ['1100', '1'], 'Plain / Plain': ['1000', '2'], 'Fancy / Fancy': ['1300', '0'], 'Fancy / Plain': ['1200', '4'] }
   for (const [label, [price, stock]] of Object.entries(rows)) { await page.getByLabel(`${label} price`).fill(price); await page.getByLabel(`${label} stock`).fill(stock) }
+  await page.locator('#pf-origin').click(); await page.locator('#pf-origin').press('Enter') // ORIGIN-01 (S4): a new Product needs a country or an explicit Unknown origin
   await page.getByRole('button', { name: 'Publish Product' }).click(); await t.settle()
-  t.ck('published through the Seller Console', /Published \(simulated\)/.test(await body(page)), (await body(page)).slice(0, 300))
+  t.ck('published through the Seller Console', /· Published/.test(await body(page)), (await body(page)).slice(0, 300)) // UX-FEEDBACK-01 (S2): the banner became a toast; the editor subtitle shows the state
 
   // ---- IR-050: the option-count limit never truncates silently ----
   await page.getByRole('button', { name: 'Add an option' }).click()
