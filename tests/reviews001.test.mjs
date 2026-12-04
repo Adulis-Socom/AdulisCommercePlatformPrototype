@@ -1,6 +1,7 @@
 // REVIEWS-001 (FR-031), Batch 25O of PROTO-AUTONOMOUS-008: scalable Seller Console Reviews on the marketplace dataset (internal simulation).
 //   Separate Seller Service and Product Quality tabs; summary per tab (overall, recent 30 days, previous 30 days, change, explicit insufficient-data state); default
-//   window = last 30 days on the SIMULATION clock; selectable windows; rating filters; sorting; bounded pages with "Load older reviews"; Product selection with
+//   window = last 30 days on the SIMULATION clock; selectable windows; rating filters; sorting; bounded pages of 15 (REVIEW-UX-02: "Load more reviews", older-reviews
+//   expansion and the 0..31 paging boundaries are driven in tests/review-ux02.test.mjs; DS-08 has only 10 reviews); Product selection with
 //   per-Product statistics; catalogue-wide Product Quality from individual ratings; timestamps; a review posted, moderated or approved in the session, and the
 //   clock advanced, change the numbers; nothing in the Current MVP.
 // REAL app, 1440x900 and 390x844. Expected values are computed here from the RAW source rows (operations.json) with an independent age rule, and compared with
@@ -30,7 +31,7 @@ function expectSummary(rows, now) {
   const o = agg(within(rows, now, 0, null)), re = agg(within(rows, now, 0, 30)), pr = agg(within(rows, now, 30, 60))
   const sufficient = a => a.count >= 3
   const win = a => ({ count: a.count, value: sufficient(a) ? fmt(a.avg) : 'Not enough data', state: sufficient(a) ? 'OK' : 'INSUFFICIENT' })
-  let change = { value: 'Not enough data', state: 'INSUFFICIENT' }
+  let change = { value: 'Insufficient comparison data', state: 'INSUFFICIENT' } // REVIEW-UX-02 wording
   if (sufficient(re) && sufficient(pr)) { const d = r2(r2(re.avg) - r2(pr.avg)); change = d === 0 ? { value: 'No change', state: 'FLAT' } : { value: `${d > 0 ? '+' : '−'}${Math.abs(d).toFixed(2)} ${d > 0 ? '▲ Up' : '▼ Down'}`, state: d > 0 ? 'UP' : 'DOWN' } }
   return { overall: { count: o.count, value: fmt(o.avg) }, recent: win(re), previous: win(pr), change }
 }
@@ -97,10 +98,10 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 
     const text0 = await sel('[data-service-review]').first().innerText()
     t.ck('each review shows its timestamp (the source published_at, formatted)', text0.includes(fmtIso(ops.reviews.find(r => r.review_id === in30[0].id).published_at)) && (await sel('[data-service-review] time').count()) === ids.length)
     t.ck('no review older than 30 days is rendered on the default view', (await rowAttrs('data-service-review', 'data-at')).every(a => NOW0 - Date.parse(a) < 30 * DAY))
-    t.ck('"Load older reviews" is offered (newest-first) with the remaining count', in30.length > PAGE_SIZE && (await sel('[data-review-more]').innerText()).startsWith('Load older reviews') && (await sel('[data-review-more]').innerText()).includes(`(${in30.length - PAGE_SIZE} more)`))
-    await sel('[data-review-more]').click(); await d.settle(200)
-    sh = await shown()
-    t.ck('loading older reviews adds the next page (bounded) and the control disappears when everything in the window is shown', sh.rendered === in30.length && (await sel('[data-review-more]').count()) === 0 && (await sel('[data-service-review]').count()) === in30.length, sh)
+    const older = svc.filter(r => NOW0 - r.ms >= 30 * DAY).sort((a, b) => b.ms - a.ms)
+    t.ck(`the ${in30.length} reviews of the window fit the first page of ${PAGE_SIZE}: no "Load more reviews"; the ${older.length} older ones are offered by the older-reviews expansion`, in30.length <= PAGE_SIZE && (await sel('[data-review-more]').count()) === 0 && (await sel('[data-review-older]').innerText()).startsWith(`Show ${older.length} older review`))
+    await sel('[data-review-older]').click(); await d.settle(200)
+    t.ck('the older-reviews expansion lists the older reviews below the window list, newest first, and the control disappears', (await sel('[data-review-older-rows] [data-service-review]').evaluateAll(els => els.map(e => e.getAttribute('data-service-review')))).join() === older.map(r => r.id).join() && (await sel('[data-review-older]').count()) === 0 && (await sel('[data-review-list] [data-service-review]').count()) === in30.length)
 
     // --- windows ---
     for (const [key, days] of [['60', 60], ['90', 90], ['all', null]]) {
@@ -134,7 +135,7 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 
     t.ck('Oldest first: timestamps never decrease, first is the oldest of the source', od.at.every((x, i) => i === 0 || od.at[i - 1] <= x) && od.at[0] === Math.min(...svc.map(r => r.ms)))
     t.ck('Highest rated: stars never increase', hi.stars.every((x, i) => i === 0 || hi.stars[i - 1] >= x) && hi.stars[0] === Math.max(...svc.map(r => r.stars)))
     t.ck('Lowest rated: stars never decrease', lo.stars.every((x, i) => i === 0 || lo.stars[i - 1] <= x) && lo.stars[0] === Math.min(...svc.map(r => r.stars)))
-    t.ck('with a non-time sort the control says "Load more reviews", not "Load older"', (await (async () => { await setSort('highest'); return sel('[data-review-more]').count() })()) === 1 && (await sel('[data-review-more]').innerText()).startsWith('Load more reviews'))
+    t.ck(`All time with a non-time sort: all 10 fit one page of ${PAGE_SIZE}, so there is no "Load more reviews"`, (await (async () => { await setSort('highest'); return sel('[data-review-more]').count() })()) === 0 && (await sel('[data-service-review]').count()) === 10)
     await setSort('newest'); await setWindow('30')
 
     // ================= Product Quality tab: separate, per-Product, catalogue weighting =================
@@ -185,7 +186,7 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 
     const FEW = 'DS-07', few = svcRows(FEW)
     await consoleNav(FEW, 'Reviews')
     const fg = await checkSummary(`${FEW} Seller Service`, FEW, few, NOW0)
-    t.ck(`${FEW}: only ${few.length} reviews in the last 30 days (needs ${MIN_WINDOW_COUNT}), so the recent average is "Not enough data", the previous window is empty and the change is not computed`, fg.recent.state === 'INSUFFICIENT' && fg.recent.value === 'Not enough data' && fg.previous.state === 'INSUFFICIENT' && fg.change.state === 'INSUFFICIENT' && fg.change.value === 'Not enough data' && fg.recent.count === 2)
+    t.ck(`${FEW}: only ${few.length} reviews in the last 30 days (needs ${MIN_WINDOW_COUNT}), so the recent average is "Not enough data", the previous window is empty and the change is not computed`, fg.recent.state === 'INSUFFICIENT' && fg.recent.value === 'Not enough data' && fg.previous.state === 'INSUFFICIENT' && fg.change.state === 'INSUFFICIENT' && fg.change.value === 'Insufficient comparison data' && fg.recent.count === 2)
     t.ck('the insufficient-data cards say how many are needed instead of showing a number', new RegExp(`at least ${MIN_WINDOW_COUNT} are needed`).test(await sel('[data-stat="recent"]').innerText()) && !/\bNaN\b/.test(await sel('[data-review-summary]').innerText()))
     t.ck('the overall rating is still shown with its count (5 from 2 visible reviews)', fg.overall.value === '5' && fg.overall.count === 2 && /2 visible reviews/.test(await sel('[data-service-count]').innerText()))
     sh = await shown()

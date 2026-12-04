@@ -52,7 +52,8 @@ export function CountryCombobox({ id, value, onChange, error, market }: { id: st
         className={`block h-11 w-full rounded-lg border bg-surface px-3 text-sm text-text-primary ${error ? 'border-danger' : 'border-border'}`}
       />
       {open && (
-        <ul ref={list} id={listId} role="listbox" aria-label="Countries and territories" className="absolute left-0 right-0 z-20 mt-1 max-h-64 overflow-y-auto rounded-lg border border-border bg-surface py-1 shadow-lg">
+        // tabIndex -1: Chromium makes a scrollable list without focusable children a Tab stop; tabbing to it blurred the input, closed the list and dropped focus to <body> (BUG-S5-07)
+        <ul ref={list} id={listId} role="listbox" aria-label="Countries and territories" tabIndex={-1} className="absolute left-0 right-0 z-20 mt-1 max-h-64 overflow-y-auto rounded-lg border border-border bg-surface py-1 shadow-lg">
           {options.length === 0 && <li role="presentation" className="px-3 py-2 text-sm text-text-muted">No country matches “{query}”.</li>}
           {options.map((o, i) => (
             <li key={o.code ?? 'unknown'} id={`${listId}-${o.code ?? 'unknown'}`} role="option" aria-selected={o.code === value} data-index={i} data-country={o.code ?? 'unknown'}

@@ -19,7 +19,7 @@ const iso = ms => new Date(ms + 3 * 3600000).toISOString().slice(0, 19) + '+03:0
 const at = ageMs => iso(NOW - ageMs)
 const item = (id, stars, ageMs) => ({ id, stars, at: at(ageMs) })
 
-ck('constants: minimum 3 per window, page size 5, windows 30/60/90/all', MIN_WINDOW_COUNT === 3 && PAGE_SIZE === 5 && WINDOWS.map(w => w.key).join() === '30,60,90,all')
+ck('constants: minimum 3 per window, page size 15 (REVIEW-UX-02), windows 30/60/90/all', MIN_WINDOW_COUNT === 3 && PAGE_SIZE === 15 && WINDOWS.map(w => w.key).join() === '30,60,90,all')
 ck('simNow is the snapshot plus the advanced minutes', simNow({ now: 0 }) === NOW && simNow({ now: 90 }) === NOW + 90 * 60000)
 
 // --- date boundaries: window of N days = age in [0, N days); recent 0..30, previous 30..60 ---
@@ -91,14 +91,14 @@ const state = (reviews, ratings, now = 0) => ({ now, reviews: Object.fromEntries
 
 // --- pagination, filters, sorting ---
 {
-  const items = Array.from({ length: 12 }, (_, i) => item('i' + String(i).padStart(2, '0'), (i % 5) + 1, (i + 1) * DAY_MS))
+  const items = Array.from({ length: 32 }, (_, i) => item('i' + String(i).padStart(2, '0'), (i % 5) + 1, (i + 1) * DAY_MS)) // REVIEW-UX-02: 32 so three pages of 15 are needed
   const o = (p = {}) => ({ window: 'all', stars: 'all', sort: 'newest', pages: 1, ...p })
   const v1 = listView(items, NOW, o()), v2 = listView(items, NOW, o({ pages: 2 })), v3 = listView(items, NOW, o({ pages: 3 }))
-  ck('page 1 renders exactly PAGE_SIZE (5) of 12 and reports 7 older', v1.rows.length === 5 && v1.total === 12 && v1.remaining === 7)
-  ck('page 2 renders 10 (remaining 2); page 3 renders all 12 (remaining 0); never more than pages x 5', v2.rows.length === 10 && v2.remaining === 2 && v3.rows.length === 12 && v3.remaining === 0)
+  ck('page 1 renders exactly PAGE_SIZE (15) of 32 and reports 17 more', v1.rows.length === 15 && v1.total === 32 && v1.remaining === 17)
+  ck('page 2 renders 30 (remaining 2); page 3 renders all 32 (remaining 0); never more than pages x 15', v2.rows.length === 30 && v2.remaining === 2 && v3.rows.length === 32 && v3.remaining === 0)
   ck('"Load older" extends the same ordered list (page 1 is a prefix of page 2)', v1.rows.every((r, i) => r.id === v2.rows[i].id))
-  ck('a pages value below 1 is treated as 1 (bounded)', listView(items, NOW, o({ pages: 0 })).rows.length === 5 && listView(items, NOW, o({ pages: -4 })).rows.length === 5)
-  ck('default newest-first order is by timestamp (i00 is the newest)', v3.rows[0].id === 'i00' && v3.rows[11].id === 'i11')
+  ck('a pages value below 1 is treated as 1 (bounded)', listView(items, NOW, o({ pages: 0 })).rows.length === 15 && listView(items, NOW, o({ pages: -4 })).rows.length === 15)
+  ck('default newest-first order is by timestamp (i00 is the newest)', v3.rows[0].id === 'i00' && v3.rows[31].id === 'i31')
   ck('oldest-first reverses it', listView(items, NOW, o({ sort: 'oldest', pages: 3 })).rows.map(r => r.id).join() === [...v3.rows].reverse().map(r => r.id).join())
   const hi = listView(items, NOW, o({ sort: 'highest', pages: 3 })).rows, lo = listView(items, NOW, o({ sort: 'lowest', pages: 3 })).rows
   ck('highest rated: stars never increase down the list, ties newest first', hi.every((r, i) => i === 0 || hi[i - 1].stars > r.stars || (hi[i - 1].stars === r.stars && Date.parse(hi[i - 1].at) > Date.parse(r.at))))
@@ -107,7 +107,7 @@ const state = (reviews, ratings, now = 0) => ({ now, reviews: Object.fromEntries
     const want = items.filter(i => i.stars === n).length, v = listView(items, NOW, o({ stars: n, pages: 9 }))
     ck(`rating filter ${n}: ${want} ratings, all ${n} stars, filtered average ${n}`, v.total === want && v.rows.every(r => r.stars === n) && v.filtered.average === n)
   }
-  ck('window and rating filter combine (30 days, 5 stars) and the window filters the 12-day-old data (30 days keeps 12, 5 stars has 2 of them)', listView(items, NOW, o({ window: '30', stars: 5, pages: 9 })).total === items.filter(i => i.stars === 5).length)
+  ck('window and rating filter combine (30 days, 5 stars): the 30-day window keeps the 29 ratings 1..29 days old, and of them the 5-star ones', listView(items, NOW, o({ window: '30', stars: 5, pages: 9 })).total === items.filter((i, k) => i.stars === 5 && k < 29).length)
   const tie = [{ id: 'b', stars: 4, at: at(DAY_MS) }, { id: 'a', stars: 4, at: at(DAY_MS) }]
   ck('an identical timestamp falls back to the id, so the order is deterministic', listView(tie, NOW, o()).rows.map(r => r.id).join() === 'a,b')
 }
@@ -155,7 +155,7 @@ const state = (reviews, ratings, now = 0) => ({ now, reviews: Object.fromEntries
   const sItems = serviceItems(seed, many)
   const raw30 = ops.reviews.filter(r => r.seller_id === many && r.visibility === 'PUBLISHED' && NOW - pubAt(r) < 30 * DAY_MS)
   const lv = listView(sItems, NOW, { window: '30', stars: 'all', sort: 'newest', pages: 1 })
-  ck(`${many}: default 30-day list has ${raw30.length} reviews, page 1 shows ${Math.min(5, raw30.length)} newest first, rest reachable`, lv.total === raw30.length && lv.rows.length === Math.min(5, raw30.length) && lv.rows[0].id === raw30.sort((a, b) => pubAt(b) - pubAt(a))[0].review_id && lv.remaining === Math.max(0, raw30.length - 5), lv.total)
+  ck(`${many}: default 30-day list has ${raw30.length} reviews, page 1 shows ${Math.min(PAGE_SIZE, raw30.length)} newest first, rest reachable`, lv.total === raw30.length && lv.rows.length === Math.min(PAGE_SIZE, raw30.length) && lv.rows[0].id === raw30.sort((a, b) => pubAt(b) - pubAt(a))[0].review_id && lv.remaining === Math.max(0, raw30.length - PAGE_SIZE), lv.total)
   for (const n of [1, 2, 3, 4, 5]) { const want = ops.reviews.filter(r => r.seller_id === many && r.visibility === 'PUBLISHED' && r.seller_service_stars === n).length; ck(`${many}: all-time ${n}-star filter has ${want} reviews as in the source`, listView(sItems, NOW, { window: 'all', stars: n, sort: 'newest', pages: 9 }).total === want) }
   const fv = summarize(serviceItems(seed, few), NOW)
   ck(`${few}: only ${ops.reviews.filter(r => r.seller_id === few).length} reviews, so the 30-day averages are insufficient and the change is not computed`, fv.recent.average === null && fv.previous.average === null && fv.change.state === 'INSUFFICIENT' && fv.overall.count === 2)

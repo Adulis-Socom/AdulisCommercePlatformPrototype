@@ -12,7 +12,8 @@ import { isVisible, type Agg, type SimRating, type SimReview } from './reviews.t
 
 export const DAY_MS = 86400000
 export const MIN_WINDOW_COUNT = 3
-export const PAGE_SIZE = 5 // reviews rendered per page; "Load older reviews" adds one page (FDA-101)
+// REVIEW-UX-02 (FR-039): the first page, every "Load more reviews" click and every older-reviews step are exactly PAGE_SIZE records (or the fewer that remain).
+export const PAGE_SIZE = 15
 export const WINDOWS = [{ key: '30', days: 30, label: 'Last 30 days' }, { key: '60', days: 60, label: 'Last 60 days' }, { key: '90', days: 90, label: 'Last 90 days' }, { key: 'all', days: null, label: 'All time' }] as const
 export type WindowKey = '30' | '60' | '90' | 'all'
 export type StarFilter = 'all' | 1 | 2 | 3 | 4 | 5
@@ -63,19 +64,30 @@ export function summarize(items: Rated[], now: number): Summary {
   return { overall: agg(eligibleNow.map(i => i.stars)), recent, previous, change: { state: delta === null ? 'INSUFFICIENT' : delta > 0 ? 'UP' : delta < 0 ? 'DOWN' : 'FLAT', delta } }
 }
 
-// ---------- the list: window, rating filter, sort, bounded pages ----------
-export interface ListOpts { window: WindowKey; stars: StarFilter; sort: SortKey; pages: number }
+/** All-time star distribution, 5 down to 1 (share 0 when there are no ratings). */
+export const distribution = (items: Rated[]) => [5, 4, 3, 2, 1].map(stars => { const count = items.filter(i => i.stars === stars).length; return { stars, count, share: items.length ? count / items.length : 0 } })
+
+// ---------- the list: window, rating filter, sort, bounded pages, older expansion ----------
+// `pages` pages of the window list in the chosen sort. Once the window is exhausted, `older` steps add the next eligible records dated BEFORE the window,
+// same rating filter, always newest first (walking back in time), so every step appends at the end and nothing already shown moves (FDS-028).
+export interface ListOpts { window: WindowKey; stars: StarFilter; sort: SortKey; pages: number; older?: number }
+export interface OlderView<T> { total: number; rows: T[]; remaining: number; before: number | null }
 const WIN_DAYS: Record<WindowKey, number | null> = { '30': 30, '60': 60, '90': 90, all: null }
-export function listView<T extends Rated>(items: T[], now: number, o: ListOpts): { total: number; rows: T[]; remaining: number; filtered: Agg } {
+const t = (i: Rated) => Date.parse(i.at)
+const newest = (a: Rated, b: Rated) => t(b) - t(a) || (a.id < b.id ? -1 : 1)
+export function listView<T extends Rated>(items: T[], now: number, o: ListOpts): { total: number; rows: T[]; remaining: number; filtered: Agg; older: OlderView<T> } {
   const days = WIN_DAYS[o.window]
-  const inWin = inRange(items, now, 0, days)
-  const hit = o.stars === 'all' ? inWin : inWin.filter(i => i.stars === o.stars)
-  const t = (i: Rated) => Date.parse(i.at)
-  const newest = (a: Rated, b: Rated) => t(b) - t(a) || (a.id < b.id ? -1 : 1)
+  const starred = (xs: T[]) => (o.stars === 'all' ? xs : xs.filter(i => i.stars === o.stars))
   const order = o.sort === 'oldest' ? (a: Rated, b: Rated) => t(a) - t(b) || (a.id < b.id ? -1 : 1) : o.sort === 'highest' ? (a: Rated, b: Rated) => b.stars - a.stars || newest(a, b) : o.sort === 'lowest' ? (a: Rated, b: Rated) => a.stars - b.stars || newest(a, b) : newest
-  const sorted = [...hit].sort(order)
+  const sorted = starred(inRange(items, now, 0, days)).sort(order)
   const shown = Math.max(1, Math.floor(o.pages)) * PAGE_SIZE
-  return { total: sorted.length, rows: sorted.slice(0, shown), remaining: Math.max(0, sorted.length - shown), filtered: agg(sorted.map(i => i.stars)) }
+  const remaining = Math.max(0, sorted.length - shown)
+  const pool = days === null ? [] : starred(inRange(items, now, days, null)).sort(newest)
+  const olderShown = remaining === 0 ? Math.max(0, Math.floor(o.older ?? 0)) * PAGE_SIZE : 0
+  return {
+    total: sorted.length, rows: sorted.slice(0, shown), remaining, filtered: agg(sorted.map(i => i.stars)),
+    older: { total: pool.length, rows: pool.slice(0, olderShown), remaining: Math.max(0, pool.length - olderShown), before: days === null ? null : now - days * DAY_MS },
+  }
 }
 
 // ---------- Product Quality: per Product and catalogue-wide ----------

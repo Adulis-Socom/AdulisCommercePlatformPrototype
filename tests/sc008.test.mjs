@@ -88,7 +88,7 @@ run({ width: 1440, height: 900 }, async (page, h) => {
   await page.getByRole('button', { name: 'Create Product' }).first().focus();
   await page.keyboard.press('Enter'); await h.settle();
   await page.getByLabel('Product name').focus();
-  let reached = false; for (let i = 0; i < 40 && !reached; i++) { await page.keyboard.press('Tab'); reached = await page.evaluate(() => document.activeElement && /Publish Product/.test(document.activeElement.textContent || '')); }
+  let reached = false; for (let i = 0; i < 40 && !reached; i++) { await page.keyboard.press('Tab'); reached = await page.evaluate(() => document.activeElement?.tagName === 'BUTTON' && /Publish Product/.test(document.activeElement.textContent || '')); } // BUG-S5-07: a BUTTON, because <body> also contains the text
   h.ck('keyboard: Tab from the name field reaches Publish Product', reached);
   const outline = await page.evaluate(() => { const el = document.activeElement; return el ? getComputedStyle(el).outlineStyle + ' ' + getComputedStyle(el).outlineWidth : ''; });
   h.ck('keyboard focus shows an outline on the focused control', /solid/.test(outline) && !/ 0px/.test(outline), outline);
